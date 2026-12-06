@@ -1,0 +1,25 @@
+{
+  "global": {
+    "webhook_url": "",
+    "strictness": "balanced",
+    "healthy_poll_sec": 1.5,
+    "suspect_poll_sec": 0.6,
+    "loading_timeout_sec": 90,
+    "rejoin_cooldown_sec": 12,
+    "max_concurrent_rejoins": 3,
+    "anti_afk": false,
+    "github_repo": "no-peace/hoho-hub-rejoiner",
+    "check_update_on_start": true
+  },
+  "packages": [
+    {
+      "name": "BF-Main",
+      "package": "com.roblox.client",
+      "target_type": "place",
+      "place_id": "2753915549",
+      "access_code": "",
+      "job_id": "",
+      "private_link": ""
+    }
+  ]
+}
