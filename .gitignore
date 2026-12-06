@@ -1,0 +1,8 @@
+config.json
+__pycache__/
+*.pyc
+*.pyo
+.env
+.hoho-rejoiner.pid
+*.log
+.DS_Store
