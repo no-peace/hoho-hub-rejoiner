@@ -1,5 +1,5 @@
 """
-Simple package scanner for Roblox + common clones / executors.
+Package scanner for Roblox + common clones / executors.
 """
 
 from __future__ import annotations
@@ -7,11 +7,9 @@ from __future__ import annotations
 import subprocess
 from typing import List
 
-# Common known packages
 KNOWN = [
     "com.roblox.client",
     "com.roblox.client.v2beta1",
-    # Add more common clone / delta style packages as we discover them
 ]
 
 
@@ -21,7 +19,7 @@ def list_installed_packages() -> List[str]:
             ["pm", "list", "packages"],
             capture_output=True,
             text=True,
-            timeout=10,
+            timeout=12,
         )
         if p.returncode != 0:
             return []
@@ -29,7 +27,7 @@ def list_installed_packages() -> List[str]:
         for line in (p.stdout or "").splitlines():
             line = line.strip()
             if line.startswith("package:"):
-                pkgs.append(line[len("package:"):])
+                pkgs.append(line[len("package:"):].strip())
         return pkgs
     except Exception:
         return []
@@ -37,12 +35,16 @@ def list_installed_packages() -> List[str]:
 
 def find_roblox_packages() -> List[str]:
     installed = set(list_installed_packages())
-    found = []
+    found: List[str] = []
     for pkg in KNOWN:
         if pkg in installed:
             found.append(pkg)
-    # Also catch anything with 'roblox' in the name
-    for pkg in installed:
-        if "roblox" in pkg.lower() and pkg not in found:
+    for pkg in sorted(installed):
+        low = pkg.lower()
+        if "roblox" in low and pkg not in found:
             found.append(pkg)
+        # Common clone / delta patterns
+        elif any(x in low for x in ("delta", "codex", "hydrogen", "fluxus", "arceus")):
+            if pkg not in found:
+                found.append(pkg)
     return found

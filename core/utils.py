@@ -1,5 +1,5 @@
 """
-Small shared helpers.
+Shared helpers for process checks, force-stop, deep-links, and delays.
 """
 
 from __future__ import annotations
@@ -8,15 +8,13 @@ import os
 import random
 import subprocess
 import time
-from pathlib import Path
-from typing import Optional
+from typing import List, Optional, Tuple
 
 
-def run_cmd(cmd: list[str], timeout: float = 8.0, root: bool = False) -> tuple[int, str, str]:
-    """Run a command. If root=True, prefix with su -c (simple version)."""
+def run_cmd(cmd: List[str], timeout: float = 8.0, root: bool = False) -> Tuple[int, str, str]:
     try:
         if root:
-            # Join for su -c
+            # Simple su -c form
             full = ["su", "-c", " ".join(cmd)]
         else:
             full = cmd
@@ -34,12 +32,12 @@ def run_cmd(cmd: list[str], timeout: float = 8.0, root: bool = False) -> tuple[i
 
 
 def is_package_running(package: str, root: bool = False) -> bool:
-    """Cheap check whether a package has a process."""
-    # pidof is common on Android
+    # pidof is the cheapest & most reliable on Android
     code, out, _ = run_cmd(["pidof", package], timeout=3.0)
     if code == 0 and out.strip():
         return True
-    # Fallback
+
+    # Fallback: ps
     code, out, _ = run_cmd(["ps", "-A"], timeout=4.0)
     if code == 0 and package in out:
         return True
@@ -54,7 +52,6 @@ def force_stop(package: str, root: bool = False) -> bool:
 
 
 def launch_deeplink(url: str, package: Optional[str] = None) -> bool:
-    """Launch a roblox:// or https:// deep link."""
     cmd = ["am", "start", "-a", "android.intent.action.VIEW", "-d", url]
     if package:
         cmd.extend(["-p", package])
@@ -72,7 +69,7 @@ def build_deeplink(
     job_id: str = "",
     private_link: str = "",
 ) -> str:
-    if private_link:
+    if private_link and private_link.strip():
         return private_link.strip()
     if not place_id:
         raise ValueError("place_id or private_link required")

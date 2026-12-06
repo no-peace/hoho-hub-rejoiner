@@ -1,11 +1,9 @@
 """
-GitHub update checker.
-Checks the official repo for newer versions and asks the user before updating.
+GitHub update checker – always asks before updating.
 """
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Optional
 
@@ -18,74 +16,42 @@ DEFAULT_REPO = "no-peace/hoho-hub-rejoiner"
 
 
 def get_local_version(root: Path) -> str:
-    version_file = root / "VERSION"
     try:
-        return version_file.read_text(encoding="utf-8").strip()
+        return (root / "VERSION").read_text(encoding="utf-8").strip()
     except Exception:
         return "0.0.0"
 
 
-def fetch_latest_release(repo: str = DEFAULT_REPO) -> Optional[dict]:
+def fetch_latest(repo: str = DEFAULT_REPO) -> Optional[dict]:
     if requests is None:
-        print("[Updater] 'requests' not installed. Run: pip install requests")
+        print("[Updater] Install requests: pip install requests")
         return None
-    url = f"https://api.github.com/repos/{repo}/releases/latest"
+    # Prefer releases
     try:
-        r = requests.get(url, timeout=8)
-        if r.status_code == 404:
-            # No releases yet – fall back to VERSION file on main
-            return _fallback_version_from_main(repo)
-        r.raise_for_status()
-        return r.json()
-    except Exception as e:
-        print(f"[Updater] Could not check GitHub: {e}")
-        return None
-
-
-def _fallback_version_from_main(repo: str) -> Optional[dict]:
-    """When no GitHub Release exists yet, read VERSION from main branch."""
-    if requests is None:
-        return None
-    url = f"https://raw.githubusercontent.com/{repo}/main/VERSION"
-    try:
-        r = requests.get(url, timeout=6)
+        r = requests.get(f"https://api.github.com/repos/{repo}/releases/latest", timeout=8)
         if r.status_code == 200:
-            remote = r.text.strip()
-            return {"tag_name": remote, "body": "(no formal release notes yet)", "_fallback": True}
+            return r.json()
     except Exception:
         pass
+    # Fallback: VERSION file on main
+    try:
+        r = requests.get(f"https://raw.githubusercontent.com/{repo}/main/VERSION", timeout=6)
+        if r.status_code == 200:
+            return {"tag_name": r.text.strip(), "body": "(no formal release notes)", "_fallback": True}
+    except Exception as e:
+        print(f"[Updater] Check failed: {e}")
     return None
 
 
-def check_for_update(root: Path, repo: str = DEFAULT_REPO) -> Optional[dict]:
-    local = get_local_version(root)
-    print(f"[Updater] Local version : {local}")
-    data = fetch_latest_release(repo)
-    if not data:
-        return None
-
-    remote = data.get("tag_name", "").lstrip("v")
-    print(f"[Updater] Remote version: {remote}")
-
-    if _is_newer(remote, local):
-        return {
-            "local": local,
-            "remote": remote,
-            "notes": data.get("body") or "",
-            "raw": data,
-        }
-    return None
+def _parts(v: str):
+    try:
+        return [int(x) for x in v.replace("v", "").split(".")]
+    except Exception:
+        return [0]
 
 
-def _is_newer(remote: str, local: str) -> bool:
-    def parts(v: str):
-        try:
-            return [int(x) for x in v.split(".")]
-        except Exception:
-            return [0]
-
-    r, l = parts(remote), parts(local)
-    # pad
+def is_newer(remote: str, local: str) -> bool:
+    r, l = _parts(remote), _parts(local)
     while len(r) < len(l):
         r.append(0)
     while len(l) < len(r):
@@ -93,27 +59,43 @@ def _is_newer(remote: str, local: str) -> bool:
     return r > l
 
 
+def check_for_update(root: Path, repo: str = DEFAULT_REPO) -> Optional[dict]:
+    local = get_local_version(root)
+    print(f"[Updater] Local  : {local}")
+    data = fetch_latest(repo)
+    if not data:
+        return None
+    remote = str(data.get("tag_name", "")).lstrip("v")
+    print(f"[Updater] Remote : {remote}")
+    if is_newer(remote, local):
+        return {"local": local, "remote": remote, "notes": data.get("body") or "", "raw": data}
+    return None
+
+
 def prompt_and_update(root: Path, repo: str = DEFAULT_REPO) -> None:
     info = check_for_update(root, repo)
     if not info:
-        print("[Updater] You appear to be on the latest version (or check failed).")
+        print("[Updater] Already up to date (or could not check).")
         return
 
     print()
     print("=" * 50)
-    print(f"  New version available: {info['remote']}  (you have {info['local']})")
+    print(f"  New version: {info['remote']}  (you have {info['local']})")
     print("=" * 50)
     notes = (info.get("notes") or "").strip()
     if notes:
-        print("Release notes:")
-        print(notes[:800] + ("..." if len(notes) > 800 else ""))
+        print(notes[:900] + ("..." if len(notes) > 900 else ""))
         print()
-    answer = input("Update now? [y/N]: ").strip().lower()
-    if answer != "y":
-        print("[Updater] Skipped. You can run 'python main.py update' later.")
+    ans = input("Update now? [y/N]: ").strip().lower()
+    if ans != "y":
+        print("[Updater] Skipped.")
         return
 
-    print("[Updater] Automatic download/replace is not fully implemented yet.")
-    print("          For now, please pull the latest from GitHub manually:")
-    print(f"          git pull  (or re-clone https://github.com/{repo})")
-    print("          Full auto-update will be added soon.")
+    print()
+    print("[Updater] Auto file replacement is still simple.")
+    print("Recommended way right now:")
+    print(f"  cd {root}")
+    print("  git pull")
+    print()
+    print("Or re-clone:")
+    print(f"  git clone https://github.com/{repo}.git")

@@ -1,6 +1,6 @@
 """
-Core monitor loop (skeleton).
-Per-package state machine will live here.
+Core monitor loop with state machine, hysteresis, protected loading,
+cooldowns, and concurrent rejoin limit.
 """
 
 from __future__ import annotations
@@ -8,16 +8,18 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass, field
 from enum import Enum, auto
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
-from .utils import is_package_running, force_stop, launch_deeplink, build_deeplink, random_delay
+from .detector import check_health
+from .utils import force_stop, launch_deeplink, build_deeplink, random_delay
+from .webhook import notify_rejoin
 
 
 class State(Enum):
     HEALTHY = auto()
     SUSPECT = auto()
     REJOINING = auto()
-    LOADING = auto()          # protected
+    LOADING = auto()      # protected
     COOLDOWN = auto()
     FAILED = auto()
 
@@ -35,7 +37,10 @@ class PackageRuntime:
     bad_checks: int = 0
     last_rejoin: float = 0.0
     loading_until: float = 0.0
+    cooldown_until: float = 0.0
     total_rejoins: int = 0
+    consecutive_fails: int = 0
+    last_reason: str = ""
     last_error: str = ""
 
 
@@ -46,6 +51,7 @@ class Monitor:
         self.has_root = has_root
         self.packages: List[PackageRuntime] = []
         self._stop = False
+        self._active_rejoins = 0
 
         for p in config["packages"]:
             self.packages.append(
@@ -63,6 +69,14 @@ class Monitor:
     def request_stop(self):
         self._stop = True
 
+    def _hysteresis_needed(self) -> int:
+        s = self.global_cfg.get("strictness", "balanced")
+        if s == "aggressive":
+            return 2
+        if s == "conservative":
+            return 4
+        return 3
+
     def _get_deeplink(self, rt: PackageRuntime) -> str:
         return build_deeplink(
             place_id=rt.place_id,
@@ -71,84 +85,144 @@ class Monitor:
             private_link=rt.private_link,
         )
 
-    def _check_package(self, rt: PackageRuntime) -> bool:
-        """Return True if package looks healthy."""
-        # Very basic for now: process exists
-        return is_package_running(rt.package, root=self.has_root)
+    def _can_rejoin_now(self) -> bool:
+        max_c = int(self.global_cfg.get("max_concurrent_rejoins", 3))
+        return self._active_rejoins < max_c
 
     def _do_rejoin(self, rt: PackageRuntime) -> bool:
+        if not self._can_rejoin_now():
+            rt.last_error = "concurrent limit"
+            return False
+
+        self._active_rejoins += 1
         print(f"  -> Rejoining {rt.name} ({rt.package})...")
-        if self.has_root:
-            force_stop(rt.package, root=True)
-            random_delay(0.9, 2.0)
-        link = self._get_deeplink(rt)
-        ok = launch_deeplink(link, package=rt.package)
-        if ok:
-            rt.total_rejoins += 1
-            rt.last_rejoin = time.time()
-            rt.state = State.LOADING
-            rt.loading_until = time.time() + float(self.global_cfg.get("loading_timeout_sec", 90))
-            rt.bad_checks = 0
-            print(f"  -> Launch sent. Entering protected LOADING state.")
-        else:
-            rt.last_error = "launch failed"
-            print(f"  -> Launch failed.")
-        return ok
+        success = False
+        try:
+            if self.has_root:
+                force_stop(rt.package, root=True)
+                random_delay(0.9, 2.1)
+
+            link = self._get_deeplink(rt)
+            ok = launch_deeplink(link, package=rt.package)
+            if ok:
+                rt.total_rejoins += 1
+                rt.last_rejoin = time.time()
+                rt.state = State.LOADING
+                timeout = float(self.global_cfg.get("loading_timeout_sec", 90))
+                # Scale a bit with concurrent packages
+                timeout += min(30, len(self.packages) * 3)
+                rt.loading_until = time.time() + timeout
+                rt.bad_checks = 0
+                rt.consecutive_fails = 0
+                rt.last_error = ""
+                success = True
+                print(f"  -> Launch sent. Protected LOADING until +{int(timeout)}s")
+            else:
+                rt.consecutive_fails += 1
+                rt.last_error = "launch failed"
+                print(f"  -> Launch failed.")
+        finally:
+            self._active_rejoins = max(0, self._active_rejoins - 1)
+
+        # Webhook
+        webhook = self.global_cfg.get("webhook_url", "")
+        if webhook:
+            notify_rejoin(webhook, rt.name, rt.package, success, rt.total_rejoins)
+
+        if not success:
+            # Short cooldown before next attempt
+            cd = float(self.global_cfg.get("rejoin_cooldown_sec", 12))
+            # Back off on repeated fails
+            cd *= min(4, 1 + rt.consecutive_fails)
+            rt.state = State.COOLDOWN
+            rt.cooldown_until = time.time() + cd
+        return success
 
     def tick(self):
         now = time.time()
+        needed = self._hysteresis_needed()
+
         for rt in self.packages:
+            # Protected loading
             if rt.state == State.LOADING:
                 if now < rt.loading_until:
-                    continue  # still protected
-                # Loading timeout expired → re-evaluate
+                    continue
+                # Loading window expired → re-check
                 rt.state = State.HEALTHY
 
-            healthy = self._check_package(rt)
+            # Cooldown
+            if rt.state == State.COOLDOWN:
+                if now < rt.cooldown_until:
+                    continue
+                rt.state = State.HEALTHY
+
+            healthy, reason = check_health(rt.package, root=self.has_root)
+            rt.last_reason = reason
 
             if healthy:
                 rt.bad_checks = 0
-                if rt.state != State.HEALTHY:
+                if rt.state not in (State.LOADING, State.COOLDOWN):
                     rt.state = State.HEALTHY
                 continue
 
-            # Not healthy
+            # Unhealthy
             rt.bad_checks += 1
-            needed = 3  # hysteresis
-            if self.global_cfg.get("strictness") == "aggressive":
-                needed = 2
-            elif self.global_cfg.get("strictness") == "conservative":
-                needed = 4
+            if rt.bad_checks < needed:
+                rt.state = State.SUSPECT
+                continue
 
-            if rt.bad_checks >= needed:
-                if rt.state != State.REJOINING:
-                    rt.state = State.REJOINING
-                    self._do_rejoin(rt)
+            # Confirmed bad → rejoin
+            if rt.state != State.REJOINING:
+                rt.state = State.REJOINING
+                self._do_rejoin(rt)
 
     def status_lines(self) -> List[str]:
         lines = []
+        now = time.time()
         for rt in self.packages:
-            age = ""
-            if rt.last_rejoin:
-                mins = int((time.time() - rt.last_rejoin) / 60)
-                age = f" | Last rejoin {mins}m ago"
+            extra = ""
+            if rt.state == State.LOADING:
+                left = max(0, int(rt.loading_until - now))
+                extra = f" | protected {left}s"
+            elif rt.state == State.COOLDOWN:
+                left = max(0, int(rt.cooldown_until - now))
+                extra = f" | cooldown {left}s"
+            elif rt.last_rejoin:
+                mins = int((now - rt.last_rejoin) / 60)
+                extra = f" | last rejoin {mins}m ago"
+
+            reason = f" ({rt.last_reason})" if rt.last_reason and rt.state != State.HEALTHY else ""
             lines.append(
-                f"[{rt.name:<12}] {rt.state.name:<12} | rejoins: {rt.total_rejoins}{age}"
+                f"[{rt.name:<14}] {rt.state.name:<10} | rejoins:{rt.total_rejoins:<3}{extra}{reason}"
             )
         return lines
 
     def run(self):
         print("[Monitor] Started")
-        poll = float(self.global_cfg.get("healthy_poll_sec", 1.5))
+        print(f"  Packages : {len(self.packages)}")
+        print(f"  Root     : {self.has_root}")
+        print(f"  Strictness: {self.global_cfg.get('strictness', 'balanced')}")
+        print()
+
+        healthy_poll = float(self.global_cfg.get("healthy_poll_sec", 1.5))
+        suspect_poll = float(self.global_cfg.get("suspect_poll_sec", 0.6))
+
         while not self._stop:
+            any_suspect = any(
+                p.state in (State.SUSPECT, State.REJOINING) for p in self.packages
+            )
+            poll = suspect_poll if any_suspect else healthy_poll
+
             self.tick()
-            # Simple dashboard refresh
-            print("\033[2J\033[H", end="")  # clear screen (works in most terminals)
-            print("Hoho Hub Rejoiner – Monitor")
-            print("-" * 40)
+
+            # Dashboard
+            print("\033[2J\033[H", end="")
+            print("Hoho Hub Rejoiner – Live Monitor")
+            print("=" * 56)
             for line in self.status_lines():
                 print(line)
-            print("-" * 40)
-            print("Ctrl+C to stop")
+            print("=" * 56)
+            print("Ctrl+C or  python main.py stop  to quit")
             time.sleep(poll)
+
         print("[Monitor] Stopped")

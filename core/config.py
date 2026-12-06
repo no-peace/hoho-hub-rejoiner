@@ -1,5 +1,5 @@
 """
-Config loader and validation for Hoho Hub Rejoiner.
+Config loader and validation.
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ EXAMPLE_PATH = ROOT / "config.example.json"
 
 DEFAULT_GLOBAL = {
     "webhook_url": "",
-    "strictness": "balanced",          # conservative | balanced | aggressive
+    "strictness": "balanced",
     "healthy_poll_sec": 1.5,
     "suspect_poll_sec": 0.6,
     "loading_timeout_sec": 90,
@@ -31,12 +31,12 @@ def load_config(path: Path | None = None) -> dict[str, Any]:
     if not path.exists():
         raise FileNotFoundError(
             f"Config not found: {path}\n"
-            f"Copy {EXAMPLE_PATH.name} to config.json and edit it, or run: python main.py setup"
+            f"Run: python main.py setup\n"
+            f"Or copy {EXAMPLE_PATH.name} to config.json"
         )
     with path.open("r", encoding="utf-8") as f:
         data = json.load(f)
 
-    # Merge global defaults
     global_cfg = {**DEFAULT_GLOBAL, **(data.get("global") or {})}
     packages = data.get("packages") or []
 
@@ -45,9 +45,19 @@ def load_config(path: Path | None = None) -> dict[str, Any]:
 
     for i, pkg in enumerate(packages):
         if not pkg.get("package"):
-            raise ValueError(f"packages[{i}] is missing 'package' field")
+            raise ValueError(f"packages[{i}] is missing required 'package' field")
         if not pkg.get("name"):
             pkg["name"] = pkg["package"]
+        # Ensure at least one target
+        has_target = any([
+            pkg.get("place_id"),
+            pkg.get("private_link"),
+            pkg.get("job_id"),
+        ])
+        if not has_target:
+            raise ValueError(
+                f"packages[{i}] ({pkg.get('name')}) needs place_id, private_link, or job_id"
+            )
 
     return {"global": global_cfg, "packages": packages}
 
@@ -57,9 +67,3 @@ def save_config(data: dict[str, Any], path: Path | None = None) -> None:
     with path.open("w", encoding="utf-8") as f:
         json.dump(data, f, indent=2, ensure_ascii=False)
         f.write("\n")
-
-
-def ensure_example_exists() -> None:
-    if not EXAMPLE_PATH.exists():
-        # Should already be in repo, but just in case
-        pass
