@@ -1,18 +1,19 @@
 """
 Core monitor loop with state machine, hysteresis, protected loading,
-cooldowns, and concurrent rejoin limit.
+cooldowns, concurrent rejoin limit, and optional anti-AFK.
 """
 
 from __future__ import annotations
 
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from enum import Enum, auto
-from typing import Any, Dict, List, Optional
+from typing import Any, List
 
 from .detector import check_health
 from .utils import force_stop, launch_deeplink, build_deeplink, random_delay
 from .webhook import notify_rejoin
+from .antiafk import maybe_antiafk
 
 
 class State(Enum):
@@ -52,6 +53,7 @@ class Monitor:
         self.packages: List[PackageRuntime] = []
         self._stop = False
         self._active_rejoins = 0
+        self._last_antiafk = 0.0
 
         for p in config["packages"]:
             self.packages.append(
@@ -109,7 +111,6 @@ class Monitor:
                 rt.last_rejoin = time.time()
                 rt.state = State.LOADING
                 timeout = float(self.global_cfg.get("loading_timeout_sec", 90))
-                # Scale a bit with concurrent packages
                 timeout += min(30, len(self.packages) * 3)
                 rt.loading_until = time.time() + timeout
                 rt.bad_checks = 0
@@ -124,15 +125,12 @@ class Monitor:
         finally:
             self._active_rejoins = max(0, self._active_rejoins - 1)
 
-        # Webhook
         webhook = self.global_cfg.get("webhook_url", "")
         if webhook:
             notify_rejoin(webhook, rt.name, rt.package, success, rt.total_rejoins)
 
         if not success:
-            # Short cooldown before next attempt
             cd = float(self.global_cfg.get("rejoin_cooldown_sec", 12))
-            # Back off on repeated fails
             cd *= min(4, 1 + rt.consecutive_fails)
             rt.state = State.COOLDOWN
             rt.cooldown_until = time.time() + cd
@@ -143,14 +141,11 @@ class Monitor:
         needed = self._hysteresis_needed()
 
         for rt in self.packages:
-            # Protected loading
             if rt.state == State.LOADING:
                 if now < rt.loading_until:
                     continue
-                # Loading window expired → re-check
                 rt.state = State.HEALTHY
 
-            # Cooldown
             if rt.state == State.COOLDOWN:
                 if now < rt.cooldown_until:
                     continue
@@ -165,13 +160,11 @@ class Monitor:
                     rt.state = State.HEALTHY
                 continue
 
-            # Unhealthy
             rt.bad_checks += 1
             if rt.bad_checks < needed:
                 rt.state = State.SUSPECT
                 continue
 
-            # Confirmed bad → rejoin
             if rt.state != State.REJOINING:
                 rt.state = State.REJOINING
                 self._do_rejoin(rt)
@@ -199,13 +192,15 @@ class Monitor:
 
     def run(self):
         print("[Monitor] Started")
-        print(f"  Packages : {len(self.packages)}")
-        print(f"  Root     : {self.has_root}")
-        print(f"  Strictness: {self.global_cfg.get('strictness', 'balanced')}")
+        print(f"  Packages   : {len(self.packages)}")
+        print(f"  Root       : {self.has_root}")
+        print(f"  Strictness : {self.global_cfg.get('strictness', 'balanced')}")
+        print(f"  Anti-AFK   : {self.global_cfg.get('anti_afk', False)}")
         print()
 
         healthy_poll = float(self.global_cfg.get("healthy_poll_sec", 1.5))
         suspect_poll = float(self.global_cfg.get("suspect_poll_sec", 0.6))
+        anti_afk_enabled = bool(self.global_cfg.get("anti_afk", False))
 
         while not self._stop:
             any_suspect = any(
@@ -215,7 +210,11 @@ class Monitor:
 
             self.tick()
 
-            # Dashboard
+            # Optional very light anti-AFK
+            self._last_antiafk = maybe_antiafk(
+                anti_afk_enabled, self._last_antiafk, interval_sec=280.0
+            )
+
             print("\033[2J\033[H", end="")
             print("Hoho Hub Rejoiner – Live Monitor")
             print("=" * 56)
