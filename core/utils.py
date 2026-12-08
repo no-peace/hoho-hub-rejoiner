@@ -61,9 +61,13 @@ def is_package_running(package: str, root: bool = False) -> bool:
 
 
 def force_stop(package: str, root: bool = False) -> bool:
-    if not _valid_package(package) or not root:
+    if not _valid_package(package):
         return False
-    code, _, _ = run_cmd(["am", "force-stop", package], root=True, timeout=8.0)
+    if root:
+        code, _, _ = run_cmd(["am", "force-stop", package], root=True, timeout=8.0)
+    else:
+        # Non-root cannot force-stop another app; HOME merely leaves its UI.
+        code, _, _ = run_cmd(["input", "keyevent", "3"], timeout=3.0)
     return code == 0
 
 
