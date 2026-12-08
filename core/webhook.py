@@ -42,7 +42,7 @@ def _reserve(key: str) -> bool:
     """Check spacing and duplicate suppression without recording an unsent event."""
     now = time.monotonic()
     with _lock:
-        if now - _last_sent < _min_interval:
+        if _last_sent is not None and now - _last_sent < _min_interval:
             return False
         previous = _last_keys.get(key) if key else None
         if previous is not None and now - previous < _DEDUPE_WINDOW:
