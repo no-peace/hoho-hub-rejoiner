@@ -35,6 +35,9 @@ def _valid_webhook(url: str) -> bool:
             parsed.scheme == "https"
             and parsed.hostname in {"discord.com", "discordapp.com", "canary.discord.com", "ptb.discord.com"}
             and parsed.path.startswith("/api/webhooks/")
+            and parsed.username is None
+            and parsed.password is None
+            and parsed.port in (None, 443)
         )
     except ValueError:
         return False
