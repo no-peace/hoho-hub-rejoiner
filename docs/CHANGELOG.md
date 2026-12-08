@@ -16,6 +16,7 @@
 - Anti-AFK remains disabled by default and now checks foreground package and display dimensions before tapping.
 - Package scanning no longer guesses based on generic executor names.
 - Added Python regression tests for local/manual execution.
+- Replaced the Blox Fruits-specific example label and Place ID with a generic Roblox configuration.
 - Updated README, modes guide, configuration example, and audit documentation.
 - APK sources were intentionally not changed.
 
