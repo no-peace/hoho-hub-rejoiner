@@ -1,5 +1,5 @@
 import unittest
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs
 from unittest.mock import patch
 
 from core.utils import build_deeplink, is_package_running, launch_deeplink, run_cmd
@@ -12,7 +12,8 @@ class UtilityTests(unittest.TestCase):
             access_code="abc+def & ghi",
             job_id="server_123",
         )
-        query = parse_qs(urlsplit(link).query)
+        query = parse_qs(link.removeprefix("roblox://"))
+        self.assertTrue(link.startswith("roblox://placeId="))
         self.assertEqual(query["placeId"], ["123456"])
         self.assertEqual(query["accessCode"], ["abc+def & ghi"])
         self.assertEqual(query["gameInstanceId"], ["server_123"])
