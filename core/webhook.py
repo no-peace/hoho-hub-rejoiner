@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import threading
 import time
 from collections import OrderedDict
@@ -19,6 +20,7 @@ _last_keys: OrderedDict[str, float] = OrderedDict()
 _lock = threading.Lock()
 _DEDUPE_WINDOW = 20.0
 _MAX_DEDUPE_KEYS = 512
+_LOGGER = logging.getLogger(__name__)
 
 
 def set_min_interval(sec: float) -> None:
@@ -107,8 +109,10 @@ def send_webhook(
             if response.status_code in (500, 502, 503, 504) and attempt < 2:
                 time.sleep(0.5 * (2 ** attempt))
                 continue
+            _LOGGER.warning("Discord webhook returned HTTP %s", response.status_code)
             return False
     except Exception:
+        _LOGGER.exception("Discord webhook request failed")
         return False
     return False
 
