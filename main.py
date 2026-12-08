@@ -100,7 +100,7 @@ def cmd_install(force: bool = False) -> bool:
         print(f"[!] Could not resolve repository commit: {exc}")
         return False
 
-    files = CORE_FILES + EXTRA_FILES
+    files = CORE_FILES + EXTRA_FILES + ["main.py"]
     staged: dict[str, Path] = {}
     try:
         with tempfile.TemporaryDirectory(prefix=".hoho-install-", dir=ROOT) as temp:
@@ -261,6 +261,27 @@ def cmd_start():
         print("[*] Fully stopped.")
 
 
+def _pid_is_ours(pid: int) -> bool:
+    """Verify a PID belongs to this exact checkout before signalling it."""
+    proc = Path("/proc") / str(pid)
+    try:
+        cwd = (proc / "cwd").resolve()
+        raw = (proc / "cmdline").read_bytes()
+        args = [part.decode("utf-8", errors="replace") for part in raw.split(b"\\0") if part]
+        if cwd != ROOT and not any(
+            arg.endswith("main.py") and Path(arg).is_absolute()
+            and Path(arg).resolve() == ROOT / "main.py" for arg in args
+        ):
+            return False
+        return any(
+            arg == "main.py" or (
+                Path(arg).is_absolute() and Path(arg).resolve() == ROOT / "main.py"
+            ) for arg in args
+        ) and "start" in args
+    except (OSError, RuntimeError, ValueError):
+        return False
+
+
 def cmd_stop():
     if not PID_FILE.exists():
         print("[!] No running instance (no PID file).")
@@ -270,6 +291,10 @@ def cmd_stop():
         if pid <= 1:
             raise ValueError("invalid PID")
         os.kill(pid, 0)
+        if not _pid_is_ours(pid):
+            print("[!] PID file does not identify this Hoho Rejoiner checkout; refusing to signal it.")
+            PID_FILE.unlink(missing_ok=True)
+            return
         print(f"[*] Sending stop to PID {pid}...")
         os.kill(pid, signal.SIGTERM)
         deadline = time.monotonic() + 8.0
@@ -293,7 +318,12 @@ def cmd_stop():
 
 def cmd_status():
     if PID_FILE.exists():
-        print(f"Running (PID {PID_FILE.read_text(encoding='utf-8').strip()})")
+        try:
+            pid = int(PID_FILE.read_text(encoding="utf-8").strip())
+            print(f"Running (PID {pid})" if _pid_is_ours(pid)
+                  else "Not running (stale or mismatched PID file)")
+        except (ValueError, OSError):
+            print("Not running (invalid PID file)")
     else:
         print("Not running")
 
