@@ -349,9 +349,7 @@ def cmd_update():
     sys.path.insert(0, str(ROOT))
     from core.updater import prompt_and_update
 
-    prompt_and_update(ROOT, REPO)
-    ans = input("Also re-download all modules from GitHub? [y/N]: ").strip().lower()
-    if ans == "y":
+    if prompt_and_update(ROOT, REPO):
         cmd_install(force=True)
 
 
