@@ -1,18 +1,24 @@
 # Changelog
 
-## 0.2.1
-- Added .gitignore, LICENSE placeholder, anti-AFK stub
-- Documentation polish
+## 0.4.0
 
-## 0.2.0
-- Multi-signal detector (process + activity/window + optional logcat)
-- Protected Loading state + hysteresis
-- Concurrent rejoin limit + smart cooldowns
-- Discord webhook support
-- Interactive setup wizard
-- Floating / freeform window awareness
-- Clean PID + signal based stop
-- GitHub update checker (asks before updating)
+- Config validation with clear errors
+- Per-package `enabled` flag
+- Webhook rate limit + dedupe
+- Status snapshot file + richer `status` command
+- Safer terminal clear
+- `test` command for one-shot rejoin
+- Fail backoff settings exposed in config
+- Non-root soft nudge improvements
+- Optional usage ping (off by default)
+- README cleanup
 
-## 0.1.0
-- Initial project structure and skeleton
+## 0.3.0
+
+- Bootstrapper main.py (install / uninstall)
+- Rich webhooks (start/stop/rejoin/stuck/summary)
+- Dual root + non-root focus only (no Windows)
+
+## 0.2.x
+
+- Core monitor, detector, updater, wizard

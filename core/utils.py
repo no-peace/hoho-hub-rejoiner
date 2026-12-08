@@ -4,7 +4,6 @@ Shared helpers for process checks, force-stop, deep-links, and delays.
 
 from __future__ import annotations
 
-import os
 import random
 import subprocess
 import time
@@ -14,7 +13,6 @@ from typing import List, Optional, Tuple
 def run_cmd(cmd: List[str], timeout: float = 8.0, root: bool = False) -> Tuple[int, str, str]:
     try:
         if root:
-            # Simple su -c form
             full = ["su", "-c", " ".join(cmd)]
         else:
             full = cmd
@@ -32,12 +30,9 @@ def run_cmd(cmd: List[str], timeout: float = 8.0, root: bool = False) -> Tuple[i
 
 
 def is_package_running(package: str, root: bool = False) -> bool:
-    # pidof is the cheapest & most reliable on Android
     code, out, _ = run_cmd(["pidof", package], timeout=3.0)
     if code == 0 and out.strip():
         return True
-
-    # Fallback: ps
     code, out, _ = run_cmd(["ps", "-A"], timeout=4.0)
     if code == 0 and package in out:
         return True
@@ -46,16 +41,22 @@ def is_package_running(package: str, root: bool = False) -> bool:
 
 def force_stop(package: str, root: bool = False) -> bool:
     if not root:
+        # Non-root: best-effort home then leave process alone
+        run_cmd(["input", "keyevent", "3"], timeout=3.0)  # HOME
         return False
     code, _, _ = run_cmd(["am", "force-stop", package], root=True, timeout=6.0)
     return code == 0
 
 
 def launch_deeplink(url: str, package: Optional[str] = None) -> bool:
+    """Launch Roblox via deep link. Tries package-scoped first, then generic."""
     cmd = ["am", "start", "-a", "android.intent.action.VIEW", "-d", url]
     if package:
-        cmd.extend(["-p", package])
-    code, _, err = run_cmd(cmd, timeout=6.0)
+        cmd_p = cmd + ["-p", package]
+        code, _, _ = run_cmd(cmd_p, timeout=6.0)
+        if code == 0:
+            return True
+    code, _, _ = run_cmd(cmd, timeout=6.0)
     return code == 0
 
 
@@ -79,3 +80,16 @@ def build_deeplink(
     if job_id:
         base += f"&gameInstanceId={job_id}"
     return base
+
+
+def safe_clear_screen() -> None:
+    """Clear terminal without relying on ANSI alone (Termux-friendly)."""
+    try:
+        # Prefer system clear when available
+        code, _, _ = run_cmd(["clear"], timeout=2.0)
+        if code == 0:
+            return
+    except Exception:
+        pass
+    # Fallback ANSI
+    print("\033[2J\033[H", end="", flush=True)

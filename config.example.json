@@ -7,15 +7,21 @@
     "loading_timeout_sec": 90,
     "rejoin_cooldown_sec": 12,
     "max_concurrent_rejoins": 3,
+    "max_consecutive_fails": 5,
+    "fail_backoff_multiplier": 1.6,
     "anti_afk": false,
     "webhook_summary_sec": 1800,
+    "webhook_min_interval_sec": 4.0,
     "github_repo": "no-peace/hoho-hub-rejoiner",
-    "check_update_on_start": true
+    "check_update_on_start": true,
+    "usage_ping": false,
+    "usage_ping_url": ""
   },
   "packages": [
     {
       "name": "BF-Main",
       "package": "com.roblox.client",
+      "enabled": true,
       "target_type": "place",
       "place_id": "2753915549",
       "access_code": "",

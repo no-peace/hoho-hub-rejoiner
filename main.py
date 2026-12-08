@@ -2,8 +2,7 @@
 """
 Hoho Hub Rejoiner – Bootstrapper & entry point
 
-Distribute only this file. On first run it can pull the rest of the tool
-from GitHub. Supports install/update, clean uninstall, and all commands.
+Distribute only this file. On first run it pulls the rest from GitHub.
 
 Android only (physical / emulator / cloud phone). Dual root + non-root.
 Fully free.
@@ -11,6 +10,7 @@ Fully free.
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import signal
@@ -43,9 +43,10 @@ EXTRA_FILES = [
 ]
 
 PID_FILE = Path.home() / ".hoho-rejoiner.pid"
+STATUS_FILE = Path.home() / ".hoho-rejoiner-status.json"
 
 
-def _ensure_requests():
+def _ensure_requests() -> bool:
     try:
         import requests  # noqa: F401
         return True
@@ -77,17 +78,13 @@ def core_ready() -> bool:
 
 
 def cmd_install(force: bool = False) -> bool:
-    """Download / refresh all core files from GitHub."""
     if not _ensure_requests():
         print("[!] Could not install requests. Run: pip install requests")
         return False
 
-    print(f"[*] Downloading Hoho Hub Rejoiner modules from GitHub ({REPO})...")
+    print(f"[*] Downloading modules from GitHub ({REPO})...")
     ok = True
     for f in CORE_FILES + EXTRA_FILES:
-        if not force and (ROOT / f).exists() and f.startswith("core/"):
-            # still refresh on force; otherwise skip existing core to be faster
-            pass
         if not download_file(f):
             ok = False
     if ok:
@@ -123,11 +120,28 @@ def signal_handler(signum, frame):
 
 
 def get_version() -> str:
-    vf = ROOT / "VERSION"
     try:
-        return vf.read_text(encoding="utf-8").strip()
+        return (ROOT / "VERSION").read_text(encoding="utf-8").strip()
     except Exception:
         return "0.0.0"
+
+
+def _maybe_usage_ping(cfg: dict):
+    g = cfg.get("global") or {}
+    if not g.get("usage_ping"):
+        return
+    url = (g.get("usage_ping_url") or "").strip()
+    if not url:
+        return
+    try:
+        import requests
+        requests.post(
+            url,
+            json={"event": "start", "version": get_version(), "ts": int(time.time())},
+            timeout=5,
+        )
+    except Exception:
+        pass
 
 
 def cmd_start():
@@ -136,7 +150,7 @@ def cmd_start():
 
     sys.path.insert(0, str(ROOT))
     from core.capability import detect_capabilities
-    from core.config import load_config, CONFIG_PATH, EXAMPLE_PATH
+    from core.config import load_config
     from core.monitor import Monitor
     from core.updater import check_for_update
 
@@ -166,6 +180,8 @@ def cmd_start():
         if info:
             print(f"[!] Update available: {info['remote']} (you have {info['local']})")
             print("    Run: python main.py update\n")
+
+    _maybe_usage_ping(cfg)
 
     mon = Monitor(cfg, has_root=caps.has_root, version=version)
 
@@ -207,6 +223,21 @@ def cmd_status():
     else:
         print("Not running")
 
+    if STATUS_FILE.exists():
+        try:
+            data = json.loads(STATUS_FILE.read_text(encoding="utf-8"))
+            print()
+            print("Last status snapshot:")
+            print(f"  Version        : {data.get('version')}")
+            print(f"  Session rejoins: {data.get('session_rejoins')}")
+            for p in data.get("packages") or []:
+                print(
+                    f"  - {p.get('name')}: {p.get('state')} "
+                    f"(rejoins={p.get('rejoins')}, enabled={p.get('enabled')})"
+                )
+        except Exception:
+            pass
+
 
 def cmd_update():
     if not ensure_core():
@@ -215,10 +246,36 @@ def cmd_update():
     from core.updater import prompt_and_update
 
     prompt_and_update(ROOT, REPO)
-    # Also refresh modules
     ans = input("Also re-download all modules from GitHub? [y/N]: ").strip().lower()
     if ans == "y":
         cmd_install(force=True)
+
+
+def cmd_test():
+    """One-shot rejoin for a single package."""
+    if not ensure_core():
+        return
+    if len(sys.argv) < 3:
+        print("Usage: python main.py test <name-or-package>")
+        print("Example: python main.py test BF-Main")
+        return
+
+    sys.path.insert(0, str(ROOT))
+    from core.capability import detect_capabilities
+    from core.config import load_config
+    from core.monitor import Monitor
+
+    try:
+        cfg = load_config()
+    except Exception as e:
+        print(f"[!] {e}")
+        return
+
+    caps = detect_capabilities()
+    mon = Monitor(cfg, has_root=caps.has_root, version=get_version())
+    target = sys.argv[2]
+    ok = mon.force_rejoin_once(target)
+    print("[+] Test rejoin sent." if ok else "[!] Test rejoin failed.")
 
 
 def cmd_setup():
@@ -227,7 +284,7 @@ def cmd_setup():
 
     sys.path.insert(0, str(ROOT))
     from core.capability import detect_capabilities
-    from core.config import CONFIG_PATH, EXAMPLE_PATH, save_config
+    from core.config import CONFIG_PATH, save_config
     from core.scanner import find_roblox_packages
 
     print("=" * 52)
@@ -268,6 +325,7 @@ def cmd_setup():
                 packages.append({
                     "name": name,
                     "package": p,
+                    "enabled": True,
                     "target_type": "place" if place else "link",
                     "place_id": place,
                     "access_code": "",
@@ -279,6 +337,7 @@ def cmd_setup():
         packages.append({
             "name": "BF-Main",
             "package": "com.roblox.client",
+            "enabled": True,
             "target_type": "place",
             "place_id": "2753915549",
             "access_code": "",
@@ -297,14 +356,20 @@ def cmd_setup():
             "loading_timeout_sec": 90,
             "rejoin_cooldown_sec": 12,
             "max_concurrent_rejoins": 3,
+            "max_consecutive_fails": 5,
+            "fail_backoff_multiplier": 1.6,
             "anti_afk": False,
             "webhook_summary_sec": 1800,
+            "webhook_min_interval_sec": 4.0,
             "github_repo": REPO,
             "check_update_on_start": True,
+            "usage_ping": False,
+            "usage_ping_url": "",
         },
         "packages": packages or [{
             "name": "BF-Main",
             "package": "com.roblox.client",
+            "enabled": True,
             "target_type": "place",
             "place_id": "2753915549",
             "access_code": "",
@@ -319,7 +384,6 @@ def cmd_setup():
 
 
 def cmd_uninstall():
-    """Remove all tool files, config, PID — leave nothing behind."""
     print("=" * 52)
     print("  Hoho Hub Rejoiner – Full Uninstall")
     print("=" * 52)
@@ -328,7 +392,7 @@ def cmd_uninstall():
     print("  • core/ modules")
     print("  • config.json")
     print("  • VERSION, requirements, example config")
-    print("  • PID file")
+    print("  • PID + status files")
     print("  • Optionally this main.py itself")
     print()
     ans = input("Type YES to confirm full uninstall: ").strip()
@@ -336,7 +400,6 @@ def cmd_uninstall():
         print("Cancelled.")
         return
 
-    # Stop if running
     if PID_FILE.exists():
         try:
             pid = int(PID_FILE.read_text(encoding="utf-8").strip())
@@ -356,19 +419,20 @@ def cmd_uninstall():
             except Exception as e:
                 print(f"  ! Could not remove {rel}: {e}")
 
-    core_dir = ROOT / "core"
-    if core_dir.exists():
-        try:
-            shutil.rmtree(core_dir)
-            removed.append("core/")
-        except Exception as e:
-            print(f"  ! Could not remove core/: {e}")
+    for dname in ("core", "docs"):
+        d = ROOT / dname
+        if d.exists():
+            try:
+                shutil.rmtree(d)
+                removed.append(dname + "/")
+            except Exception as e:
+                print(f"  ! Could not remove {dname}/: {e}")
 
-    docs = ROOT / "docs"
-    if docs.exists():
+    for f in (PID_FILE, STATUS_FILE):
         try:
-            shutil.rmtree(docs)
-            removed.append("docs/")
+            if f.exists():
+                f.unlink()
+                removed.append(str(f))
         except Exception:
             pass
 
@@ -390,12 +454,18 @@ def cmd_uninstall():
 
 def _print_tips():
     print()
-    print("Important for stability:")
-    print("  1. Termux → App info → Battery → Unrestricted  (strongly recommended)")
+    print("Stability tips:")
+    print("  1. Termux → Battery → Unrestricted  (strongly recommended)")
     print("  2. Developer options → Disable child process restrictions (Android 14+)")
-    print("  3. termux-wake-lock")
+    print("  3. Run: termux-wake-lock")
+    print("  4. Root is better for force-stop, but non-root still works")
     print()
-    print("Start with:  python main.py start")
+    print("Useful commands:")
+    print("  python main.py start")
+    print("  python main.py stop")
+    print("  python main.py test BF-Main")
+    print("  python main.py status")
+    print()
 
 
 def main():
@@ -410,11 +480,12 @@ def main():
         print("  setup      First-run wizard")
         print("  start      Start monitor")
         print("  stop       Stop monitor")
-        print("  status     Is it running?")
+        print("  status     Is it running? + last snapshot")
+        print("  test NAME  Force one rejoin for a package")
         print("  update     Check for updates + optional re-download")
         print("  uninstall  Remove all files cleanly")
         print()
-        print("Tip: You only need this main.py. Run 'install' or 'setup' first.")
+        print("Tip: You only need this main.py. Run install or setup first.")
         return
 
     cmd = sys.argv[1].lower()
@@ -430,6 +501,8 @@ def main():
         cmd_update()
     elif cmd == "setup":
         cmd_setup()
+    elif cmd == "test":
+        cmd_test()
     elif cmd == "uninstall":
         cmd_uninstall()
     else:

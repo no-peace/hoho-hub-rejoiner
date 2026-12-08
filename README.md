@@ -1,29 +1,32 @@
 # Hoho Hub Rejoiner
 
-Lightweight dual-mode (root + non-root) Roblox auto-rejoiner for the **Hoho Hub** community.
+Lightweight dual-mode (root + non-root) Roblox auto-rejoiner for the Hoho Hub community.
 
-Works on physical Android, emulators, and cloud phones (rooted or not).
+Works on physical Android, emulators, and cloud phones — rooted or not.
 
-**Version: 0.3.0** · Fully free
+**Version 0.4.0** · Fully free
 
 ---
 
 ## Features
 
-- Dual root / non-root (one tool)
-- Place ID, Private Server link, JobId
+- One tool for root and non-root
+- Place ID, private server link, JobId
 - Multi-package (clones, Delta-style, etc.)
+- Per-package enable / disable
 - Multi-signal detection + hysteresis (fewer false rejoins)
-- Protected Loading state
+- Protected loading window + fail backoff
 - Floating / freeform window friendly
-- Clean start / stop + full uninstall
+- Clean start / stop / full uninstall
 - Rich Discord webhooks (start, stop, rejoin, stuck, periodic summary)
-- Bootstrapper: distribute only `main.py` — it downloads the rest
-- Low CPU / adaptive polling
+- Rate-limited webhooks (less spam)
+- Bootstrapper: distribute only `main.py`
+- Low CPU adaptive polling
+- Optional anonymous usage ping (off by default)
 
 ---
 
-## Quick start (recommended)
+## Quick start
 
 Give users **only** `main.py`.
 
@@ -31,9 +34,8 @@ Give users **only** `main.py`.
 pkg update && pkg install python
 pip install requests
 
-# put main.py somewhere, then:
-python main.py install    # downloads core modules from GitHub
-python main.py setup      # wizard
+python main.py install
+python main.py setup
 python main.py start
 ```
 
@@ -57,30 +59,57 @@ python main.py start
 | `setup` | First-run wizard |
 | `start` | Start the monitor |
 | `stop` | Clean stop |
-| `status` | Running or not |
+| `status` | Running or not + last snapshot |
+| `test NAME` | Force one rejoin for a package |
 | `update` | Check version + optional re-download |
-| `uninstall` | Remove **all** files (optional delete main.py too) |
+| `uninstall` | Remove all files (optional delete main.py) |
+
+---
+
+## Config notes
+
+- Set `"enabled": false` on a package to keep it in config without monitoring it.
+- `max_consecutive_fails` + `fail_backoff_multiplier` control long cooldown after repeated failures.
+- `webhook_summary_sec` (default 1800) = periodic Discord summary interval.
+- `webhook_min_interval_sec` spaces out webhook posts.
 
 ---
 
 ## Stability tips
 
-1. Termux → Battery → **Unrestricted** (strongly recommended — tool only warns)
+1. Termux → Battery → **Unrestricted** (strongly recommended)
 2. Developer options → Disable child process restrictions (Android 14+)
 3. `termux-wake-lock`
-
-Root is recommended for best force-stop behaviour, but non-root still works.
+4. Root is better for force-stop; non-root still works via deep-link relaunch
 
 ---
 
 ## Webhooks
 
-Set `webhook_url` in config (or during setup). Events sent:
+Set `webhook_url` in config (or during setup). Events:
 
 - Monitor started / stopped
 - Rejoin success / failed
 - Possible stuck / loading timeout
-- Periodic status summary (default every 30 min, configurable via `webhook_summary_sec`)
+- Periodic status summary
+
+---
+
+## Usage count (optional)
+
+There is no automatic user tracking.
+
+If you want approximate counts later:
+
+1. GitHub repo Insights → Traffic (clones / unique cloners)
+2. Or set in config:
+
+```json
+"usage_ping": true,
+"usage_ping_url": "https://your-own-counter-endpoint"
+```
+
+Ping is off by default and sends only `{event, version, ts}` when enabled.
 
 ---
 

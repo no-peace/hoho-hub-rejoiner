@@ -26,18 +26,16 @@ def fetch_latest(repo: str = DEFAULT_REPO) -> Optional[dict]:
     if requests is None:
         print("[Updater] Install requests: pip install requests")
         return None
-    # Prefer releases
     try:
         r = requests.get(f"https://api.github.com/repos/{repo}/releases/latest", timeout=8)
         if r.status_code == 200:
             return r.json()
     except Exception:
         pass
-    # Fallback: VERSION file on main
     try:
         r = requests.get(f"https://raw.githubusercontent.com/{repo}/main/VERSION", timeout=6)
         if r.status_code == 200:
-            return {"tag_name": r.text.strip(), "body": "(no formal release notes)", "_fallback": True}
+            return {"tag_name": r.text.strip(), "body": "", "_fallback": True}
     except Exception as e:
         print(f"[Updater] Check failed: {e}")
     return None
@@ -92,10 +90,5 @@ def prompt_and_update(root: Path, repo: str = DEFAULT_REPO) -> None:
         return
 
     print()
-    print("[Updater] Auto file replacement is still simple.")
-    print("Recommended way right now:")
-    print(f"  cd {root}")
-    print("  git pull")
-    print()
-    print("Or re-clone:")
-    print(f"  git clone https://github.com/{repo}.git")
+    print("Run:  python main.py install")
+    print("That re-downloads all modules from GitHub.")
