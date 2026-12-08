@@ -20,7 +20,7 @@ This table reports code merged to main, not verified Android runtime behavior.
 | Webhooks | core/webhook.py | Discord URL validation, Retry-After, transient retries, bounded dedupe, mention suppression, diagnostics | Merged; no durable queue |
 | Anti-AFK | core/antiafk.py, core/monitor.py | Foreground package and display checks; success-only timer update | Merged; still opt-in and UI-risky |
 | Package scanner | core/scanner.py | Removed generic executor-name false positives | Merged |
-| Regression tests | tests/ | unittest coverage for config, monitor, updater, webhooks, scanner, subprocess/link helpers | Added; Python 3.10–3.13 CI passed |
+| Regression tests | tests/ | unittest coverage for config, monitor, updater, webhooks, scanner, subprocess/link helpers | Added; regression matrix passed during remediation before CI was removed at user request |
 | CI | .github/workflows/python.yml | Automated GitHub Actions workflow | Removed at user request; do not run CI |
 | Documentation | README.md, docs/* | Capability boundaries, install behavior, modes, audit and remediation | Merged |
 
