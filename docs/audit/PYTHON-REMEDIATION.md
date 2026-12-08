@@ -29,11 +29,12 @@ This table reports code merged to main, not verified Android runtime behavior.
 1. Python mode cannot read Roblox's rendered disconnect/reconnect UI through ordinary Termux process checks.
 2. A successful Android launch intent is not proof of a server join.
 3. Recovery is sequential; max_concurrent_rejoins is a legacy compatibility setting only.
-4. The installer stages and rolls back ordinary exceptions, but a sudden process kill/power loss during multi-file replacement can still leave a mixed install.
-5. The installer trusts GitHub over TLS and an immutable commit SHA; it does not verify a signed manifest.
-6. Webhook delivery is synchronous and has no durable queue.
-7. Anti-AFK can still interact with a game UI and should remain disabled unless the user explicitly accepts that risk.
-8. Roblox deep-link behavior can change; share links are preferred by current Roblox documentation.
+4. Existing 0.5.x single-file installs must refresh main.py manually once because the old bootstrapper did not update itself. After that, the 0.6.0 installer refreshes main.py too.
+5. The installer stages and rolls back ordinary exceptions, but a sudden process kill/power loss during multi-file replacement can still leave a mixed install.
+6. The installer trusts GitHub over TLS and an immutable commit SHA; it does not verify a signed manifest.
+7. Webhook delivery is synchronous and has no durable queue.
+8. Anti-AFK can still interact with a game UI and should remain disabled unless the user explicitly accepts that risk.
+9. Roblox deep-link behavior can change; share links are preferred by current Roblox documentation.
 
 ## What must happen before release
 
