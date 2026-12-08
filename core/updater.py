@@ -111,11 +111,11 @@ def check_for_update(root: Path, repo: str = DEFAULT_REPO) -> Optional[dict]:
     return None
 
 
-def prompt_and_update(root: Path, repo: str = DEFAULT_REPO) -> None:
+def prompt_and_update(root: Path, repo: str = DEFAULT_REPO) -> bool:
     info = check_for_update(root, repo)
     if not info:
         print("[Updater] Already up to date (or could not check).")
-        return
+        return False
 
     print()
     print("=" * 50)
@@ -130,8 +130,6 @@ def prompt_and_update(root: Path, repo: str = DEFAULT_REPO) -> None:
     ans = input("Update now? [y/N]: ").strip().lower()
     if ans != "y":
         print("[Updater] Skipped.")
-        return
+        return False
 
-    print()
-    print("Run: python main.py install")
-    print("The installer downloads a consistent source snapshot and stages it before replacing files.")
+    return True
