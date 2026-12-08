@@ -18,7 +18,7 @@
   },
   "packages": [
     {
-      "name": "BF-Main",
+      "name": "Roblox-Main",
       "package": "com.roblox.client",
       "enabled": true,
       "target_type": "place",
