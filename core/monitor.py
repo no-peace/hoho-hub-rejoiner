@@ -1,6 +1,6 @@
 """
 Core monitor loop with state machine, hysteresis, protected loading,
-cooldowns, concurrent rejoin limit, and optional anti-AFK.
+cooldowns, concurrent rejoin limit, optional anti-AFK, and rich webhooks.
 """
 
 from __future__ import annotations
@@ -12,7 +12,13 @@ from typing import Any, List
 
 from .detector import check_health
 from .utils import force_stop, launch_deeplink, build_deeplink, random_delay
-from .webhook import notify_rejoin
+from .webhook import (
+    notify_rejoin,
+    notify_started,
+    notify_stopped,
+    notify_stuck,
+    notify_summary,
+)
 from .antiafk import maybe_antiafk
 
 
@@ -20,7 +26,7 @@ class State(Enum):
     HEALTHY = auto()
     SUSPECT = auto()
     REJOINING = auto()
-    LOADING = auto()      # protected
+    LOADING = auto()
     COOLDOWN = auto()
     FAILED = auto()
 
@@ -43,17 +49,21 @@ class PackageRuntime:
     consecutive_fails: int = 0
     last_reason: str = ""
     last_error: str = ""
+    notified_stuck: bool = False
 
 
 class Monitor:
-    def __init__(self, config: dict[str, Any], has_root: bool = False):
+    def __init__(self, config: dict[str, Any], has_root: bool = False, version: str = "0.0.0"):
         self.config = config
         self.global_cfg = config["global"]
         self.has_root = has_root
+        self.version = version
         self.packages: List[PackageRuntime] = []
         self._stop = False
         self._active_rejoins = 0
         self._last_antiafk = 0.0
+        self._last_summary = 0.0
+        self._session_rejoins = 0
 
         for p in config["packages"]:
             self.packages.append(
@@ -70,6 +80,9 @@ class Monitor:
 
     def request_stop(self):
         self._stop = True
+
+    def _webhook(self) -> str:
+        return self.global_cfg.get("webhook_url", "") or ""
 
     def _hysteresis_needed(self) -> int:
         s = self.global_cfg.get("strictness", "balanced")
@@ -99,6 +112,7 @@ class Monitor:
         self._active_rejoins += 1
         print(f"  -> Rejoining {rt.name} ({rt.package})...")
         success = False
+        reason = rt.last_reason or ""
         try:
             if self.has_root:
                 force_stop(rt.package, root=True)
@@ -108,6 +122,7 @@ class Monitor:
             ok = launch_deeplink(link, package=rt.package)
             if ok:
                 rt.total_rejoins += 1
+                self._session_rejoins += 1
                 rt.last_rejoin = time.time()
                 rt.state = State.LOADING
                 timeout = float(self.global_cfg.get("loading_timeout_sec", 90))
@@ -116,6 +131,7 @@ class Monitor:
                 rt.bad_checks = 0
                 rt.consecutive_fails = 0
                 rt.last_error = ""
+                rt.notified_stuck = False
                 success = True
                 print(f"  -> Launch sent. Protected LOADING until +{int(timeout)}s")
             else:
@@ -125,9 +141,14 @@ class Monitor:
         finally:
             self._active_rejoins = max(0, self._active_rejoins - 1)
 
-        webhook = self.global_cfg.get("webhook_url", "")
-        if webhook:
-            notify_rejoin(webhook, rt.name, rt.package, success, rt.total_rejoins)
+        notify_rejoin(
+            self._webhook(),
+            rt.name,
+            rt.package,
+            success,
+            rt.total_rejoins,
+            reason=reason if success else (rt.last_error or reason),
+        )
 
         if not success:
             cd = float(self.global_cfg.get("rejoin_cooldown_sec", 12))
@@ -144,6 +165,15 @@ class Monitor:
             if rt.state == State.LOADING:
                 if now < rt.loading_until:
                     continue
+                # Loading timed out — possible stuck
+                if not rt.notified_stuck:
+                    notify_stuck(
+                        self._webhook(),
+                        rt.name,
+                        rt.package,
+                        detail="Loading protection window expired.",
+                    )
+                    rt.notified_stuck = True
                 rt.state = State.HEALTHY
 
             if rt.state == State.COOLDOWN:
@@ -198,30 +228,50 @@ class Monitor:
         print(f"  Anti-AFK   : {self.global_cfg.get('anti_afk', False)}")
         print()
 
+        notify_started(
+            self._webhook(),
+            self.version,
+            len(self.packages),
+            self.has_root,
+        )
+
         healthy_poll = float(self.global_cfg.get("healthy_poll_sec", 1.5))
         suspect_poll = float(self.global_cfg.get("suspect_poll_sec", 0.6))
         anti_afk_enabled = bool(self.global_cfg.get("anti_afk", False))
+        summary_every = float(self.global_cfg.get("webhook_summary_sec", 1800))  # 30 min default
 
-        while not self._stop:
-            any_suspect = any(
-                p.state in (State.SUSPECT, State.REJOINING) for p in self.packages
-            )
-            poll = suspect_poll if any_suspect else healthy_poll
+        self._last_summary = time.time()
 
-            self.tick()
+        try:
+            while not self._stop:
+                any_suspect = any(
+                    p.state in (State.SUSPECT, State.REJOINING) for p in self.packages
+                )
+                poll = suspect_poll if any_suspect else healthy_poll
 
-            # Optional very light anti-AFK
-            self._last_antiafk = maybe_antiafk(
-                anti_afk_enabled, self._last_antiafk, interval_sec=280.0
-            )
+                self.tick()
 
-            print("\033[2J\033[H", end="")
-            print("Hoho Hub Rejoiner – Live Monitor")
-            print("=" * 56)
-            for line in self.status_lines():
-                print(line)
-            print("=" * 56)
-            print("Ctrl+C or  python main.py stop  to quit")
-            time.sleep(poll)
+                self._last_antiafk = maybe_antiafk(
+                    anti_afk_enabled, self._last_antiafk, interval_sec=280.0
+                )
 
-        print("[Monitor] Stopped")
+                now = time.time()
+                if summary_every > 0 and (now - self._last_summary) >= summary_every:
+                    notify_summary(
+                        self._webhook(),
+                        self.status_lines(),
+                        self._session_rejoins,
+                    )
+                    self._last_summary = now
+
+                print("\033[2J\033[H", end="")
+                print("Hoho Hub Rejoiner – Live Monitor")
+                print("=" * 56)
+                for line in self.status_lines():
+                    print(line)
+                print("=" * 56)
+                print("Ctrl+C or  python main.py stop  to quit")
+                time.sleep(poll)
+        finally:
+            notify_stopped(self._webhook(), self._session_rejoins)
+            print("[Monitor] Stopped")

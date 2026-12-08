@@ -1,5 +1,6 @@
 """
 Capability detection: root, Android version, Termux, etc.
+Works for physical devices, emulators, and cloud phones (rooted or not).
 """
 
 from __future__ import annotations
@@ -83,10 +84,10 @@ def detect_capabilities() -> Capabilities:
             caps.notes.append(
                 "Android 12+: Enable 'Disable child process restrictions' in Developer options"
             )
-        caps.notes.append("Set Termux battery usage to Unrestricted")
+        caps.notes.append("WARNING: Set Termux battery usage to Unrestricted (recommended)")
         caps.notes.append("Run: termux-wake-lock")
 
     if not caps.has_root:
-        caps.notes.append("Root recommended for force-stop + cleaner rejoins")
+        caps.notes.append("Root recommended for force-stop + cleaner rejoins (still works without)")
 
     return caps

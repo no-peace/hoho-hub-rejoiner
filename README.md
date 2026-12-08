@@ -1,107 +1,89 @@
 # Hoho Hub Rejoiner
 
-Lightweight dual-mode (root + non-root) Roblox auto-rejoiner built for the **Hoho Hub** community.
+Lightweight dual-mode (root + non-root) Roblox auto-rejoiner for the **Hoho Hub** community.
 
-Designed for multi-account farming on cloud phones, emulators, and physical Android devices.
+Works on physical Android, emulators, and cloud phones (rooted or not).
 
-**Current version: 0.2.0**
+**Version: 0.3.0** · Fully free
 
 ---
 
 ## Features
 
-- Dual root / non-root support
-- Place ID, Private Server link, and JobId targets
-- Multi-package (clones, Delta-style apps, etc.)
-- Multi-signal detection (process + activity/window + optional logcat)
-- Hysteresis + protected Loading state → far fewer false rejoins
-- Floating / freeform window aware
-- Clean start / stop (PID file + signals)
-- Concurrent rejoin limit + smart cooldowns
-- Discord webhook notifications
-- GitHub update checker (asks before updating)
-- Interactive first-run setup wizard
-- Very low CPU / RAM usage
+- Dual root / non-root (one tool)
+- Place ID, Private Server link, JobId
+- Multi-package (clones, Delta-style, etc.)
+- Multi-signal detection + hysteresis (fewer false rejoins)
+- Protected Loading state
+- Floating / freeform window friendly
+- Clean start / stop + full uninstall
+- Rich Discord webhooks (start, stop, rejoin, stuck, periodic summary)
+- Bootstrapper: distribute only `main.py` — it downloads the rest
+- Low CPU / adaptive polling
 
 ---
 
-## Requirements
+## Quick start (recommended)
 
-- Termux (F-Droid version recommended)
-- Python 3
-- Android 8+
-
----
-
-## Install
+Give users **only** `main.py`.
 
 ```bash
-pkg update && pkg install python git
+pkg update && pkg install python
+pip install requests
+
+# put main.py somewhere, then:
+python main.py install    # downloads core modules from GitHub
+python main.py setup      # wizard
+python main.py start
+```
+
+Or clone the full repo:
+
+```bash
 git clone https://github.com/no-peace/hoho-hub-rejoiner.git
 cd hoho-hub-rejoiner
 pip install -r requirements.txt
+python main.py setup
+python main.py start
 ```
 
 ---
 
-## Usage
+## Commands
 
-```bash
-python main.py setup     # first-run wizard (detects packages, creates config)
-# edit config.json if needed
-
-python main.py start     # start the monitor
-python main.py stop      # clean stop
-python main.py status
-python main.py update    # check GitHub for new version
-```
-
----
-
-## Config
-
-Copy or let the setup wizard create `config.json`.
-
-Important global keys:
-
-| Key | Default | Meaning |
-|-----|---------|--------|
-| `strictness` | balanced | conservative / balanced / aggressive |
-| `loading_timeout_sec` | 90 | Protected time after a rejoin |
-| `rejoin_cooldown_sec` | 12 | Base cooldown after failed rejoin |
-| `max_concurrent_rejoins` | 3 | How many packages can rejoin at once |
-| `webhook_url` | "" | Discord webhook |
-| `check_update_on_start` | true | Check GitHub on launch |
-
-Each package needs at least one of: `place_id`, `private_link`, or `job_id`.
+| Command | Description |
+|---------|-------------|
+| `install` | Download / refresh all modules from GitHub |
+| `setup` | First-run wizard |
+| `start` | Start the monitor |
+| `stop` | Clean stop |
+| `status` | Running or not |
+| `update` | Check version + optional re-download |
+| `uninstall` | Remove **all** files (optional delete main.py too) |
 
 ---
 
-## Stability Tips (very important)
+## Stability tips
 
-1. Termux → App info → Battery → **Unrestricted**
-2. Developer options → **Disable child process restrictions** (Android 14+)
-3. Run `termux-wake-lock`
-4. Root is strongly recommended for best results (force-stop + cleaner detection)
+1. Termux → Battery → **Unrestricted** (strongly recommended — tool only warns)
+2. Developer options → Disable child process restrictions (Android 14+)
+3. `termux-wake-lock`
+
+Root is recommended for best force-stop behaviour, but non-root still works.
 
 ---
 
-## How detection works
+## Webhooks
 
-- Process must be alive
-- Activity / window stack is checked (floating windows count as healthy)
-- Optional logcat keywords (root only) for crash / 277 / 279 etc.
-- Multiple consecutive bad checks required before a rejoin (hysteresis)
-- After launching, the package enters a protected Loading state
+Set `webhook_url` in config (or during setup). Events sent:
 
-This design specifically reduces the false-detection problems of earlier scripts.
+- Monitor started / stopped
+- Rejoin success / failed
+- Possible stuck / loading timeout
+- Periodic status summary (default every 30 min, configurable via `webhook_summary_sec`)
 
 ---
 
 ## License
 
-TBD by Hoho Hub owner.
-
----
-
-Made for Hoho Hub
+Free for Hoho Hub community use. See LICENSE.

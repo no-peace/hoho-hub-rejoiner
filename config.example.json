@@ -8,6 +8,7 @@
     "rejoin_cooldown_sec": 12,
     "max_concurrent_rejoins": 3,
     "anti_afk": false,
+    "webhook_summary_sec": 1800,
     "github_repo": "no-peace/hoho-hub-rejoiner",
     "check_update_on_start": true
   },
