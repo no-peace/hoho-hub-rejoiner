@@ -107,7 +107,10 @@ def send_webhook(
                     delay = float(header_delay) if header_delay else float(response.json().get("retry_after", 1.0))
                 except (ValueError, TypeError, AttributeError):
                     delay = 1.0
-                time.sleep(min(max(delay, 0.25), 5.0))
+                if delay > 30.0:
+                    _LOGGER.warning("Discord Retry-After %.1fs exceeds the inline retry budget; notification deferred.", delay)
+                    return False
+                time.sleep(max(delay, 0.25))
                 continue
             if response.status_code in (500, 502, 503, 504) and attempt < 2:
                 time.sleep(0.5 * (2 ** attempt))
