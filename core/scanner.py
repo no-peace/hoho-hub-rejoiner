@@ -43,8 +43,7 @@ def find_roblox_packages() -> List[str]:
         low = pkg.lower()
         if "roblox" in low and pkg not in found:
             found.append(pkg)
-        # Common clone / delta patterns
-        elif any(x in low for x in ("delta", "codex", "hydrogen", "fluxus", "arceus")):
-            if pkg not in found:
-                found.append(pkg)
+        # Avoid guessing from generic executor names (for example "delta"
+        # or "codex"): unrelated apps can share those names. Add custom
+        # package identifiers manually in config.json.
     return found
