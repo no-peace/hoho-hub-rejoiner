@@ -444,6 +444,14 @@ def cmd_setup():
             _print_tips()
             return
 
+    def prompt_target():
+        while True:
+            place = input("    Place ID for the Roblox experience (optional if using a private server link): ").strip()
+            link = input("    Private server/share link (optional if using a Place ID): ").strip()
+            if place or link:
+                return place, link
+            print("    Enter either a Place ID or a private server/share link.")
+
     packages = []
     if found:
         print("Add detected packages to config? (recommended)")
@@ -451,8 +459,7 @@ def cmd_setup():
             a = input(f"  Include {p}? [Y/n]: ").strip().lower()
             if a in ("", "y", "yes"):
                 name = input(f"    Friendly name (default={p}): ").strip() or p
-                place = input("    Place ID (or leave empty): ").strip()
-                link = input("    Private server link (or leave empty): ").strip()
+                place, link = prompt_target()
                 packages.append({
                     "name": name,
                     "package": p,
@@ -465,8 +472,7 @@ def cmd_setup():
                 })
     else:
         print("No packages detected. Creating a generic Roblox package template.")
-        place = input("    Place ID for the Roblox experience (leave empty to configure a private link later): ").strip()
-        link = input("    Private server/share link (optional): ").strip()
+        place, link = prompt_target()
         packages.append({
             "name": "Roblox-Main",
             "package": "com.roblox.client",
@@ -477,6 +483,10 @@ def cmd_setup():
             "job_id": "",
             "private_link": link,
         })
+
+    if not packages:
+        print("[!] No Roblox package selected. Setup cancelled; existing config was not changed.")
+        return
 
     webhook = input("Discord webhook URL (optional, Enter to skip): ").strip()
 
@@ -498,7 +508,7 @@ def cmd_setup():
             "github_repo": REPO,
             "check_update_on_start": True,
         },
-        "packages": packages or [{
+        "packages": packages,
             "name": "Roblox-Main",
             "package": "com.roblox.client",
             "enabled": True,
