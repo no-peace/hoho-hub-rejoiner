@@ -1,83 +1,102 @@
-"""
-Shared helpers for process checks, force-stop, deep-links, and delays.
-"""
+"""Android process helpers, safe shell execution, and Roblox link building."""
 
 from __future__ import annotations
 
 import random
 import re
+import shlex
 import subprocess
 import time
 from typing import List, Optional, Tuple
+from urllib.parse import parse_qs, urlencode, urlsplit
+
+PACKAGE_RE = re.compile(r"^[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)+$")
+PLACE_RE = re.compile(r"^[0-9]{1,20}$")
+JOB_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
 
 
 def run_cmd(cmd: List[str], timeout: float = 8.0, root: bool = False) -> Tuple[int, str, str]:
+    """Run a command without a local shell; quote only the su -c boundary."""
+    if not cmd or not all(isinstance(arg, str) for arg in cmd):
+        return 1, "", "invalid command"
+    if timeout <= 0:
+        return 1, "", "timeout must be positive"
     try:
-        if root:
-            # Quote each arg so spaces / special chars survive su -c
-            quoted = " ".join("'" + a.replace("'", "'\\''") + "'" for a in cmd)
-            full = ["su", "-c", quoted]
-        else:
-            full = cmd
-        p = subprocess.run(
-            full,
-            capture_output=True,
-            text=True,
-            timeout=timeout,
+        full = ["su", "-c", shlex.join(cmd)] if root else cmd
+        result = subprocess.run(
+            full, capture_output=True, text=True, timeout=timeout,
+            check=False, errors="replace",
         )
-        return p.returncode, (p.stdout or "").strip(), (p.stderr or "").strip()
+        return result.returncode, (result.stdout or "").strip(), (result.stderr or "").strip()
     except subprocess.TimeoutExpired:
-        return 1, "", "timeout"
-    except Exception as e:
-        return 1, "", str(e)
+        return 124, "", f"command timed out after {timeout:g}s"
+    except FileNotFoundError as exc:
+        return 127, "", str(exc)
+    except (OSError, ValueError) as exc:
+        return 1, "", str(exc)
+
+
+def _valid_package(package: str) -> bool:
+    return bool(PACKAGE_RE.fullmatch(package))
 
 
 def is_package_running(package: str, root: bool = False) -> bool:
-    code, out, _ = run_cmd(["pidof", package], timeout=3.0)
+    if not _valid_package(package):
+        return False
+
+    code, out, _ = run_cmd(["pidof", package], timeout=3.0, root=root)
     if code == 0 and out.strip():
         return True
 
-    # Avoid substring false positives (e.g. com.roblox.client vs .client.v2)
-    code, out, _ = run_cmd(["ps", "-A", "-o", "NAME="], timeout=4.0)
-    if code != 0 or not out:
-        code, out, _ = run_cmd(["ps", "-A"], timeout=4.0)
-    if code != 0 or not out:
-        return False
-
-    pat = re.compile(r"(?:^|\s)" + re.escape(package) + r"(?:\s|$)")
-    for line in out.splitlines():
-        line = line.strip()
-        if not line:
+    # Android variants differ in ps syntax and output columns.
+    for command in (["ps", "-A", "-o", "NAME="], ["ps", "-A"]):
+        code, out, _ = run_cmd(command, timeout=4.0, root=root)
+        if code != 0 or not out:
             continue
-        # NAME= column is often just the package
-        if line == package or line.endswith("/" + package):
-            return True
-        if pat.search(line):
-            return True
+        for line in out.splitlines():
+            columns = line.strip().split()
+            if package in columns or any(col.endswith("/" + package) for col in columns):
+                return True
     return False
 
 
 def force_stop(package: str, root: bool = False) -> bool:
-    if not root:
-        run_cmd(["input", "keyevent", "3"], timeout=3.0)  # HOME
+    if not _valid_package(package) or not root:
         return False
-    code, _, _ = run_cmd(["am", "force-stop", package], root=True, timeout=6.0)
+    code, _, _ = run_cmd(["am", "force-stop", package], root=True, timeout=8.0)
     return code == 0
 
 
 def launch_deeplink(url: str, package: Optional[str] = None) -> bool:
-    """Launch Roblox via deep link. Tries package-scoped first, then generic."""
+    """Ask Android to resolve a validated Roblox link; success means launch accepted, not joined."""
+    try:
+        parsed = urlsplit(url)
+    except ValueError:
+        return False
+    if parsed.scheme == "roblox":
+        if parsed.netloc not in {"experiences", "placeId", "navigation"}:
+            return False
+    elif parsed.scheme == "https":
+        host = (parsed.hostname or "").lower()
+        if host != "roblox.com" and not host.endswith(".roblox.com"):
+            return False
+    else:
+        return False
+
     cmd = ["am", "start", "-a", "android.intent.action.VIEW", "-d", url]
     if package:
-        cmd_p = cmd + ["-p", package]
-        code, _, _ = run_cmd(cmd_p, timeout=6.0)
-        if code == 0:
+        if not _valid_package(package):
+            return False
+        code, out, err = run_cmd(cmd + ["-p", package], timeout=10.0)
+        if code == 0 and "error" not in (out + err).lower():
             return True
-    code, _, _ = run_cmd(cmd, timeout=6.0)
-    return code == 0
+    code, out, err = run_cmd(cmd, timeout=10.0)
+    return code == 0 and "error" not in (out + err).lower()
 
 
 def random_delay(min_s: float = 0.8, max_s: float = 2.2) -> None:
+    if min_s < 0 or max_s < min_s:
+        raise ValueError("invalid delay range")
     time.sleep(random.uniform(min_s, max_s))
 
 
@@ -87,18 +106,39 @@ def build_deeplink(
     job_id: str = "",
     private_link: str = "",
 ) -> str:
+    """Build the legacy direct-to-app URI; Roblox currently recommends share links."""
     if private_link and private_link.strip():
-        return private_link.strip()
-    if not place_id:
-        raise ValueError("place_id or private_link required")
-    base = f"roblox://experiences/start?placeId={place_id}"
+        value = private_link.strip()
+        parsed = urlsplit(value)
+        if parsed.scheme == "roblox":
+            if parsed.netloc not in {"experiences", "placeId", "navigation"}:
+                raise ValueError("unsupported Roblox deep-link format")
+        elif parsed.scheme == "https":
+            host = (parsed.hostname or "").lower()
+            if host != "roblox.com" and not host.endswith(".roblox.com"):
+                raise ValueError("private_link must point to a Roblox domain")
+        else:
+            raise ValueError("private_link must be an HTTPS Roblox URL or roblox:// URL")
+        return value
+
+    place_id = str(place_id).strip()
+    access_code = str(access_code).strip()
+    job_id = str(job_id).strip()
+    if not PLACE_RE.fullmatch(place_id):
+        raise ValueError("a numeric place_id is required")
+    if access_code and (len(access_code) > 256 or any(ord(c) < 32 for c in access_code)):
+        raise ValueError("invalid access_code")
+    if job_id and not JOB_RE.fullmatch(job_id):
+        raise ValueError("invalid job_id")
+
+    params = {"placeId": place_id}
     if access_code:
-        base += f"&accessCode={access_code}"
+        params["accessCode"] = access_code
     if job_id:
-        base += f"&gameInstanceId={job_id}"
-    return base
+        params["gameInstanceId"] = job_id
+    return "roblox://experiences/start?" + urlencode(params)
 
 
 def safe_clear_screen() -> None:
-    """Clear terminal. Prefer fast ANSI; fall back to clear."""
+    """Clear terminal using ANSI without spawning a subprocess."""
     print("\033[2J\033[H", end="", flush=True)
