@@ -45,7 +45,7 @@ GLOBAL_NUMBERS = {
     "fail_backoff_multiplier": (1.0, 10.0),
 }
 GLOBAL_INTEGERS = {
-    "max_concurrent_rejoins": (1, 1),
+    "max_concurrent_rejoins": (1, 10),
     "max_consecutive_fails": (1, 100),
 }
 
@@ -113,7 +113,7 @@ def validate_config(data: dict[str, Any]) -> list[str]:
             errors.append(f"global.{key} must be between {minimum} and {maximum}")
 
     strictness = global_cfg.get("strictness", "balanced")
-    if strictness not in {"aggressive", "balanced", "conservative"}:
+    if not isinstance(strictness, str) or strictness not in {"aggressive", "balanced", "conservative"}:
         errors.append("global.strictness must be aggressive, balanced, or conservative")
 
     for key in ("anti_afk", "check_update_on_start"):
@@ -155,7 +155,7 @@ def validate_config(data: dict[str, Any]) -> list[str]:
             enabled_count += 1
 
         target_type = pkg.get("target_type", "place")
-        if target_type not in {"place", "link"}:
+        if not isinstance(target_type, str) or target_type not in {"place", "link"}:
             errors.append(f"{label}.target_type must be 'place' or 'link'")
 
         place_id = pkg.get("place_id", "")
