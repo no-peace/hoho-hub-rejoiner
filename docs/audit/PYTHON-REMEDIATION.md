@@ -21,7 +21,7 @@ This table reports code merged to main, not verified Android runtime behavior.
 | Anti-AFK | core/antiafk.py, core/monitor.py | Foreground package and display checks; success-only timer update | Merged; still opt-in and UI-risky |
 | Package scanner | core/scanner.py | Removed generic executor-name false positives | Merged |
 | Regression tests | tests/ | unittest coverage for config, monitor, updater, webhooks, scanner, subprocess/link helpers | Added; Python 3.10–3.13 CI passed |
-| CI | .github/workflows/python.yml | Python 3.10–3.13 compile and unittest matrix | Added; Python 3.10–3.13 CI passed |
+| CI | .github/workflows/python.yml | Automated GitHub Actions workflow | Removed at user request; do not run CI |
 | Documentation | README.md, docs/* | Capability boundaries, install behavior, modes, audit and remediation | Merged |
 
 ## Known remaining Python limitations
@@ -38,9 +38,13 @@ This table reports code merged to main, not verified Android runtime behavior.
 
 ## What must happen before release
 
-- GitHub Actions passed on Python 3.10–3.13; rerun it after future Python changes.
+- Do not run GitHub Actions CI. Run tests locally only when explicitly requested.
 - Test the setup wizard and config migration using real 0.5.x config files.
 - Test rooted and non-rooted Termux on physical Android devices.
 - Test multiple package IDs and recovery cooldown behavior.
 - Verify current Roblox share/direct link behavior with the installed Roblox app.
 - Update release notes only after these tests pass.
+
+## Game compatibility clarification
+
+The project is intended for Roblox games generally, not Blox Fruits or any other single experience. The default configuration label is `Roblox-Main`; it is only a user-facing label. Set each package entry's Place ID, Job ID, or private-server/share link to the Roblox experience and server you intend to launch. Game-specific link behavior should be treated as an input/configuration concern, not a hardcoded product restriction.
