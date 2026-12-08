@@ -59,6 +59,11 @@ class ConfigTests(unittest.TestCase):
         config["global"]["webhook_url"] = "https://attacker.example/api/webhooks/1/token"
         self.assertTrue(any("Discord webhook" in e for e in validate_config(config)))
 
+    def test_backoff_limit_must_be_bounded(self):
+        config = valid_config()
+        config["global"]["max_backoff_sec"] = 0
+        self.assertTrue(any("max_backoff_sec" in e for e in validate_config(config)))
+
     def test_save_is_atomic_and_loads_defaults(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "config.json"
