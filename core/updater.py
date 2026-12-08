@@ -62,14 +62,27 @@ def fetch_latest(repo: str = DEFAULT_REPO) -> Optional[dict]:
     return None
 
 
-def _version_key(value: str) -> tuple[int, int, int, int, str]:
+def _version_key(value: str) -> tuple:
     match = VERSION_RE.fullmatch(value.strip())
     if not match:
         raise ValueError(f"Invalid semantic version: {value!r}")
     major, minor, patch = (int(match.group(i)) for i in (1, 2, 3))
-    prerelease = match.group(4) or ""
-    # A stable release sorts after its prereleases.
-    return major, minor, patch, 1 if not prerelease else 0, prerelease
+    prerelease = match.group(4)
+    if prerelease is None:
+        precedence = (1, ())
+    else:
+        identifiers = []
+        for item in prerelease.split("."):
+            if item.isdigit():
+                if len(item) > 1 and item.startswith("0"):
+                    raise ValueError(f"Invalid numeric prerelease identifier: {item!r}")
+                identifiers.append((0, int(item)))
+            else:
+                identifiers.append((1, item))
+        # SemVer: numeric identifiers sort before text; a stable version
+        # sorts after every prerelease of the same major/minor/patch.
+        precedence = (0, tuple(identifiers))
+    return major, minor, patch, precedence
 
 
 def is_newer(remote: str, local: str) -> bool:
