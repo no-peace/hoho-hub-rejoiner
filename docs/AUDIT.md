@@ -1,23 +1,9 @@
-# Full audit
+# Audit index
 
-## v0.5.2 (second recheck)
+The full audit has moved into the audit folder:
 
-| ID | Severity | File | Issue | Fix |
-|----|----------|------|-------|-----|
-| R1 | High | `RejoinEngine.kt` | Webhook JSON string could fail to compile (`"{"content"..."`) | Escaped as `"{\"content\":\"$safe\"}"` |
-| R2 | Medium | `RejoinAccessibilityService.kt` | `findAccessibilityNodeInfosByText` often case-sensitive; "Reconnect" missed | Try lower/title/upper + tree scan ignore-case |
-| R3 | Low | `monitor.py` | Cooldown end intentionally falls through to same-tick health check | Documented; kept on purpose |
+- [Full source audit (2026-12-08 baseline)](audit/2026-12-08-full-audit.md)
+- [Python remediation status](audit/PYTHON-REMEDIATION.md)
+- [Audit folder index](audit/README.md)
 
-Previous 0.5.1 fixes remain in place (REJOINING stuck, false stuck webhooks, fail decay, package match, logcat, APK keywords, no a11y sleep).
-
-## Remaining known limits (not bugs)
-
-- `am start` exit code 0 does not guarantee join success
-- Disconnect UI owned by a non-Roblox system package may be missed by package filter
-- Anti-AFK fixed coordinates if enabled
-- No Gradle wrapper in repo (use Android Studio)
-- Color-only adaptive icon
-
-## Status
-
-No further critical logic bugs found in Python core or APK sources on second pass after R1–R2 fixes.
+The 0.6.0 Python changes are being developed on branch improve/python-core-hardening. This report distinguishes fixes committed to that branch from work that remains open. The APK was intentionally left unchanged.
