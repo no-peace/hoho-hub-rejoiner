@@ -509,15 +509,6 @@ def cmd_setup():
             "check_update_on_start": True,
         },
         "packages": packages,
-            "name": "Roblox-Main",
-            "package": "com.roblox.client",
-            "enabled": True,
-            "target_type": "link",
-            "place_id": "",
-            "access_code": "",
-            "job_id": "",
-            "private_link": "",
-        }],
     }
 
     try:
