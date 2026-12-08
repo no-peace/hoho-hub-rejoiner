@@ -204,7 +204,7 @@ A large configured base cooldown and multiplier could produce a cooldown measure
 
 **Remediation:** update approval is returned to main.py, which performs the staged install after the single confirmation.
 
-**Status:** fixed on branch.
+**Status:** merged.
 
 ## 4. Android/APK findings — deferred
 
@@ -236,7 +236,7 @@ No Android files were changed in this work. These findings remain open.
 - No GitHub releases or release pipeline were present in the reviewed snapshot.
 - LICENSE text combines an all-rights-reserved statement with community-use permission; the exact grant is ambiguous.
 
-### Remediation branch
+### Remediation merged into main
 
 - Python VERSION and README now identify 0.6.0; changes were merged to main.
 - Android APK version remains separately identified and unchanged.
@@ -246,7 +246,7 @@ No Android files were changed in this work. These findings remain open.
 
 ### Remaining work
 
-- Confirm CI actually passes.
+- Python CI passed on Python 3.10–3.13; rerun after future changes.
 - Clarify the license with a recognized license or explicit custom terms.
 - Add release tags and release notes only after real-device validation.
 - Add a security policy/contact and dependency update process if the project is distributed publicly.
@@ -308,4 +308,4 @@ The Python codebase is materially safer and more honest after the merged remedia
 
 The APK is the appropriate path for UI-level recovery, but its root command handling, callback blocking, secret backup exposure, and monitoring controls need a separate remediation pass.
 
-Do not merge or publish as a production-ready release until CI passes and the required Android/Termux tests are completed.
+Do not publish as a production-ready release until the required Android/Termux tests are completed.
