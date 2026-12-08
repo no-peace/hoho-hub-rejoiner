@@ -13,9 +13,7 @@
     "webhook_summary_sec": 1800,
     "webhook_min_interval_sec": 4.0,
     "github_repo": "no-peace/hoho-hub-rejoiner",
-    "check_update_on_start": true,
-    "usage_ping": false,
-    "usage_ping_url": ""
+    "check_update_on_start": true
   },
   "packages": [
     {

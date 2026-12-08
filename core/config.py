@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, List, Tuple
+from typing import Any, List
 
 ROOT = Path(__file__).parent.parent.resolve()
 CONFIG_PATH = ROOT / "config.json"
@@ -27,8 +27,6 @@ DEFAULT_GLOBAL = {
     "webhook_min_interval_sec": 4.0,
     "github_repo": "no-peace/hoho-hub-rejoiner",
     "check_update_on_start": True,
-    "usage_ping": False,
-    "usage_ping_url": "",
 }
 
 
@@ -54,7 +52,6 @@ def load_config(path: Path | None = None) -> dict[str, Any]:
 
 
 def validate_config(data: dict[str, Any]) -> List[str]:
-    """Return list of human-readable problems. Empty = ok."""
     errors: List[str] = []
     packages = data.get("packages") or []
     g = data.get("global") or {}

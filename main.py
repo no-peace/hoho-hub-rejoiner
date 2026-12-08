@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
 """
-Hoho Hub Rejoiner – Bootstrapper & entry point
+Hoho Hub Rejoiner – Bootstrapper & entry point (Termux / Python mode)
 
 Distribute only this file. On first run it pulls the rest from GitHub.
 
-Android only (physical / emulator / cloud phone). Dual root + non-root.
-Fully free.
+For Accessibility APK mode see the android/ folder.
 """
 
 from __future__ import annotations
@@ -126,24 +125,6 @@ def get_version() -> str:
         return "0.0.0"
 
 
-def _maybe_usage_ping(cfg: dict):
-    g = cfg.get("global") or {}
-    if not g.get("usage_ping"):
-        return
-    url = (g.get("usage_ping_url") or "").strip()
-    if not url:
-        return
-    try:
-        import requests
-        requests.post(
-            url,
-            json={"event": "start", "version": get_version(), "ts": int(time.time())},
-            timeout=5,
-        )
-    except Exception:
-        pass
-
-
 def cmd_start():
     if not ensure_core():
         return
@@ -180,8 +161,6 @@ def cmd_start():
         if info:
             print(f"[!] Update available: {info['remote']} (you have {info['local']})")
             print("    Run: python main.py update\n")
-
-    _maybe_usage_ping(cfg)
 
     mon = Monitor(cfg, has_root=caps.has_root, version=version)
 
@@ -252,7 +231,6 @@ def cmd_update():
 
 
 def cmd_test():
-    """One-shot rejoin for a single package."""
     if not ensure_core():
         return
     if len(sys.argv) < 3:
@@ -288,8 +266,10 @@ def cmd_setup():
     from core.scanner import find_roblox_packages
 
     print("=" * 52)
-    print("  Hoho Hub Rejoiner – Setup Wizard")
+    print("  Hoho Hub Rejoiner – Setup Wizard (Termux)")
     print("=" * 52)
+    print("For Accessibility APK mode, build android/ in Android Studio.")
+    print()
 
     caps = detect_capabilities()
     print()
@@ -363,8 +343,6 @@ def cmd_setup():
             "webhook_min_interval_sec": 4.0,
             "github_repo": REPO,
             "check_update_on_start": True,
-            "usage_ping": False,
-            "usage_ping_url": "",
         },
         "packages": packages or [{
             "name": "BF-Main",
@@ -385,15 +363,10 @@ def cmd_setup():
 
 def cmd_uninstall():
     print("=" * 52)
-    print("  Hoho Hub Rejoiner – Full Uninstall")
+    print("  Hoho Hub Rejoiner – Full Uninstall (Termux files)")
     print("=" * 52)
     print()
-    print("This will delete:")
-    print("  • core/ modules")
-    print("  • config.json")
-    print("  • VERSION, requirements, example config")
-    print("  • PID + status files")
-    print("  • Optionally this main.py itself")
+    print("This will delete Termux/Python files only (not the APK).")
     print()
     ans = input("Type YES to confirm full uninstall: ").strip()
     if ans != "YES":
@@ -444,10 +417,9 @@ def cmd_uninstall():
         try:
             (ROOT / "main.py").unlink()
             print("  - removed main.py")
-            print("[+] Fully uninstalled. Nothing left.")
+            print("[+] Fully uninstalled Termux files.")
         except Exception as e:
             print(f"  ! Could not remove main.py: {e}")
-            print("[+] Uninstalled (main.py left for you to delete).")
     else:
         print("[+] Uninstalled. main.py kept.")
 
@@ -455,16 +427,13 @@ def cmd_uninstall():
 def _print_tips():
     print()
     print("Stability tips:")
-    print("  1. Termux → Battery → Unrestricted  (strongly recommended)")
+    print("  1. Termux → Battery → Unrestricted")
     print("  2. Developer options → Disable child process restrictions (Android 14+)")
     print("  3. Run: termux-wake-lock")
-    print("  4. Root is better for force-stop, but non-root still works")
+    print("  4. Root helps force-stop; non-root still works")
+    print("  5. Need UI button clicks? Use the Accessibility APK (android/)")
     print()
-    print("Useful commands:")
-    print("  python main.py start")
-    print("  python main.py stop")
-    print("  python main.py test BF-Main")
-    print("  python main.py status")
+    print("Commands: start | stop | status | test NAME | update | uninstall")
     print()
 
 
@@ -473,19 +442,20 @@ def main():
     signal.signal(signal.SIGTERM, signal_handler)
 
     if len(sys.argv) < 2:
-        print(f"Hoho Hub Rejoiner v{get_version()}")
+        print(f"Hoho Hub Rejoiner v{get_version()} (Termux mode)")
         print()
         print("Commands:")
-        print("  install    Download / refresh all modules from GitHub")
+        print("  install    Download / refresh modules from GitHub")
         print("  setup      First-run wizard")
         print("  start      Start monitor")
         print("  stop       Stop monitor")
-        print("  status     Is it running? + last snapshot")
-        print("  test NAME  Force one rejoin for a package")
-        print("  update     Check for updates + optional re-download")
-        print("  uninstall  Remove all files cleanly")
+        print("  status     Running? + last snapshot")
+        print("  test NAME  Force one rejoin")
+        print("  update     Check updates")
+        print("  uninstall  Remove Termux files")
         print()
-        print("Tip: You only need this main.py. Run install or setup first.")
+        print("Accessibility APK mode: open android/ in Android Studio")
+        print("Modes guide: docs/MODES.md")
         return
 
     cmd = sys.argv[1].lower()
@@ -507,7 +477,6 @@ def main():
         cmd_uninstall()
     else:
         print(f"Unknown command: {cmd}")
-        print("Run without arguments to see help.")
 
 
 if __name__ == "__main__":
