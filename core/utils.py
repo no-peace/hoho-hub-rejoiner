@@ -8,7 +8,7 @@ import shlex
 import subprocess
 import time
 from typing import List, Optional, Tuple
-from urllib.parse import parse_qs, urlencode, urlsplit
+from urllib.parse import urlencode, urlsplit
 
 PACKAGE_RE = re.compile(r"^[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)+$")
 PLACE_RE = re.compile(r"^[0-9]{1,20}$")
