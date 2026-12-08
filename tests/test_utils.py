@@ -18,8 +18,10 @@ class UtilityTests(unittest.TestCase):
         self.assertEqual(query["accessCode"], ["abc+def & ghi"])
         self.assertEqual(query["gameInstanceId"], ["server_123"])
 
-    def test_legacy_experiences_uri_remains_accepted(self):
+    @patch("core.utils.run_cmd", return_value=(0, "Starting: Intent", ""))
+    def test_legacy_experiences_uri_remains_accepted(self, run_cmd_mock):
         self.assertTrue(launch_deeplink("roblox://experiences/start?placeId=123"))
+        run_cmd_mock.assert_called_once()
 
     def test_invalid_place_id_is_rejected(self):
         with self.assertRaises(ValueError):
