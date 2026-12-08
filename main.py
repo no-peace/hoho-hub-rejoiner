@@ -333,11 +333,11 @@ def cmd_status():
             print()
             print("Last status snapshot:")
             print(f"  Version        : {data.get('version')}")
-            print(f"  Session rejoins: {data.get('session_rejoins')}")
+            print(f"  Launch requests accepted: {data.get('session_launch_requests', data.get('session_rejoins', 0))}")
             for p in data.get("packages") or []:
                 print(
                     f"  - {p.get('name')}: {p.get('state')} "
-                    f"(rejoins={p.get('rejoins')}, enabled={p.get('enabled')})"
+                    f"(launches={p.get('accepted_launch_requests', p.get('rejoins', 0))}, enabled={p.get('enabled')})"
                 )
         except Exception:
             pass
@@ -501,11 +501,24 @@ def cmd_uninstall():
     if PID_FILE.exists():
         try:
             pid = int(PID_FILE.read_text(encoding="utf-8").strip())
-            os.kill(pid, signal.SIGTERM)
-            time.sleep(0.5)
-        except Exception:
-            pass
-        remove_pid()
+            if _pid_is_ours(pid):
+                os.kill(pid, signal.SIGTERM)
+                deadline = time.monotonic() + 8.0
+                while time.monotonic() < deadline:
+                    try:
+                        os.kill(pid, 0)
+                    except ProcessLookupError:
+                        break
+                    time.sleep(0.2)
+                else:
+                    print("[!] The monitor is still running; uninstall cancelled.")
+                    return
+            else:
+                print("[*] Removing a stale or mismatched PID file; no process was signalled.")
+            PID_FILE.unlink(missing_ok=True)
+        except (ValueError, OSError) as exc:
+            print(f"[!] Could not safely stop the monitor: {exc}")
+            return
 
     removed = []
     for rel in CORE_FILES + EXTRA_FILES + ["config.json"]:
