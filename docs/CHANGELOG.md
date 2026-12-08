@@ -15,7 +15,7 @@
 - Discord webhook notifications handle 429 Retry-After, retry transient server errors, bound deduplication memory, suppress mentions, and log failures locally.
 - Anti-AFK remains disabled by default and now checks foreground package and display dimensions before tapping.
 - Package scanning no longer guesses based on generic executor names.
-- Added Python regression tests and CI for Python 3.10–3.13.
+- Added Python regression tests for local/manual execution.
 - Updated README, modes guide, configuration example, and audit documentation.
 - APK sources were intentionally not changed.
 
