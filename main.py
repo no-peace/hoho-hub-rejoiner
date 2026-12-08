@@ -386,7 +386,7 @@ def cmd_test():
         return
     if len(sys.argv) < 3:
         print("Usage: python main.py test <name-or-package>")
-        print("Example: python main.py test BF-Main")
+        print("Example: python main.py test Roblox-Main")
         return
 
     sys.path.insert(0, str(ROOT))
@@ -466,7 +466,7 @@ def cmd_setup():
     else:
         print("No packages detected. Creating template for com.roblox.client")
         packages.append({
-            "name": "BF-Main",
+            "name": "Roblox-Main",
             "package": "com.roblox.client",
             "enabled": True,
             "target_type": "place",
@@ -497,7 +497,7 @@ def cmd_setup():
             "check_update_on_start": True,
         },
         "packages": packages or [{
-            "name": "BF-Main",
+            "name": "Roblox-Main",
             "package": "com.roblox.client",
             "enabled": True,
             "target_type": "place",
