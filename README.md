@@ -1,6 +1,6 @@
 # Hoho Hub Rejoiner
 
-Roblox process monitor and automatic relaunch helper for Android/Termux.
+A configurable Roblox experience/server monitor and automatic relaunch helper for Android/Termux. It is designed for Roblox games generally, not for one specific experience.
 
 **Python/Termux version: 0.6.0** · Free  
 **Accessibility APK source:** separate, currently unchanged by the Python 0.6.0 work.
@@ -77,7 +77,10 @@ python -m unittest discover -v
 - A successful am start result means Android accepted the launch intent. It does **not** prove that Roblox connected to a game server.
 - The scheduler is deliberately sequential. The legacy max_concurrent_rejoins setting is accepted for compatibility but does not enable parallel recovery.
 
-### Roblox links
+### Roblox games and links
+
+This tool is game-agnostic: it can be configured for any Roblox experience, provided you supply the correct Android package, Place ID, and (when applicable) a valid private-server/share link or Job ID. The example configuration is only a template; `name` is your own label and does not select or restrict a game. Different Roblox experiences may use different Place IDs and server-link formats.
+
 
 The generated direct-app URI uses Roblox's documented roblox://placeId=... parameter form. Roblox currently marks its older deep-link process as deprecated and recommends share links for public links. Existing Roblox HTTPS share links are accepted in private_link; prefer those where available.
 
