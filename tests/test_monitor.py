@@ -76,10 +76,12 @@ class MonitorTests(unittest.TestCase):
         monitor = Monitor(settings)
         package = monitor.packages[0]
         package.consecutive_fails = 1
-        before = __import__("time").monotonic()
+        import time
         self.assertFalse(monitor._do_rejoin(package))
         self.assertEqual(package.state, State.COOLDOWN)
-        self.assertLessEqual(package.cooldown_until - before, 60.0)
+        remaining = package.cooldown_until - time.monotonic()
+        self.assertGreater(remaining, 59.0)
+        self.assertLessEqual(remaining, 60.0)
 
     @patch("core.monitor.random_delay")
     @patch("core.monitor.force_stop", return_value=True)
