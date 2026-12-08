@@ -14,7 +14,7 @@ This plan describes the intended direction. It distinguishes implemented Python 
 - Single-instance file lock and PID identity checks.
 - Pinned Git commit downloads, staged installation, bounded download size, and rollback on replacement failure.
 - Discord webhook rate-limit handling, bounded deduplication, mention suppression, and local diagnostics.
-- Regression tests and CI workflow.
+- Regression tests for local/manual execution.
 
 ## Known Python limitations
 
@@ -26,7 +26,7 @@ This plan describes the intended direction. It distinguishes implemented Python 
 
 ## Next Python work
 
-1. Run CI and fix every failing regression test.
+1. Run the regression suite locally when requested; CI is intentionally not configured.
 2. Test on real rooted and non-rooted Android/Termux devices.
 3. Add an optional, carefully bounded diagnostic collector for recent package-scoped Android logs; it must not kill a live process based on stale log lines.
 4. Add structured recovery history and per-package counters separating attempts, accepted launch requests, and verified process restarts.
@@ -47,7 +47,7 @@ This plan describes the intended direction. It distinguishes implemented Python 
 
 ## Release requirements
 
-- CI passes on all declared Python versions.
+- Local regression suite passes on the supported Python versions.
 - Termux rooted/non-rooted smoke tests pass.
 - README, example config, VERSION, changelog, and release tag agree.
 - APK version remains separately identified until APK work is completed.
