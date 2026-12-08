@@ -42,6 +42,12 @@ class ConfigTests(unittest.TestCase):
         config["packages"].append(dict(config["packages"][0]))
         self.assertTrue(any("duplicates" in e for e in validate_config(config)))
 
+    def test_documented_roblox_direct_app_uri_is_accepted(self):
+        config = valid_config()
+        config["packages"][0]["place_id"] = ""
+        config["packages"][0]["private_link"] = "roblox://placeId=123456&accessCode=abc"
+        self.assertEqual(validate_config(config), [])
+
     def test_job_id_requires_place_id(self):
         config = valid_config()
         config["packages"][0]["place_id"] = ""
