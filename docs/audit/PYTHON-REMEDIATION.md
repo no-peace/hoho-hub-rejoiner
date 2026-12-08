@@ -1,28 +1,28 @@
 # Python remediation status — 0.6.0 branch
 
-Branch: improve/python-core-hardening  
+Merged branch: improve/python-core-hardening → main  
 Baseline: main at 0e3d946  
-This table reports code committed to the branch, not verified runtime behavior.
+This table reports code merged to main, not verified Android runtime behavior.
 
 | Area | Files | Change | Status |
 |---|---|---|---|
-| Config validation | core/config.py | Strict types/ranges, package IDs, duplicate checks, URL validation, no input mutation | Fixed on branch |
+| Config validation | core/config.py | Strict types/ranges, package IDs, duplicate checks, URL validation, no input mutation | Merged |
 | Config persistence | core/config.py | Same-directory temp file, fsync, replace, restrictive permissions | Fixed on branch |
 | Root/non-root commands | core/utils.py | Argument-list execution, shlex quoting at su boundary, timeout/error handling | Fixed on branch |
-| Process detection | core/detector.py | Process-only result with explicit session/UI limitation | Semantics fixed; UI detection unavailable |
-| Recovery scheduler | core/monitor.py | Sequential state machine, hysteresis, loading wait, capped exponential backoff | Fixed on branch; device testing pending |
+| Process detection | core/detector.py | Process-only result with explicit session/UI limitation | Merged; UI detection unavailable |
+| Recovery scheduler | core/monitor.py | Sequential state machine, hysteresis, loading wait, capped exponential backoff | Merged; device testing pending |
 | Recovery metrics | core/monitor.py, core/webhook.py, main.py | Accepted launch requests are not labelled verified rejoins | Fixed on branch |
 | Status persistence | core/monitor.py | Atomic status JSON replacement | Fixed on branch |
-| PID lifecycle | main.py | flock single-instance lock, atomic PID write, process identity checks, stop wait | Fixed on branch; Termux testing pending |
+| PID lifecycle | main.py | flock single-instance lock, atomic PID write, process identity checks, stop wait | Merged; Termux testing pending |
 | Installer | main.py | Resolve immutable commit, stage all files, bound download size, rollback on replacement error, update bootstrapper | Hardened; not crash-atomic or signed |
 | Update flow | core/updater.py, main.py | Semantic version ordering and one confirmation | Fixed on branch |
 | Deep links | core/utils.py, core/config.py | Validated URLs and URL-encoded query parameters; documented direct-app format | Fixed on branch; Roblox compatibility must be tested |
-| Webhooks | core/webhook.py | Discord URL validation, Retry-After, transient retries, bounded dedupe, mention suppression, diagnostics | Fixed on branch; no durable queue |
-| Anti-AFK | core/antiafk.py, core/monitor.py | Foreground package and display checks; success-only timer update | Improved; still opt-in and UI-risky |
+| Webhooks | core/webhook.py | Discord URL validation, Retry-After, transient retries, bounded dedupe, mention suppression, diagnostics | Merged; no durable queue |
+| Anti-AFK | core/antiafk.py, core/monitor.py | Foreground package and display checks; success-only timer update | Merged; still opt-in and UI-risky |
 | Package scanner | core/scanner.py | Removed generic executor-name false positives | Fixed on branch |
-| Regression tests | tests/ | unittest coverage for config, monitor, updater, webhooks, scanner, subprocess/link helpers | Added; CI result pending |
+| Regression tests | tests/ | unittest coverage for config, monitor, updater, webhooks, scanner, subprocess/link helpers | Added; Python 3.10–3.13 CI passed |
 | CI | .github/workflows/python.yml | Python 3.10–3.13 compile and unittest matrix | Added; run result pending |
-| Documentation | README.md, docs/* | Capability boundaries, install behavior, modes, audit and remediation | Updated on branch |
+| Documentation | README.md, docs/* | Capability boundaries, install behavior, modes, audit and remediation | Merged |
 
 ## Known remaining Python limitations
 
