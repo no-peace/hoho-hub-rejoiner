@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.HohoRejoiner" parent="Theme.MaterialComponents.DayNight.DarkActionBar">
+        <item name="colorPrimary">#5865F2</item>
+        <item name="colorPrimaryVariant">#4752C4</item>
+        <item name="colorOnPrimary">#FFFFFF</item>
+        <item name="colorSecondary">#57F287</item>
+    </style>
+</resources>

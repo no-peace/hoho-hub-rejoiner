@@ -1,23 +1,23 @@
 # Changelog
 
+## 0.5.0
+
+- Separate Accessibility APK option (`android/`)
+- Users choose Termux, APK, or both
+- APK: UI text detection, click Reconnect, deep-link fallback, optional root
+- Removed usage counter / ping
+- docs/MODES.md
+
 ## 0.4.0
 
-- Config validation with clear errors
-- Per-package `enabled` flag
-- Webhook rate limit + dedupe
-- Status snapshot file + richer `status` command
-- Safer terminal clear
-- `test` command for one-shot rejoin
-- Fail backoff settings exposed in config
-- Non-root soft nudge improvements
-- Optional usage ping (off by default)
-- README cleanup
+- Config validation, webhook rate-limit, status file
+- Per-package enabled, test command, fail backoff
+- Safer UI clear, non-root improvements
 
 ## 0.3.0
 
 - Bootstrapper main.py (install / uninstall)
-- Rich webhooks (start/stop/rejoin/stuck/summary)
-- Dual root + non-root focus only (no Windows)
+- Rich webhooks
 
 ## 0.2.x
 

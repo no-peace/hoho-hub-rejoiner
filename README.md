@@ -1,34 +1,24 @@
 # Hoho Hub Rejoiner
 
-Lightweight dual-mode (root + non-root) Roblox auto-rejoiner for the Hoho Hub community.
+Lightweight Roblox auto-rejoiner for the Hoho Hub community.
 
-Works on physical Android, emulators, and cloud phones — rooted or not.
+Works on physical Android, emulators, and cloud phones — **rooted or not**.
 
-**Version 0.4.0** · Fully free
+**Version 0.5.0** · Fully free
 
----
+You choose the mode:
 
-## Features
+1. **Termux / Python** – light, multi-account friendly  
+2. **Accessibility APK** – accurate UI detection + click Reconnect  
+3. **Both** – if you need them
 
-- One tool for root and non-root
-- Place ID, private server link, JobId
-- Multi-package (clones, Delta-style, etc.)
-- Per-package enable / disable
-- Multi-signal detection + hysteresis (fewer false rejoins)
-- Protected loading window + fail backoff
-- Floating / freeform window friendly
-- Clean start / stop / full uninstall
-- Rich Discord webhooks (start, stop, rejoin, stuck, periodic summary)
-- Rate-limited webhooks (less spam)
-- Bootstrapper: distribute only `main.py`
-- Low CPU adaptive polling
-- Optional anonymous usage ping (off by default)
+See [docs/MODES.md](docs/MODES.md).
 
 ---
 
-## Quick start
+## Termux mode (quick start)
 
-Give users **only** `main.py`.
+Distribute only `main.py` if you want:
 
 ```bash
 pkg update && pkg install python
@@ -39,77 +29,53 @@ python main.py setup
 python main.py start
 ```
 
-Or clone the full repo:
-
-```bash
-git clone https://github.com/no-peace/hoho-hub-rejoiner.git
-cd hoho-hub-rejoiner
-pip install -r requirements.txt
-python main.py setup
-python main.py start
-```
+Commands: `install` · `setup` · `start` · `stop` · `status` · `test NAME` · `update` · `uninstall`
 
 ---
 
-## Commands
+## Accessibility APK mode
 
-| Command | Description |
-|---------|-------------|
-| `install` | Download / refresh all modules from GitHub |
-| `setup` | First-run wizard |
-| `start` | Start the monitor |
-| `stop` | Clean stop |
-| `status` | Running or not + last snapshot |
-| `test NAME` | Force one rejoin for a package |
-| `update` | Check version + optional re-download |
-| `uninstall` | Remove all files (optional delete main.py) |
+Source lives in **`android/`**.
+
+1. Open `android/` in Android Studio  
+2. Build APK (`assembleDebug` / release)  
+3. Install on device  
+4. Enable **Hoho Rejoiner** under Accessibility  
+5. Set package + Place ID / private link  
+6. Battery → Unrestricted (recommended)
+
+Details: [android/README.md](android/README.md)
 
 ---
 
-## Config notes
+## Features
 
-- Set `"enabled": false` on a package to keep it in config without monitoring it.
-- `max_consecutive_fails` + `fail_backoff_multiplier` control long cooldown after repeated failures.
-- `webhook_summary_sec` (default 1800) = periodic Discord summary interval.
-- `webhook_min_interval_sec` spaces out webhook posts.
+**Termux**
+
+- Dual root / non-root
+- Place ID, private link, JobId
+- Multi-package + enable/disable per entry
+- Hysteresis, loading protection, fail backoff
+- Discord webhooks (rate-limited)
+- Bootstrap install + full uninstall
+
+**APK**
+
+- AccessibilityService limited to your package list
+- Detects disconnect / error text on screen
+- Clicks Reconnect / Retry when present
+- Deep-link fallback
+- Optional root force-stop
+- Optional webhook
 
 ---
 
 ## Stability tips
 
-1. Termux → Battery → **Unrestricted** (strongly recommended)
-2. Developer options → Disable child process restrictions (Android 14+)
-3. `termux-wake-lock`
-4. Root is better for force-stop; non-root still works via deep-link relaunch
-
----
-
-## Webhooks
-
-Set `webhook_url` in config (or during setup). Events:
-
-- Monitor started / stopped
-- Rejoin success / failed
-- Possible stuck / loading timeout
-- Periodic status summary
-
----
-
-## Usage count (optional)
-
-There is no automatic user tracking.
-
-If you want approximate counts later:
-
-1. GitHub repo Insights → Traffic (clones / unique cloners)
-2. Or set in config:
-
-```json
-"usage_ping": true,
-"usage_ping_url": "https://your-own-counter-endpoint"
-```
-
-Ping is off by default and sends only `{event, version, ts}` when enabled.
+1. Battery → Unrestricted (Termux and/or APK)
+2. Android 14+: disable child process restrictions for Termux
+3. `termux-wake-lock` when using Python mode
+4. Root improves force-stop; non-root still works
 
 ---
 
