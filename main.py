@@ -112,13 +112,26 @@ def cmd_install(force: bool = False) -> bool:
                 if rel.is_absolute() or ".." in rel.parts:
                     raise ValueError(f"Unsafe install path: {rel_path}")
                 url = f"https://raw.githubusercontent.com/{REPO}/{commit}/{rel_path}"
-                item = requests.get(url, timeout=(5, 25))
+                item = requests.get(url, timeout=(5, 25), stream=True)
                 item.raise_for_status()
-                if len(item.content) > MAX_DOWNLOAD_BYTES:
+                declared_size = item.headers.get("Content-Length")
+                if declared_size and int(declared_size) > MAX_DOWNLOAD_BYTES:
+                    item.close()
                     raise ValueError(f"Download too large: {rel_path}")
                 destination = stage_root / rel
                 destination.parent.mkdir(parents=True, exist_ok=True)
-                destination.write_bytes(item.content)
+                received = 0
+                try:
+                    with destination.open("wb") as output:
+                        for chunk in item.iter_content(chunk_size=64 * 1024):
+                            if not chunk:
+                                continue
+                            received += len(chunk)
+                            if received > MAX_DOWNLOAD_BYTES:
+                                raise ValueError(f"Download too large: {rel_path}")
+                            output.write(chunk)
+                finally:
+                    item.close()
                 staged[rel_path] = destination
                 print(f"  + staged {rel_path}")
 
@@ -164,14 +177,29 @@ def write_pid():
     global _LOCK_HANDLE
     if fcntl is None:
         raise RuntimeError("This program requires POSIX file locking (Termux/Linux).")
-    _LOCK_HANDLE = LOCK_FILE.open("a+", encoding="utf-8")
     try:
+        _LOCK_HANDLE = LOCK_FILE.open("a+", encoding="utf-8")
         fcntl.flock(_LOCK_HANDLE.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fd, temp_name = tempfile.mkstemp(prefix=".hoho-pid-", dir=PID_FILE.parent)
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            stream.write(str(os.getpid()))
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temp_name, PID_FILE)
     except BlockingIOError as exc:
-        _LOCK_HANDLE.close()
-        _LOCK_HANDLE = None
+        if _LOCK_HANDLE is not None:
+            _LOCK_HANDLE.close()
+            _LOCK_HANDLE = None
         raise RuntimeError("Another Hoho Rejoiner instance is already running.") from exc
-    PID_FILE.write_text(str(os.getpid()), encoding="utf-8")
+    except OSError as exc:
+        if _LOCK_HANDLE is not None:
+            try:
+                fcntl.flock(_LOCK_HANDLE.fileno(), fcntl.LOCK_UN)
+                _LOCK_HANDLE.close()
+            except OSError:
+                pass
+            _LOCK_HANDLE = None
+        raise RuntimeError(f"Could not create the process lock: {exc}") from exc
 
 
 def remove_pid():
@@ -458,7 +486,7 @@ def cmd_setup():
             "suspect_poll_sec": 0.6,
             "loading_timeout_sec": 90,
             "rejoin_cooldown_sec": 12,
-            "max_concurrent_rejoins": 3,
+            "max_concurrent_rejoins": 1,
             "max_consecutive_fails": 5,
             "fail_backoff_multiplier": 1.6,
             "anti_afk": False,
@@ -479,7 +507,12 @@ def cmd_setup():
         }],
     }
 
-    save_config(data)
+    try:
+        save_config(data)
+    except ValueError as exc:
+        print(f"[!] Configuration was not saved: {exc}")
+        print("    Fix the invalid value and run setup again.")
+        return
     print(f"\n[+] Saved → {CONFIG_PATH}")
     _print_tips()
 
