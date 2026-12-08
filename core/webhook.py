@@ -98,7 +98,8 @@ def send_webhook(
                 return True
             if response.status_code == 429 and attempt < 2:
                 try:
-                    delay = float(response.json().get("retry_after", 1.0))
+                    header_delay = response.headers.get("Retry-After")
+                    delay = float(header_delay) if header_delay else float(response.json().get("retry_after", 1.0))
                 except (ValueError, TypeError, AttributeError):
                     delay = 1.0
                 time.sleep(min(max(delay, 0.25), 5.0))
