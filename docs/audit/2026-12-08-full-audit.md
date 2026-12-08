@@ -302,7 +302,13 @@ Device matrix:
 - Android versions actually claimed in README; do not claim compatibility until tested.
 - Multiple Roblox package IDs, including one non-standard clone package entered manually.
 
-## 8. Final verdict
+## 8. Game scope and CI policy
+
+The project is intended for Roblox experiences generally, not one specific game. The original `BF-Main` example label was misleading and has been replaced with the neutral `Roblox-Main` label. The package label is user-defined; the configured Place ID and optional server link identify the actual experience/server.
+
+GitHub Actions CI was added during the initial remediation. At the user's direction, the workflow has since been removed and CI must not be run. Regression tests remain available for local/manual execution when explicitly requested.
+
+## 9. Final verdict
 
 The Python codebase is materially safer and more honest after the merged remediation, and the regression suite passes on Python 3.10–3.13. It is still not fully device-verified. The most important unresolved product limitation is that Python mode cannot reliably detect an in-app disconnect while Roblox's process remains alive. That is a platform-observability boundary, not a bug that can be solved by more aggressive process polling.
 
