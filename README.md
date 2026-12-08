@@ -79,7 +79,7 @@ python -m unittest discover -v
 
 ### Roblox games and links
 
-This tool is game-agnostic: it can be configured for any Roblox experience, provided you supply the correct Android package, Place ID, and (when applicable) a valid private-server/share link or Job ID. The example configuration is only a template; `name` is your own label and does not select or restrict a game. Different Roblox experiences may use different Place IDs and server-link formats.
+This tool is game-agnostic: it can be configured for any Roblox experience, provided you supply the correct Android package, Place ID, and (when applicable) a valid private-server/share link or Job ID. The example configuration is only a template; its Place ID is intentionally blank so it does not silently target a particular game. `name` is your own label and does not select or restrict a game. Different Roblox experiences may use different Place IDs and server-link formats.
 
 
 The generated direct-app URI uses Roblox's documented roblox://placeId=... parameter form. Roblox currently marks its older deep-link process as deprecated and recommends share links for public links. Existing Roblox HTTPS share links are accepted in private_link; prefer those where available.
