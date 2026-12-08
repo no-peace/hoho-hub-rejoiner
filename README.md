@@ -25,6 +25,18 @@ python -m pip install -r requirements.txt
 
 Python 3.10 or newer is required.
 
+### Updating an existing installation from 0.5.x
+
+The old bootstrapper did not update its own main.py file. Before using the new updater for the first time, refresh the bootstrapper manually:
+
+~~~bash
+pkg install curl
+curl -fL https://raw.githubusercontent.com/no-peace/hoho-hub-rejoiner/main/main.py -o main.py
+python main.py install
+~~~
+
+If you installed by cloning the repository, use git pull instead, then run python main.py install. After this one-time migration, the 0.6.0 installer refreshes the bootstrapper itself.
+
 ## Commands
 
 | Command | Purpose |
