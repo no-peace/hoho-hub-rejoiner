@@ -51,7 +51,7 @@ python -m unittest discover -v
 - Multiple configured Android package IDs, monitored sequentially.
 - Place ID, private-server/share URL, access code, and JobId configuration.
 - Hysteresis before recovery attempts.
-- Loading wait, cooldown, and exponential failure backoff.
+- Loading wait, cooldown, and capped exponential failure backoff.
 - Discord webhook notifications with rate-limit handling.
 - Atomic configuration/status writes.
 - Single-instance lock and PID identity checks.
