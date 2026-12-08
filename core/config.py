@@ -8,7 +8,7 @@ import re
 import tempfile
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 ROOT = Path(__file__).parent.parent.resolve()
 CONFIG_PATH = ROOT / "config.json"
@@ -71,7 +71,13 @@ def _valid_private_link(value: str) -> bool:
     try:
         parsed = urlsplit(value)
         if parsed.scheme == "roblox":
-            return parsed.netloc in {"experiences", "placeId", "navigation"}
+            payload = value[len("roblox://"):]
+            if payload.startswith("experiences/start?"):
+                payload = payload.split("?", 1)[1]
+            params = parse_qs(payload, keep_blank_values=True)
+            place_ids = params.get("placeId", [])
+            allowed = {"placeId", "accessCode", "gameInstanceId", "linkCode", "userId", "launchData"}
+            return bool(place_ids) and bool(ID_RE.fullmatch(place_ids[0])) and set(params).issubset(allowed)
         if parsed.scheme != "https":
             return False
         host = (parsed.hostname or "").lower()
