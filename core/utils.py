@@ -8,11 +8,30 @@ import shlex
 import subprocess
 import time
 from typing import List, Optional, Tuple
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 PACKAGE_RE = re.compile(r"^[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)+$")
 PLACE_RE = re.compile(r"^[0-9]{1,20}$")
 JOB_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
+ROBLOX_PARAMS = {"placeId", "accessCode", "gameInstanceId", "linkCode", "userId", "launchData"}
+
+
+def _valid_roblox_uri(value: str) -> bool:
+    if not value.startswith("roblox://"):
+        return False
+    payload = value[len("roblox://"):]
+    if payload.startswith("experiences/start?"):
+        payload = payload.split("?", 1)[1]
+    try:
+        params = parse_qs(payload, keep_blank_values=True)
+    except ValueError:
+        return False
+    place_ids = params.get("placeId", [])
+    return (
+        bool(place_ids)
+        and bool(PLACE_RE.fullmatch(place_ids[0]))
+        and set(params).issubset(ROBLOX_PARAMS)
+    )
 
 
 def run_cmd(cmd: List[str], timeout: float = 8.0, root: bool = False) -> Tuple[int, str, str]:
@@ -78,7 +97,7 @@ def launch_deeplink(url: str, package: Optional[str] = None) -> bool:
     except ValueError:
         return False
     if parsed.scheme == "roblox":
-        if parsed.netloc not in {"experiences", "placeId", "navigation"}:
+        if not _valid_roblox_uri(url):
             return False
     elif parsed.scheme == "https":
         host = (parsed.hostname or "").lower()
@@ -115,7 +134,7 @@ def build_deeplink(
         value = private_link.strip()
         parsed = urlsplit(value)
         if parsed.scheme == "roblox":
-            if parsed.netloc not in {"experiences", "placeId", "navigation"}:
+            if not _valid_roblox_uri(value):
                 raise ValueError("unsupported Roblox deep-link format")
         elif parsed.scheme == "https":
             host = (parsed.hostname or "").lower()
@@ -140,7 +159,7 @@ def build_deeplink(
         params["accessCode"] = access_code
     if job_id:
         params["gameInstanceId"] = job_id
-    return "roblox://experiences/start?" + urlencode(params)
+    return "roblox://" + urlencode(params)
 
 
 def safe_clear_screen() -> None:
