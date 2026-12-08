@@ -13,7 +13,7 @@ try:
 except ImportError:
     requests = None  # type: ignore
 
-_last_sent = 0.0
+_last_sent: float | None = None
 _min_interval = 4.0
 _last_keys: OrderedDict[str, float] = OrderedDict()
 _lock = threading.Lock()
@@ -77,6 +77,7 @@ def send_webhook(
         return False
 
     payload: dict = {}
+    payload["allowed_mentions"] = {"parse": []}
     if content:
         payload["content"] = content[:1900]
     if title or description:
@@ -91,7 +92,7 @@ def send_webhook(
 
     try:
         for attempt in range(3):
-            response = requests.post(url, json=payload, timeout=(4, 8))
+            response = requests.post(url, json=payload, timeout=(4, 8), allow_redirects=False)
             if response.status_code in (200, 204):
                 _record_success(dedupe_key)
                 return True
