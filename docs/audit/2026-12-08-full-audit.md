@@ -5,7 +5,7 @@
 **Repository:** no-peace/hoho-hub-rejoiner  
 **Baseline branch:** main  
 **Baseline commit:** 0e3d946 (reviewed 0.5.2 snapshot)  
-**Remediation branch:** improve/python-core-hardening  
+**Remediation branch:** improve/python-core-hardening (merged to main)  
 **Primary scope:** Python/Termux implementation  
 **Secondary scope:** Android Accessibility APK source review; no APK changes in this work.
 
@@ -13,7 +13,7 @@ The project has a useful split between a lightweight Termux process monitor and 
 
 The main weakness is observability: ordinary Termux Python can see whether an Android process exists, but it cannot reliably inspect Roblox's rendered UI or determine whether a server session is connected. The earlier implementation treated process/activity visibility as stronger evidence than it really is and described launch acceptance as rejoin success. Python 0.6.0 changes make these distinctions explicit rather than claiming a capability the platform does not provide.
 
-The remediation branch also hardens configuration, command execution, the installer, process management, webhook delivery, anti-AFK input, and test coverage. These changes are committed to the branch but have not yet been verified on a physical Android device.
+The remediation changes have been merged to main. The Python CI matrix passes on Python 3.10–3.13. Physical Android/Termux behavior remains unverified.
 
 ### Overall assessment
 
@@ -61,7 +61,7 @@ A Roblox process can remain alive while the game displays a disconnect/error scr
 
 **Remediation:** detector now reports process-alive only and explicitly states that the Roblox session/UI cannot be verified in Python mode. Monitor states use RUNNING rather than HEALTHY. The README and modes guide describe the limitation. UI-level detection remains the role of the Accessibility APK.
 
-**Status:** semantics and documentation fixed on branch; capability itself remains unresolved in Python mode by design.
+**Status:** merged; capability itself remains unresolved in Python mode by design.
 
 #### P-02. Launch intent acceptance was reported as rejoin success
 
@@ -72,7 +72,7 @@ Android's am start return code indicates that an activity launch request was acc
 
 **Remediation:** counters, status snapshots, terminal output, and webhook wording now describe accepted launch requests. The loading phase checks whether the process is present after the configured wait, but this is still not server-session verification.
 
-**Status:** wording and accounting fixed on branch; server verification remains unavailable to Python mode.
+**Status:** merged; server verification remains unavailable to Python mode.
 
 #### P-03. max_concurrent_rejoins did not create concurrency
 
@@ -96,7 +96,7 @@ Root execution must not interpolate unchecked user-controlled values into shell 
 
 **Remediation:** subprocess calls use argument arrays; the su -c boundary is built with shlex.join; package IDs are validated against Android package-name syntax; command execution has bounded timeouts and explicit error results. The APK RootHelper issue is separate and remains open.
 
-**Status:** Python path fixed on branch; Android path deferred.
+**Status:** Python path merged; Android path deferred.
 
 #### P-05. Installer downloaded mutable main-branch files independently
 
@@ -109,7 +109,7 @@ Downloading multiple files from a moving branch could install a mixture of commi
 
 **Remaining limitation:** this is not crash-atomic across the whole set. A device power loss or forced termination during the replacement loop can still leave a partially replaced installation. No signed manifest or independent checksum/signature verification is implemented. GitHub/TLS and the resolved commit SHA are the trust boundary.
 
-**Status:** significantly hardened on branch; crash-safe transaction and signed release verification remain future work.
+**Status:** merged; crash-safe transaction and signed release verification remain future work.
 
 #### P-06. PID file did not prevent duplicate instances or PID reuse
 
@@ -122,7 +122,7 @@ A shared PID file without a process lock can be stale, overwritten by another ru
 
 **Remaining limitation:** process identity checks depend on Android/Linux /proc access and the expected invocation pattern. Validate on Termux variants.
 
-**Status:** fixed on branch; device validation pending.
+**Status:** merged; device validation pending.
 
 #### P-07. Backoff could grow to an unreasonable duration
 
@@ -133,7 +133,7 @@ A large configured base cooldown and multiplier could produce a cooldown measure
 
 **Remediation:** new max_backoff_sec setting is validated and caps both failure and max-failure cooldown calculations.
 
-**Status:** fixed on branch.
+**Status:** merged.
 
 ### P2 — Configuration, links, webhooks, and robustness
 
@@ -144,7 +144,7 @@ A large configured base cooldown and multiplier could produce a cooldown measure
 
 **Remediation:** strict root/object/list checks, typed numeric bounds, booleans, strictness, Android package syntax, duplicate detection, Place ID/JobId/access-code checks, Roblox URL validation, Discord webhook validation, and non-mutating validation. Configuration writes use a same-directory temporary file and atomic replacement; restrictive permissions are applied where supported.
 
-**Status:** fixed on branch; migration against real existing config files still needs testing.
+**Status:** merged; migration against real existing config files still needs testing.
 
 #### P-09. Roblox URL construction did not encode parameters
 
@@ -155,7 +155,7 @@ A large configured base cooldown and multiplier could produce a cooldown measure
 
 **Important external dependency:** Roblox's Creator documentation marks the older deep-link process as deprecated and recommends share links for public links. Existing private/share HTTPS links are accepted when they are on Roblox domains. This URI format should be re-tested against the current Roblox Android client.
 
-**Status:** safer construction and validation fixed on branch; long-term link compatibility is dependent on Roblox.
+**Status:** safer construction and validation merged; long-term link compatibility is dependent on Roblox.
 
 #### P-10. Discord webhook handling was fragile
 
@@ -166,7 +166,7 @@ A large configured base cooldown and multiplier could produce a cooldown measure
 
 **Remaining limitation:** delivery is synchronous and no durable queue exists. A slow webhook can delay a monitor tick; notifications that exceed the inline retry budget are logged and dropped rather than queued.
 
-**Status:** fixed/improved on branch; stress and rate-limit tests pending CI.
+**Status:** merged; unit tests pass, but stress and real Discord rate-limit tests remain pending.
 
 #### P-11. Anti-AFK used fixed coordinates and advanced its timer after failed taps
 
@@ -177,7 +177,7 @@ A large configured base cooldown and multiplier could produce a cooldown measure
 
 **Remaining limitation:** no screen-layout analysis can prove that a coordinate is safe. Anti-AFK remains an opt-in feature that can interact with game UI.
 
-**Status:** improved on branch; real-device testing required.
+**Status:** merged; real-device testing required.
 
 #### P-12. Package scanner used generic executor-name substrings
 
@@ -186,7 +186,7 @@ A large configured base cooldown and multiplier could produce a cooldown measure
 
 **Remediation:** automatic discovery now uses known Roblox package IDs and package names containing Roblox. Custom package IDs can be entered manually.
 
-**Status:** fixed on branch.
+**Status:** merged.
 
 #### P-13. Status file writes could be interrupted
 
@@ -195,7 +195,7 @@ A large configured base cooldown and multiplier could produce a cooldown measure
 
 **Remediation:** write to a same-directory temporary file, flush/fsync, then replace.
 
-**Status:** fixed on branch.
+**Status:** merged.
 
 #### P-14. Update command asked for confirmation twice
 
@@ -238,10 +238,10 @@ No Android files were changed in this work. These findings remain open.
 
 ### Remediation branch
 
-- Python VERSION and README now identify 0.6.0.
+- Python VERSION and README now identify 0.6.0; changes were merged to main.
 - Android APK version remains separately identified and unchanged.
-- unittest regression coverage has been added for configuration, URLs/subprocesses, monitor state, updater version comparison, webhooks, and package scanning.
-- A GitHub Actions matrix workflow has been added for Python 3.10–3.13.
+- unittest regression coverage has been added for configuration, URLs/subprocesses, monitor state, updater version comparison, webhooks, and package scanning. The matrix passed on Python 3.10, 3.11, 3.12, and 3.13.
+- A GitHub Actions matrix workflow has been added and passed for Python 3.10–3.13.
 - Full audit and remediation notes are stored under docs/audit/.
 
 ### Remaining work
@@ -304,7 +304,7 @@ Device matrix:
 
 ## 8. Final verdict
 
-The Python codebase is materially safer and more honest after the remediation branch, but it is not yet fully verified. The most important unresolved product limitation is that Python mode cannot reliably detect an in-app disconnect while Roblox's process remains alive. That is a platform-observability boundary, not a bug that can be solved by more aggressive process polling.
+The Python codebase is materially safer and more honest after the merged remediation, and the regression suite passes on Python 3.10–3.13. It is still not fully device-verified. The most important unresolved product limitation is that Python mode cannot reliably detect an in-app disconnect while Roblox's process remains alive. That is a platform-observability boundary, not a bug that can be solved by more aggressive process polling.
 
 The APK is the appropriate path for UI-level recovery, but its root command handling, callback blocking, secret backup exposure, and monitoring controls need a separate remediation pass.
 
