@@ -146,7 +146,10 @@ class Monitor:
         if rt.consecutive_fails >= max_fails:
             multiplier = float(self.global_cfg.get("fail_backoff_multiplier", 1.6))
             base = float(self.global_cfg.get("rejoin_cooldown_sec", 12))
-            cooldown = base * (multiplier ** min(rt.consecutive_fails, 8))
+            cooldown = min(
+                float(self.global_cfg.get("max_backoff_sec", 3600)),
+                base * (multiplier ** min(rt.consecutive_fails, 8)),
+            )
             self._enter_cooldown(rt, cooldown, error=f"failure limit reached; cooling {int(cooldown)}s")
             print(f"  -> {rt.name}: failure limit reached; cooldown {int(cooldown)}s")
             return False
@@ -188,7 +191,11 @@ class Monitor:
         if not accepted:
             base = float(self.global_cfg.get("rejoin_cooldown_sec", 12))
             multiplier = float(self.global_cfg.get("fail_backoff_multiplier", 1.6))
-            self._enter_cooldown(rt, base * (multiplier ** min(rt.consecutive_fails, 6)))
+            cooldown = min(
+                float(self.global_cfg.get("max_backoff_sec", 3600)),
+                base * (multiplier ** min(rt.consecutive_fails, 6)),
+            )
+            self._enter_cooldown(rt, cooldown)
         return accepted
 
     def tick(self) -> None:
