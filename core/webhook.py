@@ -44,7 +44,8 @@ def _reserve(key: str) -> bool:
     with _lock:
         if now - _last_sent < _min_interval:
             return False
-        if key and now - _last_keys.get(key, 0.0) < _DEDUPE_WINDOW:
+        previous = _last_keys.get(key) if key else None
+        if previous is not None and now - previous < _DEDUPE_WINDOW:
             return False
         return True
 
