@@ -1,20 +1,39 @@
 # Changelog
 
+## 0.6.0 — Python/Termux hardening
+
+- Reworked configuration validation: strict types and ranges, package ID checks, duplicate detection, Roblox URL validation, and non-mutating validation.
+- Configuration and monitor status snapshots are written using temporary files and atomic replacement.
+- Root command execution uses safely quoted arguments at the su -c boundary, with bounded timeouts.
+- Roblox direct-app URI parameters are URL-encoded and use the documented placeId parameter form; legacy experiences/start links remain accepted for compatibility.
+- Health state now means process-alive only. UI/session connectivity is explicitly not claimed by Python mode.
+- Monitor counters and Discord notifications describe accepted launch requests, not verified server joins.
+- Recovery scheduler is explicitly sequential; legacy max_concurrent_rejoins remains accepted but does not enable parallel execution.
+- Added single-instance locking and PID identity checks before stop/uninstall.
+- Installer resolves one immutable Git commit, stages all files, bounds each download, and rolls back replaced files if an install step fails.
+- Installer now refreshes main.py as well as core modules.
+- Discord webhook notifications handle 429 Retry-After, retry transient server errors, bound deduplication memory, suppress mentions, and log failures locally.
+- Anti-AFK remains disabled by default and now checks foreground package and display dimensions before tapping.
+- Package scanning no longer guesses based on generic executor names.
+- Added Python regression tests and CI for Python 3.10–3.13.
+- Updated README, modes guide, configuration example, and audit documentation.
+- APK sources were intentionally not changed.
+
 ## 0.5.2
 
-- Second recheck
-- Fix APK webhook JSON string (compile-safe)
-- Case-insensitive reconnect button detection
+- Second source review and APK fixes.
+- Fixed APK webhook JSON construction.
+- Improved case-insensitive reconnect button detection.
 
 ## 0.5.1
 
-- Full audit fixes (REJOINING stuck, false stuck, fail decay, package match, logcat, APK keywords)
+- Previous source-review fixes for monitor state transitions, false stuck notifications, fail decay, package matching, logcat handling, and APK keywords.
 
 ## 0.5.0
 
-- Accessibility APK option
-- Removed usage counter
+- Accessibility APK option.
+- Removed usage counter.
 
 ## 0.4.0
 
-- Config validation, webhooks, test command, backoff
+- Configuration validation, webhooks, test command, and backoff.

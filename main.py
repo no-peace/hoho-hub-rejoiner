@@ -13,9 +13,16 @@ import json
 import os
 import shutil
 import signal
+import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
+
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - Android/Linux Termux provides fcntl
+    fcntl = None
 
 ROOT = Path(__file__).parent.resolve()
 REPO = "no-peace/hoho-hub-rejoiner"
@@ -42,7 +49,10 @@ EXTRA_FILES = [
 ]
 
 PID_FILE = Path.home() / ".hoho-rejoiner.pid"
+LOCK_FILE = Path.home() / ".hoho-rejoiner.lock"
 STATUS_FILE = Path.home() / ".hoho-rejoiner-status.json"
+_LOCK_HANDLE = None
+MAX_DOWNLOAD_BYTES = 2 * 1024 * 1024
 
 
 def _ensure_requests() -> bool:
@@ -51,46 +61,109 @@ def _ensure_requests() -> bool:
         return True
     except ImportError:
         print("[*] Installing requests...")
-        code = os.system(f"{sys.executable} -m pip install requests -q")
-        return code == 0
-
-
-def download_file(rel_path: str) -> bool:
-    import requests
-
-    url = f"{RAW_BASE}/{rel_path}"
-    dest = ROOT / rel_path
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        r = requests.get(url, timeout=20)
-        r.raise_for_status()
-        dest.write_bytes(r.content)
-        print(f"  + {rel_path}")
-        return True
-    except Exception as e:
-        print(f"  ! Failed {rel_path}: {e}")
-        return False
+        try:
+            result = subprocess.run(
+                [sys.executable, "-m", "pip", "install", "requests", "-q"],
+                check=False, timeout=120,
+            )
+            return result.returncode == 0
+        except (OSError, subprocess.TimeoutExpired):
+            return False
 
 
 def core_ready() -> bool:
-    return (ROOT / "core" / "monitor.py").exists() and (ROOT / "core" / "config.py").exists()
+    required = [ROOT / "core" / "monitor.py", ROOT / "core" / "config.py",
+                ROOT / "core" / "utils.py", ROOT / "core" / "detector.py"]
+    return all(path.is_file() for path in required)
 
 
 def cmd_install(force: bool = False) -> bool:
+    """Download one pinned Git commit, stage every file, then replace as a unit."""
     if not _ensure_requests():
-        print("[!] Could not install requests. Run: pip install requests")
+        print("[!] Could not install requests. Run: python -m pip install requests")
         return False
 
-    print(f"[*] Downloading modules from GitHub ({REPO})...")
-    ok = True
-    for f in CORE_FILES + EXTRA_FILES:
-        if not download_file(f):
-            ok = False
-    if ok:
-        print("[+] Modules ready.")
-    else:
-        print("[!] Some files failed. Check network and try again.")
-    return ok
+    import re
+    import requests
+
+    api = f"https://api.github.com/repos/{REPO}/commits/{BRANCH}"
+    headers = {"Accept": "application/vnd.github+json",
+               "X-GitHub-Api-Version": "2022-11-28"}
+    print(f"[*] Resolving a consistent source snapshot from {REPO}/{BRANCH}...")
+    try:
+        response = requests.get(api, headers=headers, timeout=(5, 15))
+        response.raise_for_status()
+        commit = str(response.json().get("sha", ""))
+        if not re.fullmatch(r"[0-9a-f]{40}", commit):
+            raise ValueError("GitHub returned an invalid commit SHA")
+    except Exception as exc:
+        print(f"[!] Could not resolve repository commit: {exc}")
+        return False
+
+    files = CORE_FILES + EXTRA_FILES + ["main.py"]
+    staged: dict[str, Path] = {}
+    try:
+        with tempfile.TemporaryDirectory(prefix=".hoho-install-", dir=ROOT) as temp:
+            stage_root = Path(temp) / "stage"
+            stage_root.mkdir()
+            for rel_path in files:
+                # The file list is fixed in source; reject traversal regardless.
+                rel = Path(rel_path)
+                if rel.is_absolute() or ".." in rel.parts:
+                    raise ValueError(f"Unsafe install path: {rel_path}")
+                url = f"https://raw.githubusercontent.com/{REPO}/{commit}/{rel_path}"
+                item = requests.get(url, timeout=(5, 25), stream=True)
+                item.raise_for_status()
+                declared_size = item.headers.get("Content-Length")
+                if declared_size and int(declared_size) > MAX_DOWNLOAD_BYTES:
+                    item.close()
+                    raise ValueError(f"Download too large: {rel_path}")
+                destination = stage_root / rel
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                received = 0
+                try:
+                    with destination.open("wb") as output:
+                        for chunk in item.iter_content(chunk_size=64 * 1024):
+                            if not chunk:
+                                continue
+                            received += len(chunk)
+                            if received > MAX_DOWNLOAD_BYTES:
+                                raise ValueError(f"Download too large: {rel_path}")
+                            output.write(chunk)
+                finally:
+                    item.close()
+                staged[rel_path] = destination
+                print(f"  + staged {rel_path}")
+
+            # Preserve originals for rollback if any replacement fails.
+            backups: dict[str, bytes | None] = {}
+            replaced: list[str] = []
+            for rel_path in files:
+                destination = ROOT / rel_path
+                backups[rel_path] = destination.read_bytes() if destination.is_file() else None
+            try:
+                for rel_path in files:
+                    destination = ROOT / rel_path
+                    destination.parent.mkdir(parents=True, exist_ok=True)
+                    os.replace(staged[rel_path], destination)
+                    replaced.append(rel_path)
+            except Exception:
+                for rel_path in reversed(replaced):
+                    destination = ROOT / rel_path
+                    previous = backups[rel_path]
+                    if previous is None:
+                        destination.unlink(missing_ok=True)
+                    else:
+                        restore = destination.with_name(destination.name + ".restore")
+                        restore.write_bytes(previous)
+                        os.replace(restore, destination)
+                raise
+
+        print(f"[+] Installed {len(files)} files from commit {commit[:12]}.")
+        return True
+    except Exception as exc:
+        print(f"[!] Install aborted; existing files were preserved where possible: {exc}")
+        return False
 
 
 def ensure_core() -> bool:
@@ -101,15 +174,49 @@ def ensure_core() -> bool:
 
 
 def write_pid():
-    PID_FILE.write_text(str(os.getpid()), encoding="utf-8")
+    global _LOCK_HANDLE
+    if fcntl is None:
+        raise RuntimeError("This program requires POSIX file locking (Termux/Linux).")
+    try:
+        _LOCK_HANDLE = LOCK_FILE.open("a+", encoding="utf-8")
+        fcntl.flock(_LOCK_HANDLE.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fd, temp_name = tempfile.mkstemp(prefix=".hoho-pid-", dir=PID_FILE.parent)
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            stream.write(str(os.getpid()))
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temp_name, PID_FILE)
+    except BlockingIOError as exc:
+        if _LOCK_HANDLE is not None:
+            _LOCK_HANDLE.close()
+            _LOCK_HANDLE = None
+        raise RuntimeError("Another Hoho Rejoiner instance is already running.") from exc
+    except OSError as exc:
+        if _LOCK_HANDLE is not None:
+            try:
+                fcntl.flock(_LOCK_HANDLE.fileno(), fcntl.LOCK_UN)
+                _LOCK_HANDLE.close()
+            except OSError:
+                pass
+            _LOCK_HANDLE = None
+        raise RuntimeError(f"Could not create the process lock: {exc}") from exc
 
 
 def remove_pid():
+    global _LOCK_HANDLE
     try:
-        if PID_FILE.exists():
+        if PID_FILE.exists() and PID_FILE.read_text(encoding="utf-8").strip() == str(os.getpid()):
             PID_FILE.unlink()
-    except Exception:
+    except OSError:
         pass
+    if _LOCK_HANDLE is not None:
+        try:
+            if fcntl is not None:
+                fcntl.flock(_LOCK_HANDLE.fileno(), fcntl.LOCK_UN)
+            _LOCK_HANDLE.close()
+        except OSError:
+            pass
+        _LOCK_HANDLE = None
 
 
 def signal_handler(signum, frame):
@@ -135,7 +242,11 @@ def cmd_start():
     from core.monitor import Monitor
     from core.updater import check_for_update
 
-    write_pid()
+    try:
+        write_pid()
+    except RuntimeError as e:
+        print(f"[!] {e}")
+        return
     version = get_version()
     print(f"Hoho Hub Rejoiner v{version}")
     print("-" * 42)
@@ -178,27 +289,69 @@ def cmd_start():
         print("[*] Fully stopped.")
 
 
+def _pid_is_ours(pid: int) -> bool:
+    """Verify a PID belongs to this exact checkout before signalling it."""
+    proc = Path("/proc") / str(pid)
+    try:
+        cwd = (proc / "cwd").resolve()
+        raw = (proc / "cmdline").read_bytes()
+        args = [part.decode("utf-8", errors="replace") for part in raw.split(b"\0") if part]
+        if cwd != ROOT and not any(
+            arg.endswith("main.py") and Path(arg).is_absolute()
+            and Path(arg).resolve() == ROOT / "main.py" for arg in args
+        ):
+            return False
+        return any(
+            arg == "main.py" or (
+                Path(arg).is_absolute() and Path(arg).resolve() == ROOT / "main.py"
+            ) for arg in args
+        ) and "start" in args
+    except (OSError, RuntimeError, ValueError):
+        return False
+
+
 def cmd_stop():
     if not PID_FILE.exists():
         print("[!] No running instance (no PID file).")
         return
-    pid = PID_FILE.read_text(encoding="utf-8").strip()
-    print(f"[*] Sending stop to PID {pid}...")
     try:
-        os.kill(int(pid), signal.SIGTERM)
-        time.sleep(0.4)
-        remove_pid()
-        print("[*] Stop signal sent.")
+        pid = int(PID_FILE.read_text(encoding="utf-8").strip())
+        if pid <= 1:
+            raise ValueError("invalid PID")
+        os.kill(pid, 0)
+        if not _pid_is_ours(pid):
+            print("[!] PID file does not identify this Hoho Rejoiner checkout; refusing to signal it.")
+            PID_FILE.unlink(missing_ok=True)
+            return
+        print(f"[*] Sending stop to PID {pid}...")
+        os.kill(pid, signal.SIGTERM)
+        deadline = time.monotonic() + 8.0
+        while time.monotonic() < deadline:
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                print("[+] Process stopped.")
+                return
+            time.sleep(0.2)
+        print("[!] Stop signal sent, but process has not exited yet. Check: python main.py status")
     except ProcessLookupError:
-        print("[!] Process already gone. Cleaned PID file.")
-        remove_pid()
-    except Exception as e:
-        print(f"[!] {e}")
+        print("[!] Process already gone. Cleaning stale PID file.")
+        try:
+            PID_FILE.unlink(missing_ok=True)
+        except OSError:
+            pass
+    except (ValueError, OSError) as exc:
+        print(f"[!] Could not stop instance safely: {exc}")
 
 
 def cmd_status():
     if PID_FILE.exists():
-        print(f"Running (PID {PID_FILE.read_text(encoding='utf-8').strip()})")
+        try:
+            pid = int(PID_FILE.read_text(encoding="utf-8").strip())
+            print(f"Running (PID {pid})" if _pid_is_ours(pid)
+                  else "Not running (stale or mismatched PID file)")
+        except (ValueError, OSError):
+            print("Not running (invalid PID file)")
     else:
         print("Not running")
 
@@ -208,11 +361,11 @@ def cmd_status():
             print()
             print("Last status snapshot:")
             print(f"  Version        : {data.get('version')}")
-            print(f"  Session rejoins: {data.get('session_rejoins')}")
+            print(f"  Launch requests accepted: {data.get('session_launch_requests', data.get('session_rejoins', 0))}")
             for p in data.get("packages") or []:
                 print(
                     f"  - {p.get('name')}: {p.get('state')} "
-                    f"(rejoins={p.get('rejoins')}, enabled={p.get('enabled')})"
+                    f"(launches={p.get('accepted_launch_requests', p.get('rejoins', 0))}, enabled={p.get('enabled')})"
                 )
         except Exception:
             pass
@@ -224,9 +377,7 @@ def cmd_update():
     sys.path.insert(0, str(ROOT))
     from core.updater import prompt_and_update
 
-    prompt_and_update(ROOT, REPO)
-    ans = input("Also re-download all modules from GitHub? [y/N]: ").strip().lower()
-    if ans == "y":
+    if prompt_and_update(ROOT, REPO):
         cmd_install(force=True)
 
 
@@ -335,7 +486,8 @@ def cmd_setup():
             "suspect_poll_sec": 0.6,
             "loading_timeout_sec": 90,
             "rejoin_cooldown_sec": 12,
-            "max_concurrent_rejoins": 3,
+            "max_backoff_sec": 3600,
+            "max_concurrent_rejoins": 1,
             "max_consecutive_fails": 5,
             "fail_backoff_multiplier": 1.6,
             "anti_afk": False,
@@ -356,7 +508,12 @@ def cmd_setup():
         }],
     }
 
-    save_config(data)
+    try:
+        save_config(data)
+    except ValueError as exc:
+        print(f"[!] Configuration was not saved: {exc}")
+        print("    Fix the invalid value and run setup again.")
+        return
     print(f"\n[+] Saved → {CONFIG_PATH}")
     _print_tips()
 
@@ -376,11 +533,24 @@ def cmd_uninstall():
     if PID_FILE.exists():
         try:
             pid = int(PID_FILE.read_text(encoding="utf-8").strip())
-            os.kill(pid, signal.SIGTERM)
-            time.sleep(0.5)
-        except Exception:
-            pass
-        remove_pid()
+            if _pid_is_ours(pid):
+                os.kill(pid, signal.SIGTERM)
+                deadline = time.monotonic() + 8.0
+                while time.monotonic() < deadline:
+                    try:
+                        os.kill(pid, 0)
+                    except ProcessLookupError:
+                        break
+                    time.sleep(0.2)
+                else:
+                    print("[!] The monitor is still running; uninstall cancelled.")
+                    return
+            else:
+                print("[*] Removing a stale or mismatched PID file; no process was signalled.")
+            PID_FILE.unlink(missing_ok=True)
+        except (ValueError, OSError) as exc:
+            print(f"[!] Could not safely stop the monitor: {exc}")
+            return
 
     removed = []
     for rel in CORE_FILES + EXTRA_FILES + ["config.json"]:
@@ -392,7 +562,7 @@ def cmd_uninstall():
             except Exception as e:
                 print(f"  ! Could not remove {rel}: {e}")
 
-    for dname in ("core", "docs"):
+    for dname in ("core",):
         d = ROOT / dname
         if d.exists():
             try:

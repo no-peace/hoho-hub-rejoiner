@@ -1,84 +1,98 @@
 # Hoho Hub Rejoiner
 
-Lightweight Roblox auto-rejoiner for the Hoho Hub community.
+Roblox process monitor and automatic relaunch helper for Android/Termux.
 
-Works on physical Android, emulators, and cloud phones — **rooted or not**.
+**Python/Termux version: 0.6.0** · Free  
+**Accessibility APK source:** separate, currently unchanged by the Python 0.6.0 work.
 
-**Version 0.5.0** · Fully free
+> **Important limitation:** Python mode detects whether the Roblox Android process is running. It cannot reliably read Roblox's rendered game UI, so a disconnect screen can remain open while the process is alive. A process-alive result is not proof that the player has rejoined a server. Use the Accessibility APK when UI-level disconnect detection and reconnect-button interaction are required.
 
-You choose the mode:
+## Termux / Python quick start
 
-1. **Termux / Python** – light, multi-account friendly  
-2. **Accessibility APK** – accurate UI detection + click Reconnect  
-3. **Both** – if you need them
-
-See [docs/MODES.md](docs/MODES.md).
-
----
-
-## Termux mode (quick start)
-
-Distribute only `main.py` if you want:
-
-```bash
-pkg update && pkg install python
-pip install requests
-
+~~~bash
+pkg update
+pkg install python
 python main.py install
 python main.py setup
 python main.py start
-```
+~~~
 
-Commands: `install` · `setup` · `start` · `stop` · `status` · `test NAME` · `update` · `uninstall`
+The install command resolves a Git commit SHA, downloads a consistent snapshot, stages the files, then replaces the installed modules. It also refreshes the bootstrapper itself. Requests is installed automatically if missing; you can install dependencies manually with:
 
----
+~~~bash
+python -m pip install -r requirements.txt
+~~~
 
-## Accessibility APK mode
+Python 3.10 or newer is required.
 
-Source lives in **`android/`**.
+## Commands
 
-1. Open `android/` in Android Studio  
-2. Build APK (`assembleDebug` / release)  
-3. Install on device  
-4. Enable **Hoho Rejoiner** under Accessibility  
-5. Set package + Place ID / private link  
-6. Battery → Unrestricted (recommended)
+| Command | Purpose |
+|---|---|
+| python main.py install | Download/update Python modules from one pinned commit |
+| python main.py setup | Detect packages and create config.json |
+| python main.py start | Start monitoring |
+| python main.py stop | Stop the matching running instance |
+| python main.py status | Show process state and last status snapshot |
+| python main.py test NAME | Send one manual launch request |
+| python main.py update | Check for a newer version and install after confirmation |
+| python main.py uninstall | Remove Python-mode files after confirmation |
 
-Details: [android/README.md](android/README.md)
+Run the regression tests on a desktop Python environment:
 
----
+~~~bash
+python -m pip install -r requirements.txt
+python -m unittest discover -v
+~~~
 
-## Features
+## Python mode capabilities
 
-**Termux**
+- Rooted and non-rooted Android operation.
+- Multiple configured Android package IDs, monitored sequentially.
+- Place ID, private-server/share URL, access code, and JobId configuration.
+- Hysteresis before recovery attempts.
+- Loading wait, cooldown, and capped exponential failure backoff.
+- Discord webhook notifications with rate-limit handling.
+- Atomic configuration/status writes.
+- Single-instance lock and PID identity checks.
+- Pinned-commit installer with staging and rollback on replacement failure.
+- Optional anti-AFK input, disabled by default and guarded by foreground-app checks.
 
-- Dual root / non-root
-- Place ID, private link, JobId
-- Multi-package + enable/disable per entry
-- Hysteresis, loading protection, fail backoff
-- Discord webhooks (rate-limited)
-- Bootstrap install + full uninstall
+### Recovery behaviour
 
-**APK**
+- **Root:** attempts am force-stop for the configured package, then launches the Roblox link.
+- **Non-root:** Android does not generally allow Termux to force-stop another app. The script sends HOME, then requests the Roblox deep link.
+- A successful am start result means Android accepted the launch intent. It does **not** prove that Roblox connected to a game server.
+- The scheduler is deliberately sequential. The legacy max_concurrent_rejoins setting is accepted for compatibility but does not enable parallel recovery.
 
-- AccessibilityService limited to your package list
-- Detects disconnect / error text on screen
-- Clicks Reconnect / Retry when present
-- Deep-link fallback
-- Optional root force-stop
-- Optional webhook
+### Roblox links
 
----
+The generated direct-app URI uses Roblox's documented roblox://placeId=... parameter form. Roblox currently marks its older deep-link process as deprecated and recommends share links for public links. Existing Roblox HTTPS share links are accepted in private_link; prefer those where available.
 
-## Stability tips
+- Roblox documentation: [Deep links](https://create.roblox.com/docs/production/promotion/deeplinks)
+- Android command reference: [Android Debug Bridge](https://developer.android.com/tools/adb)
 
-1. Battery → Unrestricted (Termux and/or APK)
-2. Android 14+: disable child process restrictions for Termux
-3. `termux-wake-lock` when using Python mode
-4. Root improves force-stop; non-root still works
+## Configuration and privacy
 
----
+config.json may contain a Discord webhook URL and private-server link/access code. Keep it private and do not commit or share it. The setup wizard writes it atomically and applies restrictive file permissions where supported.
+
+Important settings live under global; each target is an entry under packages. Copy config.example.json as a starting point if you prefer manual configuration.
+
+Custom package IDs can be entered manually. The scanner intentionally avoids guessing from generic executor names because that can add unrelated apps.
+
+## Accessibility APK
+
+The Android source remains in android/ and is a separate recovery path. It can inspect accessibility text and interact with reconnect UI, subject to Android accessibility restrictions. The APK was not changed or runtime-tested as part of the Python 0.6.0 work.
+
+See [docs/MODES.md](docs/MODES.md) and [android/README.md](android/README.md).
+
+## Audit and engineering notes
+
+- [Full audit report](docs/audit/2026-12-08-full-audit.md)
+- [Python remediation status](docs/audit/PYTHON-REMEDIATION.md)
+- [Audit folder index](docs/audit/README.md)
+- [Changelog](docs/CHANGELOG.md)
 
 ## License
 
-Free for Hoho Hub community use. See LICENSE.
+See [LICENSE](LICENSE). The existing license text is community-specific and should not be assumed to be an OSI-approved open-source license.

@@ -1,9 +1,8 @@
-"""
-GitHub update checker – always asks before updating.
-"""
+"""Safe, read-only update discovery. Installation is handled by main.py."""
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Optional
 
@@ -13,12 +12,15 @@ except ImportError:
     requests = None  # type: ignore
 
 DEFAULT_REPO = "no-peace/hoho-hub-rejoiner"
+REPO_RE = re.compile(r"^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$")
+VERSION_RE = re.compile(r"^v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$")
 
 
 def get_local_version(root: Path) -> str:
     try:
-        return (root / "VERSION").read_text(encoding="utf-8").strip()
-    except Exception:
+        value = (root / "VERSION").read_text(encoding="utf-8").strip()
+        return value if VERSION_RE.fullmatch(value) else "0.0.0"
+    except OSError:
         return "0.0.0"
 
 
@@ -26,35 +28,68 @@ def fetch_latest(repo: str = DEFAULT_REPO) -> Optional[dict]:
     if requests is None:
         print("[Updater] Install requests: pip install requests")
         return None
+    if not REPO_RE.fullmatch(repo):
+        print("[Updater] Invalid repository setting; expected owner/repository.")
+        return None
+
+    headers = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
     try:
-        r = requests.get(f"https://api.github.com/repos/{repo}/releases/latest", timeout=8)
-        if r.status_code == 200:
-            return r.json()
-    except Exception:
-        pass
+        response = requests.get(
+            f"https://api.github.com/repos/{repo}/releases/latest",
+            headers=headers, timeout=(4, 8),
+        )
+        if response.status_code == 200:
+            data = response.json()
+            if isinstance(data, dict) and VERSION_RE.fullmatch(str(data.get("tag_name", ""))):
+                return data
+        elif response.status_code not in (404, 403):
+            response.raise_for_status()
+    except (requests.RequestException, ValueError, TypeError) as exc:
+        print(f"[Updater] Release check unavailable: {exc}")
+
+    # Repositories without published releases retain the VERSION fallback.
     try:
-        r = requests.get(f"https://raw.githubusercontent.com/{repo}/main/VERSION", timeout=6)
-        if r.status_code == 200:
-            return {"tag_name": r.text.strip(), "body": "", "_fallback": True}
-    except Exception as e:
-        print(f"[Updater] Check failed: {e}")
+        response = requests.get(
+            f"https://raw.githubusercontent.com/{repo}/main/VERSION",
+            timeout=(4, 8),
+        )
+        response.raise_for_status()
+        version = response.text.strip()
+        if VERSION_RE.fullmatch(version):
+            return {"tag_name": version, "body": "", "_fallback": True}
+    except (requests.RequestException, ValueError) as exc:
+        print(f"[Updater] Version check failed: {exc}")
     return None
 
 
-def _parts(v: str):
-    try:
-        return [int(x) for x in v.replace("v", "").split(".")]
-    except Exception:
-        return [0]
+def _version_key(value: str) -> tuple:
+    match = VERSION_RE.fullmatch(value.strip())
+    if not match:
+        raise ValueError(f"Invalid semantic version: {value!r}")
+    major, minor, patch = (int(match.group(i)) for i in (1, 2, 3))
+    prerelease = match.group(4)
+    if prerelease is None:
+        precedence = (1, ())
+    else:
+        identifiers = []
+        for item in prerelease.split("."):
+            if item.isdigit():
+                if len(item) > 1 and item.startswith("0"):
+                    raise ValueError(f"Invalid numeric prerelease identifier: {item!r}")
+                identifiers.append((0, int(item)))
+            else:
+                identifiers.append((1, item))
+        # SemVer: numeric identifiers sort before text; a stable version
+        # sorts after every prerelease of the same major/minor/patch.
+        precedence = (0, tuple(identifiers))
+    return major, minor, patch, precedence
 
 
 def is_newer(remote: str, local: str) -> bool:
-    r, l = _parts(remote), _parts(local)
-    while len(r) < len(l):
-        r.append(0)
-    while len(l) < len(r):
-        l.append(0)
-    return r > l
+    try:
+        return _version_key(remote.lstrip("v")) > _version_key(local.lstrip("v"))
+    except ValueError:
+        return False
 
 
 def check_for_update(root: Path, repo: str = DEFAULT_REPO) -> Optional[dict]:
@@ -66,15 +101,21 @@ def check_for_update(root: Path, repo: str = DEFAULT_REPO) -> Optional[dict]:
     remote = str(data.get("tag_name", "")).lstrip("v")
     print(f"[Updater] Remote : {remote}")
     if is_newer(remote, local):
-        return {"local": local, "remote": remote, "notes": data.get("body") or "", "raw": data}
+        return {
+            "local": local,
+            "remote": remote,
+            "notes": data.get("body") or "",
+            "url": data.get("html_url") or "",
+            "raw": data,
+        }
     return None
 
 
-def prompt_and_update(root: Path, repo: str = DEFAULT_REPO) -> None:
+def prompt_and_update(root: Path, repo: str = DEFAULT_REPO) -> bool:
     info = check_for_update(root, repo)
     if not info:
         print("[Updater] Already up to date (or could not check).")
-        return
+        return False
 
     print()
     print("=" * 50)
@@ -84,11 +125,11 @@ def prompt_and_update(root: Path, repo: str = DEFAULT_REPO) -> None:
     if notes:
         print(notes[:900] + ("..." if len(notes) > 900 else ""))
         print()
+    if info.get("url"):
+        print(f"Release: {info['url']}")
     ans = input("Update now? [y/N]: ").strip().lower()
     if ans != "y":
         print("[Updater] Skipped.")
-        return
+        return False
 
-    print()
-    print("Run:  python main.py install")
-    print("That re-downloads all modules from GitHub.")
+    return True
