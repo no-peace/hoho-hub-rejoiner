@@ -267,7 +267,7 @@ def _pid_is_ours(pid: int) -> bool:
     try:
         cwd = (proc / "cwd").resolve()
         raw = (proc / "cmdline").read_bytes()
-        args = [part.decode("utf-8", errors="replace") for part in raw.split(b"\\0") if part]
+        args = [part.decode("utf-8", errors="replace") for part in raw.split(b"\0") if part]
         if cwd != ROOT and not any(
             arg.endswith("main.py") and Path(arg).is_absolute()
             and Path(arg).resolve() == ROOT / "main.py" for arg in args
