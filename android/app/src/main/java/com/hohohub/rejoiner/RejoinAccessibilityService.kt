@@ -23,7 +23,6 @@ class RejoinAccessibilityService : AccessibilityService() {
         private const val NOTIF_ID = 4201
         private const val CHANNEL_ID = "rejoiner_monitor"
 
-        // Tight set — avoid common UI words that cause false positives
         private val BAD_TEXT = listOf(
             "disconnected",
             "connection lost",
@@ -39,7 +38,6 @@ class RejoinAccessibilityService : AccessibilityService() {
             "failed to connect"
         )
 
-        // Only recovery actions — never generic OK/Play/Join
         private val CLICK_LABELS = listOf(
             "reconnect",
             "retry",
@@ -137,24 +135,53 @@ class RejoinAccessibilityService : AccessibilityService() {
         return sb.toString()
     }
 
+    /** Case-insensitive label match + walk up to clickable parent. */
     private fun clickByLabels(root: AccessibilityNodeInfo, labels: List<String>): Boolean {
         for (label in labels) {
-            val nodes = root.findAccessibilityNodeInfosByText(label) ?: continue
-            for (n in nodes) {
-                var target: AccessibilityNodeInfo? = n
-                var hops = 0
-                while (target != null && hops < 6) {
-                    if (target.isClickable) {
-                        val ok = target.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                        if (ok) {
-                            Log.i(TAG, "Clicked node with label: $label")
-                            return true
-                        }
+            // API search is often case-sensitive; try both forms
+            val variants = listOf(label, label.replaceFirstChar { it.uppercase() }, label.uppercase())
+            for (v in variants) {
+                val nodes = root.findAccessibilityNodeInfosByText(v) ?: continue
+                for (n in nodes) {
+                    if (tryClickChain(n)) {
+                        Log.i(TAG, "Clicked node with label: $v")
+                        return true
                     }
-                    target = target.parent
-                    hops++
                 }
             }
+        }
+        // Fallback: walk tree for clickable nodes whose text matches ignore-case
+        return clickByTreeScan(root, labels)
+    }
+
+    private fun tryClickChain(node: AccessibilityNodeInfo): Boolean {
+        var target: AccessibilityNodeInfo? = node
+        var hops = 0
+        while (target != null && hops < 6) {
+            if (target.isClickable) {
+                if (target.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
+            }
+            target = target.parent
+            hops++
+        }
+        return false
+    }
+
+    private fun clickByTreeScan(node: AccessibilityNodeInfo?, labels: List<String>, depth: Int = 0): Boolean {
+        if (node == null || depth > 16) return false
+        val t = (node.text?.toString() ?: "") + " " + (node.contentDescription?.toString() ?: "")
+        val low = t.lowercase()
+        if (node.isClickable && labels.any { low.contains(it) }) {
+            if (node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
+        }
+        for (i in 0 until node.childCount) {
+            val child = node.getChild(i) ?: continue
+            val ok = clickByTreeScan(child, labels, depth + 1)
+            try {
+                child.recycle()
+            } catch (_: Exception) {
+            }
+            if (ok) return true
         }
         return false
     }
@@ -185,7 +212,6 @@ class RejoinAccessibilityService : AccessibilityService() {
                 .build()
             startForeground(NOTIF_ID, notif)
         } catch (e: Exception) {
-            // AccessibilityService may already be kept alive by the system
             Log.w(TAG, "startForeground skipped: $e")
         }
     }

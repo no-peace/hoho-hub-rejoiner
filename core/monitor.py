@@ -148,7 +148,6 @@ class Monitor:
 
     def _do_rejoin(self, rt: PackageRuntime) -> bool:
         if not self._can_rejoin_now():
-            # CRITICAL FIX: do not leave state stuck on REJOINING
             self._enter_cooldown(rt, 3.0, error="concurrent limit")
             return False
 
@@ -228,7 +227,6 @@ class Monitor:
             if rt.state == State.LOADING:
                 if now < rt.loading_until:
                     continue
-                # Loading window ended — only warn if still unhealthy
                 healthy, reason = check_health(rt.package, root=self.has_root)
                 rt.last_reason = reason
                 if healthy:
@@ -251,13 +249,12 @@ class Monitor:
             if rt.state == State.COOLDOWN:
                 if now < rt.cooldown_until:
                     continue
-                # Decay fail streak so we do not lock forever
                 if rt.consecutive_fails > 0:
                     rt.consecutive_fails = max(0, rt.consecutive_fails - 1)
                 rt.state = State.HEALTHY
                 rt.bad_checks = 0
+                # Fall through to health check this same tick
 
-            # Never leave a stranded REJOINING from a previous edge case
             if rt.state == State.REJOINING:
                 rt.state = State.SUSPECT
 

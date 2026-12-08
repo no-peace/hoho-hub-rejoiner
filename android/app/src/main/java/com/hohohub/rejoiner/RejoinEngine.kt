@@ -24,7 +24,6 @@ object RejoinEngine {
     fun launchDeeplink(ctx: Context, cfg: RejoinConfig): Boolean {
         return try {
             if (cfg.useRoot && RootHelper.hasRoot()) {
-                // No Thread.sleep on UI / a11y thread — force-stop is enough
                 RootHelper.forceStop(cfg.packageName)
             }
             val link = ConfigStore.buildDeeplink(cfg)
@@ -65,7 +64,8 @@ object RejoinEngine {
                     .replace("\n", "\\n")
                     .replace("\r", "")
                     .take(1800)
-                val body = "{"content":"$safe"}"
+                // Properly escaped Kotlin string so it compiles
+                val body = "{\"content\":\"$safe\"}"
                 conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
                 conn.responseCode
                 conn.disconnect()
