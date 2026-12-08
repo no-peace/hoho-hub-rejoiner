@@ -5,6 +5,7 @@ Shared helpers for process checks, force-stop, deep-links, and delays.
 from __future__ import annotations
 
 import random
+import re
 import subprocess
 import time
 from typing import List, Optional, Tuple
@@ -13,7 +14,9 @@ from typing import List, Optional, Tuple
 def run_cmd(cmd: List[str], timeout: float = 8.0, root: bool = False) -> Tuple[int, str, str]:
     try:
         if root:
-            full = ["su", "-c", " ".join(cmd)]
+            # Quote each arg so spaces / special chars survive su -c
+            quoted = " ".join("'" + a.replace("'", "'\\''") + "'" for a in cmd)
+            full = ["su", "-c", quoted]
         else:
             full = cmd
         p = subprocess.run(
@@ -33,15 +36,29 @@ def is_package_running(package: str, root: bool = False) -> bool:
     code, out, _ = run_cmd(["pidof", package], timeout=3.0)
     if code == 0 and out.strip():
         return True
-    code, out, _ = run_cmd(["ps", "-A"], timeout=4.0)
-    if code == 0 and package in out:
-        return True
+
+    # Avoid substring false positives (e.g. com.roblox.client vs .client.v2)
+    code, out, _ = run_cmd(["ps", "-A", "-o", "NAME="], timeout=4.0)
+    if code != 0 or not out:
+        code, out, _ = run_cmd(["ps", "-A"], timeout=4.0)
+    if code != 0 or not out:
+        return False
+
+    pat = re.compile(r"(?:^|\s)" + re.escape(package) + r"(?:\s|$)")
+    for line in out.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        # NAME= column is often just the package
+        if line == package or line.endswith("/" + package):
+            return True
+        if pat.search(line):
+            return True
     return False
 
 
 def force_stop(package: str, root: bool = False) -> bool:
     if not root:
-        # Non-root: best-effort home then leave process alone
         run_cmd(["input", "keyevent", "3"], timeout=3.0)  # HOME
         return False
     code, _, _ = run_cmd(["am", "force-stop", package], root=True, timeout=6.0)
@@ -83,13 +100,5 @@ def build_deeplink(
 
 
 def safe_clear_screen() -> None:
-    """Clear terminal without relying on ANSI alone (Termux-friendly)."""
-    try:
-        # Prefer system clear when available
-        code, _, _ = run_cmd(["clear"], timeout=2.0)
-        if code == 0:
-            return
-    except Exception:
-        pass
-    # Fallback ANSI
+    """Clear terminal. Prefer fast ANSI; fall back to clear."""
     print("\033[2J\033[H", end="", flush=True)

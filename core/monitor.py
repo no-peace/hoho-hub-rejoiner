@@ -115,6 +115,12 @@ class Monitor:
         max_c = int(self.global_cfg.get("max_concurrent_rejoins", 3))
         return self._active_rejoins < max_c
 
+    def _enter_cooldown(self, rt: PackageRuntime, seconds: float, error: str = "") -> None:
+        rt.state = State.COOLDOWN
+        rt.cooldown_until = time.time() + max(1.0, seconds)
+        if error:
+            rt.last_error = error
+
     def _write_status(self):
         now = time.time()
         data = {
@@ -142,7 +148,8 @@ class Monitor:
 
     def _do_rejoin(self, rt: PackageRuntime) -> bool:
         if not self._can_rejoin_now():
-            rt.last_error = "concurrent limit"
+            # CRITICAL FIX: do not leave state stuck on REJOINING
+            self._enter_cooldown(rt, 3.0, error="concurrent limit")
             return False
 
         max_fails = int(self.global_cfg.get("max_consecutive_fails", 5))
@@ -150,9 +157,7 @@ class Monitor:
             mult = float(self.global_cfg.get("fail_backoff_multiplier", 1.6))
             base = float(self.global_cfg.get("rejoin_cooldown_sec", 12))
             cd = base * (mult ** min(rt.consecutive_fails, 8))
-            rt.state = State.COOLDOWN
-            rt.cooldown_until = time.time() + cd
-            rt.last_error = f"max fails reached, cooling {int(cd)}s"
+            self._enter_cooldown(rt, cd, error=f"max fails reached, cooling {int(cd)}s")
             print(f"  -> {rt.name}: too many fails, long cooldown {int(cd)}s")
             return False
 
@@ -165,7 +170,6 @@ class Monitor:
                 force_stop(rt.package, root=True)
                 random_delay(0.9, 2.1)
             else:
-                # Non-root soft nudge
                 force_stop(rt.package, root=False)
                 random_delay(0.4, 1.0)
 
@@ -189,6 +193,10 @@ class Monitor:
                 rt.consecutive_fails += 1
                 rt.last_error = "launch failed"
                 print(f"  -> Launch failed.")
+        except Exception as e:
+            rt.consecutive_fails += 1
+            rt.last_error = str(e)[:120]
+            print(f"  -> Rejoin error: {e}")
         finally:
             self._active_rejoins = max(0, self._active_rejoins - 1)
 
@@ -205,8 +213,7 @@ class Monitor:
             base = float(self.global_cfg.get("rejoin_cooldown_sec", 12))
             mult = float(self.global_cfg.get("fail_backoff_multiplier", 1.6))
             cd = base * (mult ** min(rt.consecutive_fails, 6))
-            rt.state = State.COOLDOWN
-            rt.cooldown_until = time.time() + cd
+            self._enter_cooldown(rt, cd)
         return success
 
     def tick(self):
@@ -221,20 +228,38 @@ class Monitor:
             if rt.state == State.LOADING:
                 if now < rt.loading_until:
                     continue
+                # Loading window ended — only warn if still unhealthy
+                healthy, reason = check_health(rt.package, root=self.has_root)
+                rt.last_reason = reason
+                if healthy:
+                    rt.state = State.HEALTHY
+                    rt.bad_checks = 0
+                    rt.notified_stuck = False
+                    continue
                 if not rt.notified_stuck:
                     notify_stuck(
                         self._webhook(),
                         rt.name,
                         rt.package,
-                        detail="Loading protection window expired.",
+                        detail="Loading window ended and still unhealthy.",
                     )
                     rt.notified_stuck = True
-                rt.state = State.HEALTHY
+                rt.state = State.SUSPECT
+                rt.bad_checks = max(rt.bad_checks, needed - 1)
+                continue
 
             if rt.state == State.COOLDOWN:
                 if now < rt.cooldown_until:
                     continue
+                # Decay fail streak so we do not lock forever
+                if rt.consecutive_fails > 0:
+                    rt.consecutive_fails = max(0, rt.consecutive_fails - 1)
                 rt.state = State.HEALTHY
+                rt.bad_checks = 0
+
+            # Never leave a stranded REJOINING from a previous edge case
+            if rt.state == State.REJOINING:
+                rt.state = State.SUSPECT
 
             healthy, reason = check_health(rt.package, root=self.has_root)
             rt.last_reason = reason
@@ -250,9 +275,8 @@ class Monitor:
                 rt.state = State.SUSPECT
                 continue
 
-            if rt.state != State.REJOINING:
-                rt.state = State.REJOINING
-                self._do_rejoin(rt)
+            rt.state = State.REJOINING
+            self._do_rejoin(rt)
 
         self._write_status()
 
@@ -296,7 +320,8 @@ class Monitor:
             print(f"[!] {rt.name} is disabled in config")
             return False
         print(f"[*] Test rejoin for {rt.name}...")
-        rt.bad_checks = 99
+        rt.bad_checks = 0
+        rt.consecutive_fails = 0
         rt.state = State.REJOINING
         return self._do_rejoin(rt)
 

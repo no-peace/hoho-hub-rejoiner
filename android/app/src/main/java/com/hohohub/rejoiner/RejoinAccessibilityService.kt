@@ -15,9 +15,6 @@ import androidx.core.app.NotificationCompat
 /**
  * Watches configured Roblox packages for disconnect / error UI and
  * clicks Reconnect or falls back to deep-link rejoin.
- *
- * Performance: only acts on package from config; uses window state +
- * limited content scans; cooldown after each rejoin.
  */
 class RejoinAccessibilityService : AccessibilityService() {
 
@@ -26,16 +23,27 @@ class RejoinAccessibilityService : AccessibilityService() {
         private const val NOTIF_ID = 4201
         private const val CHANNEL_ID = "rejoiner_monitor"
 
+        // Tight set — avoid common UI words that cause false positives
         private val BAD_TEXT = listOf(
-            "disconnected", "connection lost", "lost connection",
-            "error 277", "error 279", "error 268",
-            "roblox has stopped", "has stopped",
-            "try again", "reconnect", "left the game",
-            "idle", "kicked", "network error"
+            "disconnected",
+            "connection lost",
+            "lost connection",
+            "error 277",
+            "error 279",
+            "error 268",
+            "roblox has stopped",
+            "left the game",
+            "kicked from",
+            "network error",
+            "unable to connect",
+            "failed to connect"
         )
 
+        // Only recovery actions — never generic OK/Play/Join
         private val CLICK_LABELS = listOf(
-            "reconnect", "retry", "try again", "play", "join", "ok", "confirm"
+            "reconnect",
+            "retry",
+            "try again"
         )
 
         @Volatile var instance: RejoinAccessibilityService? = null
@@ -72,7 +80,7 @@ class RejoinAccessibilityService : AccessibilityService() {
         ) return
 
         val now = System.currentTimeMillis()
-        if (now - lastScanMs < 800) return
+        if (now - lastScanMs < 900) return
         lastScanMs = now
 
         if (!RejoinEngine.canRejoinNow()) return
@@ -88,7 +96,6 @@ class RejoinAccessibilityService : AccessibilityService() {
             }
 
             consecutiveBad++
-            // Hysteresis: need a couple bad reads before acting
             if (consecutiveBad < 2) return
 
             Log.i(TAG, "Bad UI detected on $pkg – attempting recover")
@@ -104,7 +111,6 @@ class RejoinAccessibilityService : AccessibilityService() {
                 return
             }
 
-            // No button found → deep-link rejoin
             consecutiveBad = 0
             RejoinEngine.launchDeeplink(this, cfg)
         } finally {
@@ -116,7 +122,7 @@ class RejoinAccessibilityService : AccessibilityService() {
     }
 
     private fun collectText(node: AccessibilityNodeInfo?, depth: Int = 0): String {
-        if (node == null || depth > 18) return ""
+        if (node == null || depth > 16) return ""
         val sb = StringBuilder()
         node.text?.let { sb.append(it).append(' ') }
         node.contentDescription?.let { sb.append(it).append(' ') }
@@ -133,8 +139,7 @@ class RejoinAccessibilityService : AccessibilityService() {
 
     private fun clickByLabels(root: AccessibilityNodeInfo, labels: List<String>): Boolean {
         for (label in labels) {
-            val nodes = root.findAccessibilityNodeInfosByText(label)
-            if (nodes.isNullOrEmpty()) continue
+            val nodes = root.findAccessibilityNodeInfosByText(label) ?: continue
             for (n in nodes) {
                 var target: AccessibilityNodeInfo? = n
                 var hops = 0
@@ -155,33 +160,33 @@ class RejoinAccessibilityService : AccessibilityService() {
     }
 
     private fun startAsForeground() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val nm = getSystemService(NotificationManager::class.java)
-            val ch = NotificationChannel(
-                CHANNEL_ID,
-                getString(R.string.notification_channel),
-                NotificationManager.IMPORTANCE_LOW
-            )
-            nm.createNotificationChannel(ch)
-        }
-        val pi = PendingIntent.getActivity(
-            this, 0,
-            Intent(this, MainActivity::class.java),
-            PendingIntent.FLAG_IMMUTABLE
-        )
-        val notif: Notification = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle(getString(R.string.notification_title))
-            .setContentText(getString(R.string.notification_text))
-            .setSmallIcon(android.R.drawable.ic_media_play)
-            .setContentIntent(pi)
-            .setOngoing(true)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
-            .build()
-
         try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val nm = getSystemService(NotificationManager::class.java)
+                val ch = NotificationChannel(
+                    CHANNEL_ID,
+                    getString(R.string.notification_channel),
+                    NotificationManager.IMPORTANCE_LOW
+                )
+                nm.createNotificationChannel(ch)
+            }
+            val pi = PendingIntent.getActivity(
+                this, 0,
+                Intent(this, MainActivity::class.java),
+                PendingIntent.FLAG_IMMUTABLE
+            )
+            val notif: Notification = NotificationCompat.Builder(this, CHANNEL_ID)
+                .setContentTitle(getString(R.string.notification_title))
+                .setContentText(getString(R.string.notification_text))
+                .setSmallIcon(android.R.drawable.ic_media_play)
+                .setContentIntent(pi)
+                .setOngoing(true)
+                .setPriority(NotificationCompat.PRIORITY_LOW)
+                .build()
             startForeground(NOTIF_ID, notif)
         } catch (e: Exception) {
-            Log.w(TAG, "startForeground failed: $e")
+            // AccessibilityService may already be kept alive by the system
+            Log.w(TAG, "startForeground skipped: $e")
         }
     }
 }

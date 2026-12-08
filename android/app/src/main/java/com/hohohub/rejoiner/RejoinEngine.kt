@@ -24,8 +24,8 @@ object RejoinEngine {
     fun launchDeeplink(ctx: Context, cfg: RejoinConfig): Boolean {
         return try {
             if (cfg.useRoot && RootHelper.hasRoot()) {
+                // No Thread.sleep on UI / a11y thread — force-stop is enough
                 RootHelper.forceStop(cfg.packageName)
-                Thread.sleep(800)
             }
             val link = ConfigStore.buildDeeplink(cfg)
             val intent = Intent(Intent.ACTION_VIEW, Uri.parse(link)).apply {
@@ -55,12 +55,18 @@ object RejoinEngine {
             try {
                 val conn = URL(url).openConnection() as HttpURLConnection
                 conn.requestMethod = "POST"
-                conn.setRequestProperty("Content-Type", "application/json")
+                conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
                 conn.doOutput = true
                 conn.connectTimeout = 6000
                 conn.readTimeout = 6000
-                val body = "{"content":"${text.replace("\"", "'").take(1800)}"}"
-                conn.outputStream.use { it.write(body.toByteArray()) }
+                val safe = text
+                    .replace("\\", "\\\\")
+                    .replace("\"", "\\\"")
+                    .replace("\n", "\\n")
+                    .replace("\r", "")
+                    .take(1800)
+                val body = "{"content":"$safe"}"
+                conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
                 conn.responseCode
                 conn.disconnect()
             } catch (_: Exception) {
