@@ -68,6 +68,19 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(package.state, State.RUNNING)
         self.assertEqual(package.last_reason, "process alive; session unverified")
 
+    def test_exponential_backoff_is_capped(self):
+        settings = config()
+        settings["global"]["max_consecutive_fails"] = 1
+        settings["global"]["max_backoff_sec"] = 60
+        settings["global"]["fail_backoff_multiplier"] = 10
+        monitor = Monitor(settings)
+        package = monitor.packages[0]
+        package.consecutive_fails = 1
+        before = __import__("time").monotonic()
+        self.assertFalse(monitor._do_rejoin(package))
+        self.assertEqual(package.state, State.COOLDOWN)
+        self.assertLessEqual(package.cooldown_until - before, 60.0)
+
     @patch("core.monitor.random_delay")
     @patch("core.monitor.force_stop", return_value=True)
     @patch("core.monitor.launch_deeplink", return_value=False)
