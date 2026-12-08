@@ -464,16 +464,18 @@ def cmd_setup():
                     "private_link": link,
                 })
     else:
-        print("No packages detected. Creating template for com.roblox.client")
+        print("No packages detected. Creating a generic Roblox package template.")
+        place = input("    Place ID for the Roblox experience (leave empty to configure a private link later): ").strip()
+        link = input("    Private server/share link (optional): ").strip()
         packages.append({
             "name": "Roblox-Main",
             "package": "com.roblox.client",
             "enabled": True,
-            "target_type": "place",
-            "place_id": "2753915549",
+            "target_type": "place" if place else "link",
+            "place_id": place,
             "access_code": "",
             "job_id": "",
-            "private_link": "",
+            "private_link": link,
         })
 
     webhook = input("Discord webhook URL (optional, Enter to skip): ").strip()
@@ -500,8 +502,8 @@ def cmd_setup():
             "name": "Roblox-Main",
             "package": "com.roblox.client",
             "enabled": True,
-            "target_type": "place",
-            "place_id": "2753915549",
+            "target_type": "link",
+            "place_id": "",
             "access_code": "",
             "job_id": "",
             "private_link": "",
