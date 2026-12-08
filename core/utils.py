@@ -100,7 +100,10 @@ def launch_deeplink(url: str, package: Optional[str] = None) -> bool:
         if not _valid_roblox_uri(url):
             return False
     elif parsed.scheme == "https":
-        if parsed.username is not None or parsed.password is not None or parsed.port not in (None, 443):
+        try:
+            if parsed.username is not None or parsed.password is not None or parsed.port not in (None, 443):
+                return False
+        except ValueError:
             return False
         host = (parsed.hostname or "").lower()
         if host != "roblox.com" and not host.endswith(".roblox.com"):
