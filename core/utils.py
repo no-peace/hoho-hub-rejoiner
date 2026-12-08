@@ -100,6 +100,8 @@ def launch_deeplink(url: str, package: Optional[str] = None) -> bool:
         if not _valid_roblox_uri(url):
             return False
     elif parsed.scheme == "https":
+        if parsed.username is not None or parsed.password is not None or parsed.port not in (None, 443):
+            return False
         host = (parsed.hostname or "").lower()
         if host != "roblox.com" and not host.endswith(".roblox.com"):
             return False
@@ -137,6 +139,8 @@ def build_deeplink(
             if not _valid_roblox_uri(value):
                 raise ValueError("unsupported Roblox deep-link format")
         elif parsed.scheme == "https":
+            if parsed.username is not None or parsed.password is not None or parsed.port not in (None, 443):
+                raise ValueError("private_link must not contain URL credentials or a nonstandard port")
             host = (parsed.hostname or "").lower()
             if host != "roblox.com" and not host.endswith(".roblox.com"):
                 raise ValueError("private_link must point to a Roblox domain")
