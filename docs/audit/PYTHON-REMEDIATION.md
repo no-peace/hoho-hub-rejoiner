@@ -7,21 +7,21 @@ This table reports code merged to main, not verified Android runtime behavior.
 | Area | Files | Change | Status |
 |---|---|---|---|
 | Config validation | core/config.py | Strict types/ranges, package IDs, duplicate checks, URL validation, no input mutation | Merged |
-| Config persistence | core/config.py | Same-directory temp file, fsync, replace, restrictive permissions | Fixed on branch |
-| Root/non-root commands | core/utils.py | Argument-list execution, shlex quoting at su boundary, timeout/error handling | Fixed on branch |
+| Config persistence | core/config.py | Same-directory temp file, fsync, replace, restrictive permissions | Merged |
+| Root/non-root commands | core/utils.py | Argument-list execution, shlex quoting at su boundary, timeout/error handling | Merged |
 | Process detection | core/detector.py | Process-only result with explicit session/UI limitation | Merged; UI detection unavailable |
 | Recovery scheduler | core/monitor.py | Sequential state machine, hysteresis, loading wait, capped exponential backoff | Merged; device testing pending |
-| Recovery metrics | core/monitor.py, core/webhook.py, main.py | Accepted launch requests are not labelled verified rejoins | Fixed on branch |
-| Status persistence | core/monitor.py | Atomic status JSON replacement | Fixed on branch |
+| Recovery metrics | core/monitor.py, core/webhook.py, main.py | Accepted launch requests are not labelled verified rejoins | Merged |
+| Status persistence | core/monitor.py | Atomic status JSON replacement | Merged |
 | PID lifecycle | main.py | flock single-instance lock, atomic PID write, process identity checks, stop wait | Merged; Termux testing pending |
 | Installer | main.py | Resolve immutable commit, stage all files, bound download size, rollback on replacement error, update bootstrapper | Hardened; not crash-atomic or signed |
-| Update flow | core/updater.py, main.py | Semantic version ordering and one confirmation | Fixed on branch |
-| Deep links | core/utils.py, core/config.py | Validated URLs and URL-encoded query parameters; documented direct-app format | Fixed on branch; Roblox compatibility must be tested |
+| Update flow | core/updater.py, main.py | Semantic version ordering and one confirmation | Merged |
+| Deep links | core/utils.py, core/config.py | Validated URLs and URL-encoded query parameters; documented direct-app format | Merged; Roblox compatibility must be tested |
 | Webhooks | core/webhook.py | Discord URL validation, Retry-After, transient retries, bounded dedupe, mention suppression, diagnostics | Merged; no durable queue |
 | Anti-AFK | core/antiafk.py, core/monitor.py | Foreground package and display checks; success-only timer update | Merged; still opt-in and UI-risky |
-| Package scanner | core/scanner.py | Removed generic executor-name false positives | Fixed on branch |
+| Package scanner | core/scanner.py | Removed generic executor-name false positives | Merged |
 | Regression tests | tests/ | unittest coverage for config, monitor, updater, webhooks, scanner, subprocess/link helpers | Added; Python 3.10–3.13 CI passed |
-| CI | .github/workflows/python.yml | Python 3.10–3.13 compile and unittest matrix | Added; run result pending |
+| CI | .github/workflows/python.yml | Python 3.10–3.13 compile and unittest matrix | Added; Python 3.10–3.13 CI passed |
 | Documentation | README.md, docs/* | Capability boundaries, install behavior, modes, audit and remediation | Merged |
 
 ## Known remaining Python limitations
@@ -37,7 +37,7 @@ This table reports code merged to main, not verified Android runtime behavior.
 
 ## What must happen before release
 
-- Run the GitHub Actions matrix and fix all failures.
+- GitHub Actions passed on Python 3.10–3.13; rerun it after future Python changes.
 - Test the setup wizard and config migration using real 0.5.x config files.
 - Test rooted and non-rooted Termux on physical Android devices.
 - Test multiple package IDs and recovery cooldown behavior.
