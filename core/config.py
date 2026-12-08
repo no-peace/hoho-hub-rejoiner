@@ -59,6 +59,9 @@ def _valid_webhook(value: str) -> bool:
             parsed.scheme == "https"
             and parsed.hostname in {"discord.com", "discordapp.com", "canary.discord.com", "ptb.discord.com"}
             and parsed.path.startswith("/api/webhooks/")
+            and parsed.username is None
+            and parsed.password is None
+            and parsed.port in (None, 443)
             and bool(parsed.netloc)
         )
     except ValueError:
@@ -78,7 +81,9 @@ def _valid_private_link(value: str) -> bool:
             place_ids = params.get("placeId", [])
             allowed = {"placeId", "accessCode", "gameInstanceId", "linkCode", "userId", "launchData"}
             return bool(place_ids) and bool(ID_RE.fullmatch(place_ids[0])) and set(params).issubset(allowed)
-        if parsed.scheme != "https":
+        if parsed.scheme != "https" or parsed.username is not None or parsed.password is not None:
+            return False
+        if parsed.port not in (None, 443):
             return False
         host = (parsed.hostname or "").lower()
         return host == "roblox.com" or host.endswith(".roblox.com")
@@ -213,8 +218,10 @@ def load_config(path: Path | None = None) -> dict[str, Any]:
     if errors:
         raise ValueError("Config errors:\n  - " + "\n  - ".join(errors))
 
+    global_data = {**DEFAULT_GLOBAL, **data.get("global", {})}
+    global_data["webhook_url"] = global_data.get("webhook_url", "").strip()
     return {
-        "global": {**DEFAULT_GLOBAL, **data.get("global", {})},
+        "global": global_data,
         "packages": [dict(pkg, name=(pkg.get("name") or pkg["package"])) for pkg in data["packages"]],
     }
 
