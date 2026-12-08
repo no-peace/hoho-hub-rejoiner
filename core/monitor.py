@@ -6,6 +6,8 @@ cooldowns, concurrent limit, anti-AFK, status file, rich webhooks.
 from __future__ import annotations
 
 import json
+import os
+import tempfile
 import time
 from dataclasses import dataclass
 from enum import Enum, auto
@@ -28,7 +30,7 @@ STATUS_PATH = Path.home() / ".hoho-rejoiner-status.json"
 
 
 class State(Enum):
-    HEALTHY = auto()
+    RUNNING = auto()
     SUSPECT = auto()
     REJOINING = auto()
     LOADING = auto()
@@ -47,7 +49,7 @@ class PackageRuntime:
     job_id: str = ""
     private_link: str = ""
     enabled: bool = True
-    state: State = State.HEALTHY
+    state: State = State.RUNNING
     bad_checks: int = 0
     last_rejoin: float = 0.0
     loading_until: float = 0.0
@@ -67,7 +69,6 @@ class Monitor:
         self.version = version
         self.packages: List[PackageRuntime] = []
         self._stop = False
-        self._active_rejoins = 0
         self._last_antiafk = 0.0
         self._last_summary = 0.0
         self._session_rejoins = 0
@@ -117,7 +118,7 @@ class Monitor:
 
     def _enter_cooldown(self, rt: PackageRuntime, seconds: float, error: str = "") -> None:
         rt.state = State.COOLDOWN
-        rt.cooldown_until = time.time() + max(1.0, seconds)
+        rt.cooldown_until = time.monotonic() + max(1.0, seconds)
         if error:
             rt.last_error = error
 
@@ -127,7 +128,7 @@ class Monitor:
             "version": self.version,
             "running": not self._stop,
             "root": self.has_root,
-            "session_rejoins": self._session_rejoins,
+            "session_launch_requests": self._session_rejoins,
             "updated": int(now),
             "packages": [],
         }
@@ -137,20 +138,31 @@ class Monitor:
                 "package": rt.package,
                 "enabled": rt.enabled,
                 "state": rt.state.name,
-                "rejoins": rt.total_rejoins,
+                "accepted_launch_requests": rt.total_rejoins,
                 "last_reason": rt.last_reason,
                 "last_error": rt.last_error,
             })
         try:
-            STATUS_PATH.write_text(json.dumps(data, indent=2), encoding="utf-8")
-        except Exception:
+            STATUS_PATH.parent.mkdir(parents=True, exist_ok=True)
+            fd, temp_name = tempfile.mkstemp(prefix=".hoho-status-", suffix=".tmp",
+                                             dir=STATUS_PATH.parent)
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as stream:
+                    json.dump(data, stream, indent=2)
+                    stream.write("\\n")
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                os.replace(temp_name, STATUS_PATH)
+            except Exception:
+                try:
+                    os.unlink(temp_name)
+                except OSError:
+                    pass
+                raise
+        except OSError:
             pass
 
     def _do_rejoin(self, rt: PackageRuntime) -> bool:
-        if not self._can_rejoin_now():
-            self._enter_cooldown(rt, 3.0, error="concurrent limit")
-            return False
-
         max_fails = int(self.global_cfg.get("max_consecutive_fails", 5))
         if rt.consecutive_fails >= max_fails:
             mult = float(self.global_cfg.get("fail_backoff_multiplier", 1.6))
@@ -160,7 +172,6 @@ class Monitor:
             print(f"  -> {rt.name}: too many fails, long cooldown {int(cd)}s")
             return False
 
-        self._active_rejoins += 1
         print(f"  -> Rejoining {rt.name} ({rt.package})...")
         success = False
         reason = rt.last_reason or ""
@@ -177,13 +188,12 @@ class Monitor:
             if ok:
                 rt.total_rejoins += 1
                 self._session_rejoins += 1
-                rt.last_rejoin = time.time()
+                rt.last_rejoin = time.monotonic()
                 rt.state = State.LOADING
                 timeout = float(self.global_cfg.get("loading_timeout_sec", 90))
                 timeout += min(30, len(self.packages) * 3)
                 rt.loading_until = time.time() + timeout
                 rt.bad_checks = 0
-                rt.consecutive_fails = 0
                 rt.last_error = ""
                 rt.notified_stuck = False
                 success = True
@@ -197,7 +207,6 @@ class Monitor:
             rt.last_error = str(e)[:120]
             print(f"  -> Rejoin error: {e}")
         finally:
-            self._active_rejoins = max(0, self._active_rejoins - 1)
 
         notify_rejoin(
             self._webhook(),
@@ -216,7 +225,7 @@ class Monitor:
         return success
 
     def tick(self):
-        now = time.time()
+        now = time.monotonic()
         needed = self._hysteresis_needed()
 
         for rt in self.packages:
@@ -233,6 +242,8 @@ class Monitor:
                     rt.state = State.HEALTHY
                     rt.bad_checks = 0
                     rt.notified_stuck = False
+                    rt.consecutive_fails = 0
+                    rt.last_error = ""
                     continue
                 if not rt.notified_stuck:
                     notify_stuck(
@@ -242,6 +253,8 @@ class Monitor:
                         detail="Loading window ended and still unhealthy.",
                     )
                     rt.notified_stuck = True
+                rt.consecutive_fails += 1
+                rt.last_error = "process not detected after launch wait"
                 rt.state = State.SUSPECT
                 rt.bad_checks = max(rt.bad_checks, needed - 1)
                 continue
@@ -279,7 +292,7 @@ class Monitor:
 
     def status_lines(self) -> List[str]:
         lines = []
-        now = time.time()
+        now = time.monotonic()
         for rt in self.packages:
             if not rt.enabled:
                 lines.append(f"[{rt.name:<14}] DISABLED")
@@ -297,7 +310,7 @@ class Monitor:
 
             reason = f" ({rt.last_reason})" if rt.last_reason and rt.state != State.HEALTHY else ""
             lines.append(
-                f"[{rt.name:<14}] {rt.state.name:<10} | rejoins:{rt.total_rejoins:<3}{extra}{reason}"
+                f"[{rt.name:<14}] {rt.state.name:<10} | launches:{rt.total_rejoins:<3}{extra}{reason}"
             )
         return lines
 
@@ -326,6 +339,7 @@ class Monitor:
         enabled = [p for p in self.packages if p.enabled]
         print("[Monitor] Started")
         print(f"  Packages   : {len(enabled)} enabled / {len(self.packages)} total")
+        print("  Scheduler  : sequential (one recovery action at a time)")
         print(f"  Root       : {self.has_root}")
         print(f"  Strictness : {self.global_cfg.get('strictness', 'balanced')}")
         print(f"  Anti-AFK   : {self.global_cfg.get('anti_afk', False)}")
@@ -338,7 +352,7 @@ class Monitor:
         anti_afk_enabled = bool(self.global_cfg.get("anti_afk", False))
         summary_every = float(self.global_cfg.get("webhook_summary_sec", 1800))
 
-        self._last_summary = time.time()
+        self._last_summary = time.monotonic()
 
         try:
             while not self._stop:
@@ -355,7 +369,7 @@ class Monitor:
                     anti_afk_enabled, self._last_antiafk, interval_sec=280.0
                 )
 
-                now = time.time()
+                now = time.monotonic()
                 if summary_every > 0 and (now - self._last_summary) >= summary_every:
                     notify_summary(
                         self._webhook(),
