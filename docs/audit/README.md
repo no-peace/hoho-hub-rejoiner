@@ -3,7 +3,7 @@
 This folder contains the source audit and remediation record.
 
 - [Full audit — 2026-12-08](2026-12-08-full-audit.md): baseline review of the Python and Android implementations.
-- [Python remediation status](PYTHON-REMEDIATION.md): file-by-file summary of changes on the Python hardening branch.
+- [Python remediation status](PYTHON-REMEDIATION.md): file-by-file summary of changes merged to main.
 
 ## Audit conventions
 
