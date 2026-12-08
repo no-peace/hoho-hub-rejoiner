@@ -13,7 +13,7 @@ The project has a useful split between a lightweight Termux process monitor and 
 
 The main weakness is observability: ordinary Termux Python can see whether an Android process exists, but it cannot reliably inspect Roblox's rendered UI or determine whether a server session is connected. The earlier implementation treated process/activity visibility as stronger evidence than it really is and described launch acceptance as rejoin success. Python 0.6.0 changes make these distinctions explicit rather than claiming a capability the platform does not provide.
 
-The remediation changes have been merged to main. The Python CI matrix passes on Python 3.10–3.13. Physical Android/Termux behavior remains unverified.
+The remediation changes have been merged to main. The Python regression matrix was run during the initial remediation and passed on Python 3.10–3.13; the workflow was subsequently removed at the user's request. Do not initiate further CI runs. Physical Android/Termux behavior remains unverified.
 
 ### Overall assessment
 
@@ -21,7 +21,7 @@ The remediation changes have been merged to main. The Python CI matrix passes on
 - **Python reliability:** materially improved, but still process-level only and sequential.
 - **Python security:** improved around configuration, subprocess arguments, URLs, updater consistency, and PID handling.
 - **APK:** deferred; several security and responsiveness issues remain.
-- **Release readiness:** do not describe the Python changes as production-verified until CI passes and real-device smoke tests are completed.
+- **Release readiness:** do not describe the Python changes as production-verified until the local regression suite and real-device smoke tests have been completed. Do not run CI.
 
 A single numeric score is intentionally omitted. The runtime environment and Roblox UI state are central to the product, and neither can be validated by source inspection alone.
 
@@ -241,12 +241,12 @@ No Android files were changed in this work. These findings remain open.
 - Python VERSION and README now identify 0.6.0; changes were merged to main.
 - Android APK version remains separately identified and unchanged.
 - unittest regression coverage has been added for configuration, URLs/subprocesses, monitor state, updater version comparison, webhooks, and package scanning. The matrix passed on Python 3.10, 3.11, 3.12, and 3.13.
-- A GitHub Actions matrix workflow has been added and passed for Python 3.10–3.13.
+- A GitHub Actions matrix was run during remediation and passed on Python 3.10–3.13; the workflow was then removed at the user's request. Regression tests remain available for local/manual execution.
 - Full audit and remediation notes are stored under docs/audit/.
 
 ### Remaining work
 
-- Python CI passed on Python 3.10–3.13; rerun after future changes.
+- Do not run CI. Run the regression suite locally only when explicitly requested.
 - Clarify the license with a recognized license or explicit custom terms.
 - Add release tags and release notes only after real-device validation.
 - Add a security policy/contact and dependency update process if the project is distributed publicly.
@@ -304,7 +304,7 @@ Device matrix:
 
 ## 8. Game scope and CI policy
 
-The project is intended for Roblox experiences generally, not one specific game. The original `BF-Main` example label was misleading and has been replaced with the neutral `Roblox-Main` label. The package label is user-defined; the configured Place ID and optional server link identify the actual experience/server.
+The project is intended for Roblox experiences generally, not one specific game. The original `BF-Main` example label and hardcoded Blox Fruits Place ID were misleading. The label is now `Roblox-Main`, and the default Place ID is blank; the setup wizard asks for the user's actual experience Place ID and optional private-server/share link. The package label is user-defined; the configured Place ID and optional server link identify the actual experience/server.
 
 GitHub Actions CI was added during the initial remediation. At the user's direction, the workflow has since been removed and CI must not be run. Regression tests remain available for local/manual execution when explicitly requested.
 
