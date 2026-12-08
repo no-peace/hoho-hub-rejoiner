@@ -316,7 +316,8 @@ class Monitor:
                 )
                 self.tick()
                 self._last_antiafk = maybe_antiafk(
-                    anti_afk_enabled, self._last_antiafk, interval_sec=280.0
+                    anti_afk_enabled, self._last_antiafk, interval_sec=280.0,
+                    packages=[rt.package for rt in self.packages if rt.enabled],
                 )
 
                 now = time.monotonic()
