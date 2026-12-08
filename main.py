@@ -486,6 +486,7 @@ def cmd_setup():
             "suspect_poll_sec": 0.6,
             "loading_timeout_sec": 90,
             "rejoin_cooldown_sec": 12,
+            "max_backoff_sec": 3600,
             "max_concurrent_rejoins": 1,
             "max_consecutive_fails": 5,
             "fail_backoff_multiplier": 1.6,
@@ -561,7 +562,7 @@ def cmd_uninstall():
             except Exception as e:
                 print(f"  ! Could not remove {rel}: {e}")
 
-    for dname in ("core", "docs"):
+    for dname in ("core",):
         d = ROOT / dname
         if d.exists():
             try:
