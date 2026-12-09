@@ -57,13 +57,12 @@ Minimum SDK: 24 · Target SDK: 34 · Java/Kotlin target: 17
 3. Enter the Android package ID for the Roblox app installed on the device.
 4. Enter either a Place ID or a Roblox private-server/share link.
 5. Optionally configure a Discord webhook.
-6. Save the configuration.
-7. Open Android Accessibility settings and enable **Hoho Rejoiner**.
-8. Consider setting the app's battery usage to unrestricted if Android is stopping its service.
+6. Uncheck **Use Root** before saving unless you have reviewed and corrected the unsafe root command handling described above.
+7. Save the configuration.
+8. Open Android Accessibility settings and enable **Hoho Rejoiner**.
+9. Consider setting the app's battery usage to unrestricted if Android is stopping its service.
 
-The app screen also has a **Test Rejoin** action. It sends a launch request immediately; it does not verify that Roblox joined a server.
-
-The source has a root-use preference and attempts to detect root access. Because the root helper currently lacks safe package-name validation and robust process timeouts, leave root use disabled unless that code has been reviewed and corrected.
+The current source defaults **Use Root** to enabled on a fresh configuration. Uncheck it unless the root helper has been fixed and reviewed. The app screen also has a **Test Rejoin** action. It sends a launch request immediately; it does not verify that Roblox joined a server.
 
 ## Privacy
 
