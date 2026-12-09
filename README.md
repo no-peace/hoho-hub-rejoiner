@@ -1,111 +1,145 @@
 # Hoho Hub Rejoiner
 
-A configurable Roblox experience/server monitor and automatic relaunch helper for Android/Termux. It is designed for Roblox games generally, not for one specific experience.
+Hoho Hub Rejoiner is a configurable Roblox experience/server relaunch helper for Android. It has two separate implementations:
 
-**Python/Termux version: 0.6.0** · Free  
-**Accessibility APK source:** separate, currently unchanged by the Python 0.6.0 work.
+- **Python / Termux (0.6.0):** monitors Android app processes and requests relaunches when a configured process is no longer detected.
+- **Accessibility APK (Android source):** an experimental, separate implementation that watches accessibility events and can attempt to interact with visible reconnect UI.
 
-> **Important limitation:** Python mode detects whether the Roblox Android process is running. It cannot reliably read Roblox's rendered game UI, so a disconnect screen can remain open while the process is alive. A process-alive result is not proof that the player has rejoined a server. Use the Accessibility APK when UI-level disconnect detection and reconnect-button interaction are required.
+It is intended for **any Roblox experience**, not a particular game.
 
-## Termux / Python quick start
+> **Important: Python cannot detect every disconnect.** It checks whether the configured Android app process exists. A disconnect screen may remain open while that process is alive, and a successful Android launch request does not prove that Roblox joined a server. The APK has a different set of limitations; see [Accessibility APK](#accessibility-apk).
 
-~~~bash
+## Python / Termux quick start
+
+Place `main.py` in a working directory on your Android device, open Termux in that directory, then run:
+
+```bash
 pkg update
 pkg install python
 python main.py install
 python main.py setup
 python main.py start
-~~~
+```
 
-The install command resolves a Git commit SHA, downloads a consistent snapshot, stages the files, then replaces the installed modules. It also refreshes the bootstrapper itself. Requests is installed automatically if missing; you can install dependencies manually with:
+Python 3.10 or newer is required. The installer downloads the Python modules and supporting files from one resolved Git commit, stages the downloads, and attempts to restore replaced files if an installation step fails. It also refreshes `main.py`. The installer installs `requests` with pip if it is missing.
 
-~~~bash
+You can install the dependency manually instead:
+
+```bash
 python -m pip install -r requirements.txt
-~~~
+```
 
-Python 3.10 or newer is required.
+The setup wizard detects common Roblox Android package IDs. For each package you choose to configure, it asks for a Place ID or a private-server/share link. You must provide at least one valid target. If no package is detected, it offers a generic Roblox package entry; check that the package ID matches the Roblox app installed on your device.
 
-### Updating an existing installation from 0.5.x
+## Updating an existing 0.5.x installation
 
-The old bootstrapper did not update its own main.py file. Before using the new updater for the first time, refresh the bootstrapper manually:
+The old bootstrapper did not update its own `main.py`. Before using the 0.6.0 installer for the first time, refresh that file manually:
 
-~~~bash
+```bash
 pkg install curl
 curl -fL https://raw.githubusercontent.com/no-peace/hoho-hub-rejoiner/main/main.py -o main.py
 python main.py install
-~~~
+```
 
-If you installed by cloning the repository, use git pull instead, then run python main.py install. After this one-time migration, the 0.6.0 installer refreshes the bootstrapper itself.
+If you installed by cloning the repository, run `git pull` in the repository instead, then run `python main.py install`. The 0.6.0 installer refreshes the bootstrapper on subsequent installs.
 
 ## Commands
 
+Run these commands from the directory containing `main.py`.
+
 | Command | Purpose |
 |---|---|
-| python main.py install | Download/update Python modules from one pinned commit |
-| python main.py setup | Detect packages and create config.json |
-| python main.py start | Start monitoring |
-| python main.py stop | Stop the matching running instance |
-| python main.py status | Show process state and last status snapshot |
-| python main.py test NAME | Send one manual launch request |
-| python main.py update | Check for a newer version and install after confirmation |
-| python main.py uninstall | Remove Python-mode files after confirmation |
+| `python main.py install` | Download or refresh the Python modules and supporting files |
+| `python main.py setup` | Run the setup wizard and write `config.json` |
+| `python main.py start` | Start the monitor |
+| `python main.py stop` | Send a stop signal to the matching running instance |
+| `python main.py status` | Show process state and the last saved status snapshot |
+| `python main.py test NAME` | Send one manual launch request for a configured name or package ID |
+| `python main.py update` | Check for a newer version and offer to install it |
+| `python main.py uninstall` | Remove Python-mode files after confirmation |
 
-Run the regression tests on a desktop Python environment:
+The `test` command sends a launch request; it does not verify that Roblox joined the experience.
 
-~~~bash
+### Running the regression tests
+
+From the repository directory on a desktop Python environment:
+
+```bash
 python -m pip install -r requirements.txt
 python -m unittest discover -v
-~~~
+```
 
-## Python mode capabilities
+These are manual regression tests. No CI workflow is configured for this repository.
 
-- Rooted and non-rooted Android operation.
-- Multiple configured Android package IDs, monitored sequentially.
-- Place ID, private-server/share URL, access code, and JobId configuration.
-- Hysteresis before recovery attempts.
-- Loading wait, cooldown, and capped exponential failure backoff.
-- Discord webhook notifications with rate-limit handling.
-- Atomic configuration/status writes.
-- Single-instance lock and PID identity checks.
-- Pinned-commit installer with staging and rollback on replacement failure.
-- Optional anti-AFK input, disabled by default and guarded by foreground-app checks.
+## Python mode: what it does
 
-### Recovery behaviour
+- Supports rooted and non-rooted Android devices, subject to Android/OEM restrictions.
+- Monitors multiple configured Android package IDs sequentially.
+- Supports Place IDs, private-server/share links, access codes, and Job IDs.
+- Uses repeated checks before recovery, a loading wait, cooldowns, and capped failure backoff.
+- Sends optional Discord webhook notifications, including handling for rate limits.
+- Writes configuration and status snapshots atomically.
+- Uses a single-instance lock and PID identity checks.
+- Installs Python modules from a pinned Git commit and stages downloads before replacement.
+- Offers optional anti-AFK input. It is disabled by default and checks the foreground app before sending input.
 
-- **Root:** attempts am force-stop for the configured package, then launches the Roblox link.
-- **Non-root:** Android does not generally allow Termux to force-stop another app. The script sends HOME, then requests the Roblox deep link.
-- A successful am start result means Android accepted the launch intent. It does **not** prove that Roblox connected to a game server.
-- The scheduler is deliberately sequential. The legacy max_concurrent_rejoins setting is accepted for compatibility but does not enable parallel recovery.
+### Python recovery behaviour
 
-### Roblox games and links
+- **Rooted device:** attempts `am force-stop` for the configured package, then requests the configured Roblox link.
+- **Non-rooted device:** cannot normally force-stop another app. It sends the HOME key event, then requests the Roblox link.
+- If Android accepts the `am start` launch intent, the program records an accepted launch request. This is **not** confirmation of a successful server join.
+- Recovery is sequential. The legacy `max_concurrent_rejoins` setting is accepted for compatibility but does not enable parallel recovery.
 
-This tool is game-agnostic: it can be configured for any Roblox experience, provided you supply the correct Android package, Place ID, and (when applicable) a valid private-server/share link or Job ID. The example configuration is only a template; its Place ID is intentionally blank so it does not silently target a particular game. `name` is your own label and does not select or restrict a game. Different Roblox experiences may use different Place IDs and server-link formats.
+## Roblox experience configuration
 
+The project is game-agnostic. Configure the Android package ID and a valid target for the experience you want to launch:
 
-The generated direct-app URI uses Roblox's documented roblox://placeId=... parameter form. Roblox currently marks its older deep-link process as deprecated and recommends share links for public links. Existing Roblox HTTPS share links are accepted in private_link; prefer those where available.
+- **Place ID:** the numeric Place ID for the Roblox experience.
+- **Private-server/share link:** a supported Roblox HTTPS share link, or a supported `roblox://` URI.
+- **Access code / Job ID:** optional direct-launch parameters when using a Place ID.
 
-- Roblox documentation: [Deep links](https://create.roblox.com/docs/production/promotion/deeplinks)
-- Android command reference: [Android Debug Bridge](https://developer.android.com/tools/adb)
+The `name` field is only a label for your configuration entry; it does not choose a game.
 
-## Configuration and privacy
+### Manual configuration
 
-config.json may contain a Discord webhook URL and private-server link/access code. Keep it private and do not commit or share it. The setup wizard writes it atomically and applies restrictive file permissions where supported.
+You can use `config.example.json` as a template, but **do not use the untouched example as `config.json`**. Its Place ID and private link are intentionally blank. Before starting, edit the package entry and provide a valid Place ID or private link for every enabled package. The configuration validator rejects an enabled package with no target.
 
-Important settings live under global; each target is an entry under packages. Copy config.example.json as a starting point if you prefer manual configuration.
+For example, replace the blank `place_id` value with the numeric Place ID for your chosen Roblox experience:
 
-Custom package IDs can be entered manually. The scanner intentionally avoids guessing from generic executor names because that can add unrelated apps.
+```json
+"place_id": "1234567890"
+```
+
+If you use a private-server/share link instead, fill in `private_link`. Keep `config.json` private: it may contain a Discord webhook URL or private-server access information.
+
+Roblox's older direct-app deep-link process is deprecated in its documentation; prefer supported Roblox share links where available. The Python implementation still builds the legacy `roblox://placeId=...` URI when you configure a Place ID without a private link.
+
+- [Roblox deep links documentation](https://create.roblox.com/docs/production/promotion/deeplinks)
+- [Android Debug Bridge documentation](https://developer.android.com/tools/adb)
 
 ## Accessibility APK
 
-The Android source remains in android/ and is a separate recovery path. It can inspect accessibility text and interact with reconnect UI, subject to Android accessibility restrictions. The APK was not changed or runtime-tested as part of the Python 0.6.0 work.
+The Android project in `android/` is a separate, experimental implementation. It was **not updated or runtime-tested** as part of the Python 0.6.0 work.
 
-See [docs/MODES.md](docs/MODES.md) and [android/README.md](android/README.md).
+The current source:
+- Stores one configured Android package, not a list of packages.
+- Listens for accessibility window-state and window-content events from that configured package.
+- Looks for a limited set of disconnect/error text phrases.
+- After repeated matching events, tries to click a visible **Reconnect**, **Retry**, or **Try Again** control.
+- If no matching control is clicked, it attempts to launch the configured Roblox link.
+- Does not currently detect a dead Roblox process or independently determine that the app is stuck.
+- Does not provide a Start Monitoring button. The accessibility service is connected through Android's Accessibility settings; the app screen provides configuration and a manual test-rejoin action.
+
+Accessibility detection depends on what Roblox exposes through Android's accessibility tree. It may miss dialogs or text that are not exposed as accessible nodes. The current Android source also has unresolved engineering and security work; treat it as experimental rather than a verified recovery solution. See [android/README.md](android/README.md) for the current source-level setup notes and limitations.
+
+Do not assume that running the APK and Python monitor together is safe: both can send launch requests for the same Roblox app.
 
 ## Audit and engineering notes
 
 - [Full audit report](docs/audit/2026-12-08-full-audit.md)
 - [Python remediation status](docs/audit/PYTHON-REMEDIATION.md)
 - [Audit folder index](docs/audit/README.md)
+- [Runtime modes guide](docs/MODES.md)
 - [Changelog](docs/CHANGELOG.md)
 
 ## License
