@@ -29,7 +29,7 @@ Sources:
 ### Android APK
 
 - Added libsu 6.0.0 through JitPack. It is a bundled Gradle dependency; users do not install it separately.
-- Root shell verification uses an eight-second libsu shell verification timeout.
+- Root shell verification uses an 20-second libsu shell verification timeout.
 - Root check is user-initiated rather than automatically prompting on every app open.
 - Explicit retry refreshes a previously cached non-root shell, allowing the user to retry after changing the root-manager decision.
 - Root is optional and disabled by default.
