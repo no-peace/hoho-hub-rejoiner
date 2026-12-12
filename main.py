@@ -242,6 +242,12 @@ def cmd_start():
     from core.monitor import Monitor
     from core.updater import check_for_update
 
+    caps = detect_capabilities()
+    if not caps.is_android:
+        print(caps.summary())
+        print("[!] Python mode requires Android/Termux. Use an Android device or emulator.")
+        return
+
     try:
         write_pid()
     except RuntimeError as e:
@@ -250,14 +256,8 @@ def cmd_start():
     version = get_version()
     print(f"Hoho Hub Rejoiner v{version}")
     print("-" * 42)
-
-    caps = detect_capabilities()
     print(caps.summary())
     print("-" * 42)
-    if not caps.is_android:
-        print("[!] Python mode requires Android/Termux. Use an Android device or emulator.")
-        remove_pid()
-        return
 
     try:
         cfg = load_config()
