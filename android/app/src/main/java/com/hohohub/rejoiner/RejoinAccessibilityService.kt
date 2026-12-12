@@ -175,8 +175,16 @@ class RejoinAccessibilityService : AccessibilityService() {
             val variants = listOf(label, label.replaceFirstChar { it.uppercase() }, label.uppercase())
             for (v in variants) {
                 val nodes = root.findAccessibilityNodeInfosByText(v) ?: continue
-                for (n in nodes) {
-                    if (tryClickChain(n)) {
+                for (n in nodes.take(50)) {
+                    val clicked = try {
+                        tryClickChain(n)
+                    } catch (e: Exception) {
+                        Log.d(TAG, "Accessibility search result became stale", e)
+                        false
+                    } finally {
+                        try { n.recycle() } catch (_: Exception) { }
+                    }
+                    if (clicked) {
                         Log.i(TAG, "Clicked node with label: $v")
                         return true
                     }
@@ -189,15 +197,23 @@ class RejoinAccessibilityService : AccessibilityService() {
 
     private fun tryClickChain(node: AccessibilityNodeInfo): Boolean {
         var target: AccessibilityNodeInfo? = node
+        var ownedParent: AccessibilityNodeInfo? = null
         var hops = 0
-        while (target != null && hops < 6) {
-            if (target.isClickable) {
-                if (target.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
+        try {
+            while (target != null && hops < 6) {
+                if (target.isClickable &&
+                    target.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                ) return true
+                val parent = target.parent
+                ownedParent?.recycle()
+                ownedParent = parent
+                target = parent
+                hops++
             }
-            target = target.parent
-            hops++
+            return false
+        } finally {
+            try { ownedParent?.recycle() } catch (_: Exception) { }
         }
-        return false
     }
 
     private fun clickByTreeScan(
