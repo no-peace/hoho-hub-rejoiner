@@ -135,20 +135,37 @@ class RejoinAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun collectText(node: AccessibilityNodeInfo?, depth: Int = 0): String {
-        if (node == null || depth > 16) return ""
+    /**
+     * Bound accessibility traversal. Some games expose very large or rapidly
+     * changing trees; a hard node/text budget prevents one event from monopolizing
+     * the service callback.
+     */
+    private fun collectText(
+        node: AccessibilityNodeInfo?,
+        depth: Int = 0,
+        budget: IntArray = intArrayOf(0)
+    ): String {
+        if (node == null || depth > 12 || budget[0] >= 250) return ""
+        budget[0]++
         val sb = StringBuilder()
-        node.text?.let { sb.append(it).append(' ') }
-        node.contentDescription?.let { sb.append(it).append(' ') }
-        for (i in 0 until node.childCount) {
-            val child = node.getChild(i) ?: continue
-            sb.append(collectText(child, depth + 1))
-            try {
-                child.recycle()
-            } catch (_: Exception) {
+        try {
+            node.text?.let { sb.append(it).append(' ') }
+            node.contentDescription?.let { sb.append(it).append(' ') }
+            for (i in 0 until node.childCount) {
+                if (budget[0] >= 250 || sb.length >= 4000) break
+                val child = node.getChild(i) ?: continue
+                try {
+                    sb.append(collectText(child, depth + 1, budget))
+                } catch (e: Exception) {
+                    Log.d(TAG, "Accessibility node changed during text scan", e)
+                } finally {
+                    try { child.recycle() } catch (_: Exception) { }
+                }
             }
+        } catch (e: Exception) {
+            Log.d(TAG, "Accessibility tree unavailable", e)
         }
-        return sb.toString()
+        return sb.toString().take(4000)
     }
 
     /** Case-insensitive label match + walk up to clickable parent. */
@@ -183,23 +200,39 @@ class RejoinAccessibilityService : AccessibilityService() {
         return false
     }
 
-    private fun clickByTreeScan(node: AccessibilityNodeInfo?, labels: List<String>, depth: Int = 0): Boolean {
-        if (node == null || depth > 16) return false
-        val t = (node.text?.toString() ?: "") + " " + (node.contentDescription?.toString() ?: "")
-        val low = t.lowercase()
-        if (node.isClickable && labels.any { low.contains(it) }) {
-            if (node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
-        }
-        for (i in 0 until node.childCount) {
-            val child = node.getChild(i) ?: continue
-            val ok = clickByTreeScan(child, labels, depth + 1)
-            try {
-                child.recycle()
-            } catch (_: Exception) {
+    private fun clickByTreeScan(
+        node: AccessibilityNodeInfo?,
+        labels: List<String>,
+        depth: Int = 0,
+        budget: IntArray = intArrayOf(0)
+    ): Boolean {
+        if (node == null || depth > 12 || budget[0] >= 250) return false
+        budget[0]++
+        return try {
+            val t = (node.text?.toString() ?: "") + " " +
+                (node.contentDescription?.toString() ?: "")
+            val low = t.lowercase()
+            if (node.isClickable && labels.any { low.contains(it) }) {
+                if (node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
             }
-            if (ok) return true
+            for (i in 0 until node.childCount) {
+                if (budget[0] >= 250) break
+                val child = node.getChild(i) ?: continue
+                val clicked = try {
+                    clickByTreeScan(child, labels, depth + 1, budget)
+                } catch (e: Exception) {
+                    Log.d(TAG, "Accessibility tree changed during click scan", e)
+                    false
+                } finally {
+                    try { child.recycle() } catch (_: Exception) { }
+                }
+                if (clicked) return true
+            }
+            false
+        } catch (e: Exception) {
+            Log.d(TAG, "Accessibility node became stale", e)
+            false
         }
-        return false
     }
 
     private fun startAsForeground() {
