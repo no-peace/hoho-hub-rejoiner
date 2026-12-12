@@ -99,7 +99,7 @@ These are manual regression tests. No CI workflow is configured for this reposit
 ### Python recovery behaviour
 
 - **Rooted device:** attempts `am force-stop` for the configured package, then requests the configured Roblox link.
-- **Non-rooted device:** cannot normally force-stop another app. It sends the HOME key event, then requests the Roblox link.
+- **Non-rooted device:** cannot normally force-stop another app. Python mode does not send HOME because Android may deny input injection and HOME would only interrupt the foreground app. It requests the configured Roblox link without claiming to stop Roblox.
 - If Android accepts the `am start` launch intent, the program records an accepted launch request. This is **not** confirmation of a successful server join.
 - Recovery is sequential. The legacy `max_concurrent_rejoins` setting is accepted for compatibility but does not enable parallel recovery.
 
