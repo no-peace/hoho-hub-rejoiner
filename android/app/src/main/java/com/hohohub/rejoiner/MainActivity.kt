@@ -108,7 +108,7 @@ class MainActivity : AppCompatActivity() {
         rootCheckJob?.cancel()
         binding.rootStatusText.text = "Root access: checking…"
         rootCheckJob = lifecycleScope.launch {
-            val hasRoot = RootHelper.checkRoot()
+            val hasRoot = RootHelper.checkRoot(forceRefresh = force)
             binding.rootStatusText.text = if (hasRoot) {
                 "Root access: available and granted"
             } else {
