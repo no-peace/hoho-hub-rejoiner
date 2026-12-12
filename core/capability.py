@@ -9,6 +9,7 @@ from the presence of an su binary.
 from __future__ import annotations
 
 import os
+import platform
 import shutil
 import subprocess
 from dataclasses import dataclass, field
@@ -106,7 +107,7 @@ def detect_capabilities() -> Capabilities:
     version, sdk = detect_android()
     is_android = bool(version or sdk or _android_markers_present())
     caps = Capabilities(
-        platform_name=os.environ.get("TERMUX_VERSION") and "Android / Termux" or os.name,
+        platform_name="Android / Termux" if detect_termux() else platform.system(),
         is_android=is_android,
         android_version=version,
         android_sdk=sdk,
