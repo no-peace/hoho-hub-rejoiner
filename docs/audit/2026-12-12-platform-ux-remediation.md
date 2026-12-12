@@ -39,7 +39,7 @@ Sources:
 - First-run screen labels now describe setup order and separate Android Accessibility permission from app-level monitoring state.
 - Added validation for package IDs, numeric Place IDs, Roblox URLs and Discord webhook URLs. Ambiguous simultaneous Place ID + link is rejected.
 - Accessibility tree traversal is capped at 250 nodes / 4,000 characters and depth 12, with stale-node exception handling and node recycling.
-- Removed `QUERY_ALL_PACKAGES`, disabled cleartext traffic and disabled Android app backup.
+- Removed `QUERY_ALL_PACKAGES`, added narrow package queries for known root managers/cloaking apps, disabled cleartext traffic and disabled Android app backup.
 - Bumped APK versionCode/versionName to 6 / 0.6.0.
 
 ### Python / Termux
