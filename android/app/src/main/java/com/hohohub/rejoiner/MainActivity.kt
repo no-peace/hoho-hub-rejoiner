@@ -51,6 +51,7 @@ class MainActivity : AppCompatActivity() {
             )
             try {
                 ConfigStore.save(this, cfg)
+                if (cfg.useRoot) refreshStatus(force = true)
                 appendLog("Configuration saved for ${cfg.packageName}")
                 Toast.makeText(this, "Configuration saved", Toast.LENGTH_SHORT).show()
             } catch (e: IllegalArgumentException) {
@@ -98,6 +99,11 @@ class MainActivity : AppCompatActivity() {
             append(if (RejoinAccessibilityService.instance != null) "Connected" else "Not connected")
         }
 
+        if (!force && !binding.checkUseRoot.isChecked) {
+            binding.rootStatusText.text = "Root access: not checked (optional)"
+            binding.rootHelpText.text = "Normal mode does not require root. Tap the check button only if you want to use root force-stop."
+            return
+        }
         if (!force && rootCheckJob?.isActive == true) return
         rootCheckJob?.cancel()
         binding.rootStatusText.text = "Root access: checking…"
