@@ -55,6 +55,7 @@ class RejoinAccessibilityService : AccessibilityService() {
     private var lastScanMs = 0L
     private var consecutiveBad = 0
     private var recoveryInProgress = false
+    private var scanInProgress = false
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     override fun onServiceConnected() {
@@ -89,48 +90,67 @@ class RejoinAccessibilityService : AccessibilityService() {
         if (now - lastScanMs < 900) return
         lastScanMs = now
 
-        if (!RejoinEngine.canRejoinNow() || recoveryInProgress) return
+        // Keep the AccessibilityService callback short. Copy the active root and
+        // do bounded tree traversal/click work on a worker dispatcher.
+        if (!RejoinEngine.canRejoinNow() || recoveryInProgress || scanInProgress) return
+        val activeRoot = rootInActiveWindow ?: return
+        val snapshot = try {
+            AccessibilityNodeInfo.obtain(activeRoot)
+        } catch (e: Exception) {
+            Log.d(TAG, "Could not snapshot active accessibility tree", e)
+            null
+        } finally {
+            try { activeRoot.recycle() } catch (_: Exception) { }
+        } ?: return
 
-        val root = rootInActiveWindow ?: return
-        try {
-            val screenText = collectText(root).lowercase()
-            val looksBad = BAD_TEXT.any { screenText.contains(it) }
+        scanInProgress = true
+        serviceScope.launch(Dispatchers.Default) {
+            try {
+                val screenText = collectText(snapshot).lowercase()
+                val looksBad = BAD_TEXT.any { screenText.contains(it) }
+                val shouldRecover = withContext(Dispatchers.Main.immediate) {
+                    if (!looksBad) {
+                        consecutiveBad = 0
+                        false
+                    } else {
+                        consecutiveBad++
+                        if (consecutiveBad >= 2 &&
+                            !recoveryInProgress &&
+                            RejoinEngine.canRejoinNow()
+                        ) {
+                            recoveryInProgress = true
+                            consecutiveBad = 0
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                }
+                if (!shouldRecover) return@launch
 
-            if (!looksBad) {
-                consecutiveBad = 0
-                return
-            }
+                Log.i(TAG, "Bad UI detected on $pkg – attempting recover")
+                val clicked = clickByLabels(snapshot, CLICK_LABELS)
+                if (clicked) {
+                    withContext(Dispatchers.Main.immediate) {
+                        RejoinEngine.markRejoin()
+                        RejoinEngine.notifyWebhook(
+                            cfg.webhookUrl,
+                            "Clicked reconnect UI for ${cfg.packageName}"
+                        )
+                    }
+                    return@launch
+                }
 
-            consecutiveBad++
-            if (consecutiveBad < 2) return
-
-            Log.i(TAG, "Bad UI detected on $pkg – attempting recover")
-
-            val clicked = clickByLabels(root, CLICK_LABELS)
-            if (clicked) {
-                consecutiveBad = 0
-                RejoinEngine.markRejoin()
-                RejoinEngine.notifyWebhook(
-                    cfg.webhookUrl,
-                    "Clicked reconnect UI for ${cfg.packageName}"
-                )
-                return
-            }
-
-            consecutiveBad = 0
-            recoveryInProgress = true
-            serviceScope.launch {
-                try {
-                    val launched = RejoinEngine.launchDeeplink(this@RejoinAccessibilityService, cfg)
-                    if (!launched) Log.w(TAG, "Automatic rejoin request failed")
-                } finally {
+                val launched = RejoinEngine.launchDeeplink(this@RejoinAccessibilityService, cfg)
+                if (!launched) Log.w(TAG, "Automatic rejoin request failed")
+            } catch (e: Exception) {
+                Log.w(TAG, "Accessibility recovery task failed", e)
+            } finally {
+                try { snapshot.recycle() } catch (_: Exception) { }
+                withContext(Dispatchers.Main.immediate) {
+                    scanInProgress = false
                     recoveryInProgress = false
                 }
-            }
-        } finally {
-            try {
-                root.recycle()
-            } catch (_: Exception) {
             }
         }
     }
