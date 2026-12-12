@@ -39,7 +39,7 @@ object RootHelper {
     suspend fun checkDeviceRootIndicators(context: Context): Boolean =
         withContext(Dispatchers.IO) {
             try {
-                RootBeer(context.applicationContext).isRooted
+                RootBeer(context.applicationContext).isRooted()
             } catch (_: Exception) {
                 false
             }
