@@ -64,7 +64,7 @@ Detection:
 
 Recovery:
 - Root: attempts `am force-stop`, then requests the configured Roblox link.
-- Non-root: Android normally prevents ordinary Termux apps from force-stopping another app or injecting input. The current HOME-key attempt is best-effort and may be denied; it does not stop Roblox.
+- Non-root: Python does not send HOME or attempt input injection. It requests the configured Roblox link; the existing Roblox process may remain alive.
 - The app can still request a Roblox link launch without root, but cannot promise a clean restart.
 
 Scheduling:
