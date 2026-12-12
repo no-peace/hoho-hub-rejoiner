@@ -62,7 +62,7 @@ Sources:
 
 - This repository currently provides Android APK and Android/Termux Python modes. Windows/macOS/desktop Linux can be build hosts for the APK, but desktop Roblox monitoring is not implemented.
 - A failed root check cannot always distinguish an unrooted device from a denied root-manager grant; the UI intentionally says root is unavailable to this app.
-- Accessibility still depends on Roblox exposing relevant UI text and clickable controls. The tree scan is bounded, but event handling is not yet a fully separate worker architecture.
+- Accessibility still depends on Roblox exposing relevant UI text and clickable controls. The tree scan is bounded and moved off the callback, but requires real-device testing for stale-node behaviour and timing.
 - APK supports one package; Python supports a sequential list.
 - Neither mode can prove a successful Roblox server join.
 - OEM battery management and Android background restrictions require real-device testing.
