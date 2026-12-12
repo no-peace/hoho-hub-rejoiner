@@ -96,6 +96,7 @@ Build configuration:
 - Compile/target SDK: 34
 - Java/Kotlin target: 17
 - libsu: 6.0.0
+- RootBeer: 0.1.2
 - Kotlin coroutines: 1.7.3
 - No Gradle wrapper is checked into this repository; use Android Studio's Gradle integration.
 
