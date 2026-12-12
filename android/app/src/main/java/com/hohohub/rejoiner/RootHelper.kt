@@ -1,5 +1,7 @@
 package com.hohohub.rejoiner
 
+import android.content.Context
+import com.scottyab.rootbeer.RootBeer
 import com.topjohnwu.superuser.Shell
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -28,6 +30,19 @@ object RootHelper {
             Shell.getShell(null, Shell.GetShellCallback { shell ->
                 if (continuation.isActive) continuation.resume(shell)
             })
+        }
+
+    /**
+     * Heuristic device-level root indicator check. A positive result suggests
+     * common root traces; a negative result does not prove the device is unrooted.
+     */
+    suspend fun checkDeviceRootIndicators(context: Context): Boolean =
+        withContext(Dispatchers.IO) {
+            try {
+                RootBeer(context.applicationContext).isRooted
+            } catch (_: Exception) {
+                false
+            }
         }
 
     /**
