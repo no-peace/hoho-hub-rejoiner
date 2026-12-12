@@ -1,54 +1,59 @@
 # Engineering plan
 
-This plan describes the intended direction. It distinguishes implemented Python work from deferred Android/APK work.
+This plan describes the supported Android runtimes and current engineering priorities.
 
 ## Python 0.6.0 hardening
 
 - Strict configuration validation without mutating input.
 - Atomic config and status writes.
 - Validated package identifiers, Roblox links, webhook URLs, and bounded numeric settings.
-- URL-encoded direct-app URI parameters.
 - Conservative process-level detection with truthful state labels.
 - Sequential recovery scheduler, hysteresis, loading wait, cooldown, and exponential backoff.
-- Root/non-root command handling with timeouts.
+- Root command execution with bounded timeouts.
 - Single-instance file lock and PID identity checks.
 - Pinned Git commit downloads, staged installation, bounded download size, and rollback on replacement failure.
 - Discord webhook rate-limit handling, bounded deduplication, mention suppression, and local diagnostics.
-- Regression tests for local/manual execution.
+- Manual regression tests; no CI workflow is configured.
+- Platform-aware capability reporting; desktop OS runs are rejected rather than misreported as Android.
 
-## Known Python limitations
+## Android APK improvements in this branch
 
-- No reliable way to inspect Roblox's rendered in-game UI or confirm a successful server join from an ordinary Termux process.
-- Process-alive does not mean connected. The monitor intentionally reports accepted launch requests rather than claiming verified joins.
-- The scheduler is sequential. The legacy max_concurrent_rejoins setting does not start parallel workers.
-- Roblox's older direct deep-link process is deprecated; share links should be preferred when Roblox provides them.
-- Android process commands and permissions vary by device, OEM, Android release, and root manager.
+- Replace hand-written `su` process handling with libsu 6.0.0.
+- Root shell creation and execution are asynchronous and configured with an eight-second shell verification timeout.
+- Root access is optional and checked only when the user requests it; an explicit retry refreshes the cached shell after an earlier denial.
+- Remove shell interpolation of arbitrary package values; validate package names before force-stop.
+- Move root work off the UI thread using Kotlin coroutines.
+- Add explicit Start monitoring / Stop monitoring state, disabled by default for a new install.
+- Add beginner-oriented setup labels and clearer root/accessibility status.
+- Validate package name, Place ID, Roblox URL and Discord webhook before saving.
+- Bound accessibility tree traversal and handle stale node exceptions.
+- Disable Android backup and cleartext traffic; remove broad package visibility.
+- Add documentation listing free required/optional apps and source-specific install notes.
 
-## Next Python work
+## Known limitations
 
-1. Run the regression suite locally when requested; CI is intentionally not configured.
-2. Test on real rooted and non-rooted Android/Termux devices.
-3. Add an optional, carefully bounded diagnostic collector for recent package-scoped Android logs; it must not kill a live process based on stale log lines.
-4. Add structured recovery history and per-package counters separating attempts, accepted launch requests, and verified process restarts.
-5. Add a documented configuration migration path before changing or removing legacy keys.
-6. Add signed release manifests if binary/module distribution becomes a security requirement.
+- APK detection depends on Roblox exposing relevant text and controls through Accessibility.
+- APK supports one configured Android package; Python supports a sequential list.
+- Neither implementation can guarantee a successful Roblox server join.
+- Python's non-root HOME key event may be denied by Android and is not a force-stop.
+- OEM battery management and Android background execution restrictions vary.
+- Windows/macOS/desktop Linux can build the APK with Android Studio but are not supported runtime targets.
+- Shizuku and RootBeer are not dependencies or integrated features.
+- No physical-device matrix, Android build, CI run, or GitHub Actions workflow has been run for this branch.
 
-## Android/APK work — deferred
+## Next priorities
 
-- Validate Android package names before constructing root shell commands.
-- Move process and shell work off AccessibilityService callbacks.
-- Add process timeouts, cancellation, and duplicate recovery suppression.
-- Protect webhook/private-server configuration from Android backup.
-- Add runtime notification permission handling.
-- Add explicit start/stop/pause state and monitoring status.
-- Decide and implement multi-package configuration.
-- Remove unnecessary broad package visibility and cleartext traffic permissions.
-- Add Gradle wrapper, reproducible debug/release builds, and Android tests.
+1. Build and install the APK on Android 7, 10/11, 12/13, and 14+ devices.
+2. Test root permission grant, denial, revocation, and retry using common root managers.
+3. Test non-root mode and verify no UI hangs during root checks, recovery, or webhook failures.
+4. Validate accessibility reconnect detection against multiple Roblox experiences and OEM skins.
+5. Add Android unit/instrumentation tests for configuration, root-state UI, and recovery de-duplication.
+6. Consider Shizuku only if a real use case and a safe permission model justify its additional setup burden.
+7. Keep Python/Termux recovery limitations explicit; do not claim process presence proves connectivity.
 
 ## Release requirements
 
-- Local regression suite passes on the supported Python versions.
-- Termux rooted/non-rooted smoke tests pass.
-- README, example config, VERSION, changelog, and release tag agree.
-- APK version remains separately identified until APK work is completed.
-- License terms are clarified before describing the project as open source.
+- Run manual Python regression tests when explicitly requested.
+- Build and smoke-test APK locally on supported Android versions before calling it stable.
+- README, Android README, example config, VERSION, changelog, and APK version must agree.
+- No CI or GitHub Actions unless the user explicitly authorizes reversing that instruction.
