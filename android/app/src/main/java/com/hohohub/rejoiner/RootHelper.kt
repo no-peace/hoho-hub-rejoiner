@@ -1,30 +1,53 @@
 package com.hohohub.rejoiner
 
-import java.io.BufferedReader
-import java.io.DataOutputStream
-import java.io.InputStreamReader
+import com.topjohnwu.superuser.Shell
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.coroutines.resume
 
+/**
+ * Root access is optional. All shell creation and execution happens off the UI thread.
+ * libsu caches the shell and handles root-manager permission prompts safely.
+ */
 object RootHelper {
-    fun hasRoot(): Boolean {
-        return try {
-            val p = Runtime.getRuntime().exec(arrayOf("su", "-c", "id"))
-            val out = BufferedReader(InputStreamReader(p.inputStream)).readText()
-            p.waitFor()
-            out.contains("uid=0")
+    private val configured = AtomicBoolean(false)
+    private val packagePattern = Regex("^[A-Za-z0-9_]+(?:\\.[A-Za-z0-9_]+)+$")
+
+    private fun configureShell() {
+        if (configured.compareAndSet(false, true)) {
+            Shell.setDefaultBuilder(Shell.Builder.create().setTimeout(8))
+        }
+    }
+
+    private suspend fun obtainShell(): Shell =
+        suspendCancellableCoroutine { continuation ->
+            configureShell()
+            Shell.getShell(null, Shell.GetShellCallback { shell ->
+                if (continuation.isActive) continuation.resume(shell)
+            })
+        }
+
+    /**
+     * Returns true only when this app has a usable root shell.
+     * A false result intentionally does not claim whether the device is unrooted
+     * or the user denied the root-manager prompt.
+     */
+    suspend fun checkRoot(): Boolean = withContext(Dispatchers.IO) {
+        try {
+            obtainShell().isRoot
         } catch (_: Exception) {
             false
         }
     }
 
-    fun forceStop(packageName: String): Boolean {
-        return try {
-            val p = Runtime.getRuntime().exec("su")
-            DataOutputStream(p.outputStream).use { os ->
-                os.writeBytes("am force-stop $packageName\n")
-                os.writeBytes("exit\n")
-                os.flush()
-            }
-            p.waitFor() == 0
+    suspend fun forceStop(packageName: String): Boolean = withContext(Dispatchers.IO) {
+        if (!packagePattern.matches(packageName)) return@withContext false
+        try {
+            val shell = Shell.getCachedShell() ?: obtainShell()
+            if (!shell.isRoot) return@withContext false
+            Shell.cmd("am force-stop $packageName").exec().isSuccess
         } catch (_: Exception) {
             false
         }
