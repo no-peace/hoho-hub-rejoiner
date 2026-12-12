@@ -35,13 +35,17 @@ object RootHelper {
      * A false result intentionally does not claim whether the device is unrooted
      * or the user denied the root-manager prompt.
      */
-    suspend fun checkRoot(): Boolean = withContext(Dispatchers.IO) {
-        try {
-            obtainShell().isRoot
-        } catch (_: Exception) {
-            false
+    suspend fun checkRoot(forceRefresh: Boolean = false): Boolean =
+        withContext(Dispatchers.IO) {
+            try {
+                if (forceRefresh) {
+                    Shell.getCachedShell()?.waitAndClose(2, TimeUnit.SECONDS)
+                }
+                obtainShell().isRoot
+            } catch (_: Exception) {
+                false
+            }
         }
-    }
 
     suspend fun forceStop(packageName: String): Boolean = withContext(Dispatchers.IO) {
         if (!packagePattern.matches(packageName)) return@withContext false
