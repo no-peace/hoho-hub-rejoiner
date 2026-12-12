@@ -10,6 +10,11 @@ import android.os.Build
 import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import androidx.core.app.NotificationCompat
 
 /**
@@ -49,6 +54,8 @@ class RejoinAccessibilityService : AccessibilityService() {
 
     private var lastScanMs = 0L
     private var consecutiveBad = 0
+    private var recoveryInProgress = false
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -59,6 +66,7 @@ class RejoinAccessibilityService : AccessibilityService() {
 
     override fun onDestroy() {
         instance = null
+        serviceScope.cancel()
         super.onDestroy()
     }
 
@@ -81,7 +89,7 @@ class RejoinAccessibilityService : AccessibilityService() {
         if (now - lastScanMs < 900) return
         lastScanMs = now
 
-        if (!RejoinEngine.canRejoinNow()) return
+        if (!RejoinEngine.canRejoinNow() || recoveryInProgress) return
 
         val root = rootInActiveWindow ?: return
         try {
@@ -110,7 +118,15 @@ class RejoinAccessibilityService : AccessibilityService() {
             }
 
             consecutiveBad = 0
-            RejoinEngine.launchDeeplink(this, cfg)
+            recoveryInProgress = true
+            serviceScope.launch {
+                try {
+                    val launched = RejoinEngine.launchDeeplink(this@RejoinAccessibilityService, cfg)
+                    if (!launched) Log.w(TAG, "Automatic rejoin request failed")
+                } finally {
+                    recoveryInProgress = false
+                }
+            }
         } finally {
             try {
                 root.recycle()
