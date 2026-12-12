@@ -25,7 +25,7 @@ You do **not** need to install Termux, Python, Android Studio, Magisk, Shizuku, 
 - **Android Studio** — free, official IDE for building the APK on Windows, macOS, or Linux: https://developer.android.com/studio
 - **JDK 17** — use the JDK bundled with Android Studio where possible.
 - **Internet connection for the first Gradle sync** — Gradle downloads Android dependencies, Kotlin coroutines, and libsu automatically.
-- **libsu 6.0.0** — included as a Gradle dependency. You do not install it manually.
+- **libsu 6.0.0** — included as a Gradle dependency for root shell access.\n- **RootBeer 0.1.2** — included as a Gradle dependency for heuristic device root indicators. Neither library is installed separately by the user.
 
 ## First-time setup
 
@@ -47,15 +47,15 @@ You do **not** need to install Termux, Python, Android Studio, Magisk, Shizuku, 
 
 ## Root access: optional
 
-The app uses [libsu](https://github.com/topjohnwu/libsu) to manage the root shell. It replaces the old hand-written `su` process code.
+The app uses [RootBeer](https://github.com/scottyab/rootbeer) to look for common device root indicators, and [libsu](https://github.com/topjohnwu/libsu) to check whether this app actually has a usable root shell. RootBeer is heuristic; libsu's granted root shell is the check that authorizes force-stop. This replaces the old hand-written `su` process code.
 
 1. Tap **Check device access again**.
 2. If a root manager prompt appears, grant access only if you understand and want the optional force-stop capability.
-3. The status reports whether this app has a usable root shell.
+3. The status shows both common device root indicators and whether this app has a usable root shell.
 4. If access was denied earlier, change the decision in your root manager and tap the check button again.
 5. Enable **Use root to force-stop Roblox** only after the status says root access is available.
 
-A failed root check is intentionally described as **not available to this app**. It does not prove the device is unrooted: the device may not be rooted, the root manager may deny access, or root execution may be unavailable. Normal monitoring and link launching do not require root.
+A negative RootBeer result means only that no common indicators were found; it does not prove the device is unrooted. A positive RootBeer result is also heuristic. libsu separately verifies whether this app has a granted root shell. A device can look rooted while this app still lacks permission. Normal monitoring and link launching do not require root.
 
 Shizuku is not currently integrated. Installing it will not add privileges to this app.
 
