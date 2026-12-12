@@ -35,7 +35,7 @@ This plan describes the supported Android runtimes and current engineering prior
 - APK detection depends on Roblox exposing relevant text and controls through Accessibility.
 - APK supports one configured Android package; Python supports a sequential list.
 - Neither implementation can guarantee a successful Roblox server join.
-- Python's non-root HOME key event may be denied by Android and is not a force-stop.
+- Python non-root mode no longer sends a HOME key event; it cannot force-stop another app without elevated privileges.
 - OEM battery management and Android background execution restrictions vary.
 - Windows/macOS/desktop Linux can build the APK with Android Studio but are not supported runtime targets.
 - Shizuku and RootBeer are not dependencies or integrated features.
