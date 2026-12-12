@@ -4,7 +4,7 @@ import com.topjohnwu.superuser.Shell
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.TimeUnit\nimport java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
 
 /**
