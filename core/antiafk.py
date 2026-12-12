@@ -34,9 +34,9 @@ def _display_size() -> tuple[int, int]:
     return 0, 0
 
 
-def light_tap(package: Optional[str] = None) -> bool:
+def light_tap(package: Optional[str] = None, has_root: bool = False) -> bool:
     """Send a small tap only when the configured target app is foreground."""
-    if not package or _foreground_package() != package:
+    if not has_root or not package or _foreground_package() != package:
         return False
     width, height = _display_size()
     if width <= 0 or height <= 0:
@@ -44,7 +44,7 @@ def light_tap(package: Optional[str] = None) -> bool:
     # Keep the tap near the lower-middle area, scaled to the actual display.
     x = int(width * 0.50) + random.randint(-max(1, width // 40), max(1, width // 40))
     y = int(height * 0.78) + random.randint(-max(1, height // 50), max(1, height // 50))
-    code, _, _ = run_cmd(["input", "tap", str(x), str(y)], timeout=3.0)
+    code, _, _ = run_cmd(["input", "tap", str(x), str(y)], timeout=3.0, root=True)
     return code == 0
 
 
@@ -53,9 +53,10 @@ def maybe_antiafk(
     last_action: float,
     interval_sec: float = 260.0,
     packages: Optional[Sequence[str]] = None,
+    has_root: bool = False,
 ) -> float:
     """Return a monotonic timestamp, updated only when a tap actually succeeds."""
-    if not enabled or not packages:
+    if not enabled or not packages or not has_root:
         return last_action
     now = time.monotonic()
     if now - last_action < interval_sec:
@@ -63,4 +64,4 @@ def maybe_antiafk(
     foreground = _foreground_package()
     if foreground not in packages:
         return last_action
-    return now if light_tap(foreground) else last_action
+    return now if light_tap(foreground, has_root=True) else last_action
