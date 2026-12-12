@@ -132,7 +132,7 @@ Roblox's older direct-app deep-link process is deprecated in its documentation; 
 
 ## Accessibility APK
 
-The Android project in `android/` is a separate Android-only implementation. It has been updated with asynchronous libsu root handling, safer configuration validation, a start/pause control, and bounded accessibility scans. It remains unverified on physical devices and across Android/OEM versions.
+The Android project in `android/` is a separate Android-only implementation. It has been updated with asynchronous libsu root handling, safer configuration validation, a start/pause control, and bounded background accessibility scans. It remains unverified on physical devices and across Android/OEM versions.
 
 The current source:
 - Stores one configured Android package, not a list of packages.
