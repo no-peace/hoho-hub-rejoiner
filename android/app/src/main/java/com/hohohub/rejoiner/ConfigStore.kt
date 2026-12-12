@@ -9,7 +9,7 @@ data class RejoinConfig(
     val privateLink: String = "",
     val webhookUrl: String = "",
     val useRoot: Boolean = false,
-    val enabled: Boolean = true,
+    val enabled: Boolean = false,
 )
 
 object ConfigStore {
@@ -25,7 +25,7 @@ object ConfigStore {
             privateLink = p.getString("private_link", "") ?: "",
             webhookUrl = p.getString("webhook", "") ?: "",
             useRoot = p.getBoolean("use_root", false),
-            enabled = p.getBoolean("enabled", true),
+            enabled = p.getBoolean("enabled", false),
         )
     }
 
