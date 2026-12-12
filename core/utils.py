@@ -85,8 +85,9 @@ def force_stop(package: str, root: bool = False) -> bool:
     if root:
         code, _, _ = run_cmd(["am", "force-stop", package], root=True, timeout=8.0)
     else:
-        # Non-root cannot force-stop another app; HOME merely leaves its UI.
-        code, _, _ = run_cmd(["input", "keyevent", "3"], timeout=3.0)
+        # Ordinary Android apps cannot force-stop another package. Do not
+        # send HOME: it only backgrounds the app and may disrupt the user.
+        return False
     return code == 0
 
 
