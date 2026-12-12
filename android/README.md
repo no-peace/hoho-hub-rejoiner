@@ -25,7 +25,8 @@ You do **not** need to install Termux, Python, Android Studio, Magisk, Shizuku, 
 - **Android Studio** — free, official IDE for building the APK on Windows, macOS, or Linux: https://developer.android.com/studio
 - **JDK 17** — use the JDK bundled with Android Studio where possible.
 - **Internet connection for the first Gradle sync** — Gradle downloads Android dependencies, Kotlin coroutines, and libsu automatically.
-- **libsu 6.0.0** — included as a Gradle dependency for root shell access.\n- **RootBeer 0.1.2** — included as a Gradle dependency for heuristic device root indicators. Neither library is installed separately by the user.
+- **libsu 6.0.0** — included as a Gradle dependency for root shell access.
+- **RootBeer 0.1.2** — included as a Gradle dependency for heuristic device root indicators. Neither library is installed separately by the user.
 
 ## First-time setup
 
