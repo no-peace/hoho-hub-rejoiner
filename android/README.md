@@ -64,12 +64,12 @@ Shizuku is not currently integrated. Installing it will not add privileges to th
 Implemented:
 - One configured Roblox Android package.
 - Accessibility-based scanning for a limited set of disconnect/error text.
-- Bounded accessibility-tree traversal to avoid spending unlimited time on unusually large trees.
+- Accessibility event callbacks now hand a snapshot to bounded background traversal, avoiding tree scans on the service callback path.
 - Attempts to click visible **Reconnect**, **Retry**, or **Try Again** controls.
 - Falls back to a configured Roblox link when no supported reconnect control is clicked.
 - Cooldown and duplicate-recovery protection.
 - Root force-stop through libsu when explicitly enabled and granted.
-- Root checks and recovery shell commands run away from the UI thread.
+- Root checks, recovery shell commands and accessibility-tree scans run away from the UI/service callback path.
 - Monitoring can be paused and resumed from the app screen.
 - Configuration validation for package names, Place IDs, Roblox links, and Discord webhook URLs.
 
