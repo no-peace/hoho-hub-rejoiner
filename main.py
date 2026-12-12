@@ -72,8 +72,9 @@ def _ensure_requests() -> bool:
 
 
 def core_ready() -> bool:
-    required = [ROOT / "core" / "monitor.py", ROOT / "core" / "config.py",
-                ROOT / "core" / "utils.py", ROOT / "core" / "detector.py"]
+    # The CLI imports capability, updater, scanner, webhook and anti-AFK
+    # modules on different commands. A partial core must trigger a full repair.
+    required = [ROOT / rel for rel in CORE_FILES + EXTRA_FILES]
     return all(path.is_file() for path in required)
 
 
