@@ -30,7 +30,7 @@ Setup:
 5. Tap **Start monitoring** in the app.
 6. Optionally use **Check device access again** and enable root force-stop only if a working root manager grants access.
 
-Root is optional. The APK uses libsu to manage root shell access; libsu is bundled by Gradle and is not a separate user-installed app. Shizuku is not integrated. Do not install a root solution solely for this app.
+Root is optional. RootBeer provides heuristic device-level indicators; libsu verifies whether the app has a granted root shell. Both libraries are bundled by Gradle and are not separate user-installed apps. Shizuku is not integrated. Do not install a root solution solely for this app.
 
 Detection:
 - Reads text and content descriptions exposed in the active accessibility tree.
