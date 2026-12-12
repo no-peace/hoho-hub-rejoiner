@@ -14,7 +14,7 @@ This is a source-level review and remediation. **No Android build, physical-devi
 |---|---|---|
 | [libsu](https://github.com/topjohnwu/libsu) 6.0.0 | Adopted for APK | Maintained root-shell abstraction, cached shell, root-state reporting, async shell acquisition and command APIs. Replaces custom raw `su` process management. |
 | Kotlin Coroutines | Adopted | Already present in the app; now used to keep root shell acquisition and force-stop work off the main thread. |
-| [RootBeer](https://github.com/scottyab/rootbeer) | Not adopted | Detects common root indicators, not whether this app has actually been granted a usable root shell. It cannot reliably distinguish root availability from a denied grant. |
+| [RootBeer](https://github.com/scottyab/rootbeer) 0.1.2 | Adopted as a heuristic only | Shows common device root indicators separately. It is not used to authorize privileged operations and cannot prove a device is rooted or unrooted. |
 | [Shizuku](https://github.com/RikkaApps/Shizuku-API) | Deferred | Could offer ADB-shell-level privileges, but adds another app, setup, permission lifecycle and support burden. It is not a drop-in root replacement and is not integrated. |
 | RootVodka | Not adopted | Experimental detection project; not needed for the core operation and not sufficiently established for this app. |
 
@@ -28,7 +28,7 @@ Sources:
 
 ### Android APK
 
-- Added libsu 6.0.0 through JitPack. It is a bundled Gradle dependency; users do not install it separately.
+- Added libsu 6.0.0 through JitPack and RootBeer 0.1.2 from Maven Central. Both are bundled Gradle dependencies; users do not install them separately.
 - Root shell verification uses an 20-second libsu shell verification timeout.
 - Root check is user-initiated rather than automatically prompting on every app open.
 - Explicit retry refreshes a previously cached non-root shell, allowing the user to retry after changing the root-manager decision.
