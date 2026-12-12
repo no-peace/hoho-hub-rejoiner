@@ -37,7 +37,19 @@ class MainActivity : AppCompatActivity() {
         }
 
         binding.btnToggleMonitoring.setOnClickListener {
-            val current = ConfigStore.load(this)\n            val next = current.copy(enabled = !current.enabled)\n            try {\n                ConfigStore.validate(next)\n                ConfigStore.save(this, next)\n                refreshStatus()\n                appendLog(if (next.enabled) "Monitoring enabled" else "Monitoring paused")\n            } catch (e: IllegalArgumentException) {\n                Toast.makeText(this, e.message ?: "Save a valid target first", Toast.LENGTH_LONG).show()\n            }\n        }\n\n        binding.btnRefreshRoot.setOnClickListener {
+            val current = ConfigStore.load(this)
+            val next = current.copy(enabled = !current.enabled)
+            try {
+                ConfigStore.validate(next)
+                ConfigStore.save(this, next)
+                refreshStatus()
+                appendLog(if (next.enabled) "Monitoring enabled" else "Monitoring paused")
+            } catch (e: IllegalArgumentException) {
+                Toast.makeText(this, e.message ?: "Save a valid target first", Toast.LENGTH_LONG).show()
+            }
+        }
+
+        binding.btnRefreshRoot.setOnClickListener {
             refreshStatus(force = true)
         }
 
@@ -68,7 +80,10 @@ class MainActivity : AppCompatActivity() {
                 val ok = RejoinEngine.launchDeeplink(this@MainActivity, cfg)
                 binding.btnTestRejoin.isEnabled = true
                 binding.btnTestRejoin.text = getString(R.string.test_rejoin)
-                appendLog(if (ok) "Android accepted the launch request" else "Test launch failed; check target and app installation")
+                appendLog(
+                    if (ok) "Android accepted the launch request"
+                    else "Test launch failed; check target and app installation"
+                )
                 Toast.makeText(
                     this@MainActivity,
                     if (ok) "Launch request sent" else "Could not launch. Check your settings.",
@@ -90,25 +105,31 @@ class MainActivity : AppCompatActivity() {
         binding.inputPrivateLink.setText(cfg.privateLink)
         binding.inputWebhook.setText(cfg.webhookUrl)
         binding.checkUseRoot.isChecked = cfg.useRoot
+        binding.btnToggleMonitoring.text =
+            if (cfg.enabled) "Stop monitoring" else "Start monitoring"
     }
 
     private fun refreshStatus(force: Boolean = false) {
+        val cfg = ConfigStore.load(this)
         binding.statusText.text = buildString {
             append("Monitoring: ")
-            append(if (ConfigStore.load(this).enabled) "Enabled" else "Paused")
-            append("
-Accessibility: ")
+            append(if (cfg.enabled) "Enabled" else "Paused")
+            append("\nAccessibility: ")
             append(if (isAccessibilityEnabled()) "Enabled" else "Needs setup")
             append("\nMonitoring service: ")
             append(if (RejoinAccessibilityService.instance != null) "Connected" else "Not connected")
         }
+        binding.btnToggleMonitoring.text =
+            if (cfg.enabled) "Stop monitoring" else "Start monitoring"
 
         if (!force && !binding.checkUseRoot.isChecked) {
             binding.rootStatusText.text = "Root access: not checked (optional)"
-            binding.rootHelpText.text = "Normal mode does not require root. Tap the check button only if you want to use root force-stop."
+            binding.rootHelpText.text =
+                "Normal mode does not require root. Tap the check button only if you want root force-stop."
             return
         }
         if (!force && rootCheckJob?.isActive == true) return
+
         rootCheckJob?.cancel()
         binding.rootStatusText.text = "Root access: checking…"
         rootCheckJob = lifecycleScope.launch {
@@ -121,7 +142,7 @@ Accessibility: ")
             binding.rootHelpText.text = if (hasRoot) {
                 "Root force-stop is available. It is optional."
             } else {
-                "The app can still run without root. Your device may be unrooted, or its root manager may not have granted access."
+                "The app still works without root. The device may be unrooted or its root manager may not have granted access."
             }
         }
     }
