@@ -3,9 +3,22 @@
 Hoho Hub Rejoiner is a configurable Roblox experience/server relaunch helper for Android. It has two separate implementations:
 
 - **Python / Termux (0.6.0):** monitors Android app processes and requests relaunches when a configured process is no longer detected.
-- **Accessibility APK (Android source):** an experimental, separate implementation that watches accessibility events and can attempt to interact with visible reconnect UI.
+- **Accessibility APK (Android source):** Android-native implementation that watches accessibility events and can attempt to interact with visible reconnect UI. Root is optional.
 
 It is intended for **any Roblox experience**, not a particular game.
+
+## Supported platforms and free prerequisites
+
+| Environment | Supported | What to install |
+|---|---|---|
+| Android 7.0+ APK | Yes | Roblox Android + Hoho Rejoiner APK. No root or terminal app required. |
+| Android / Termux Python | Yes | Termux from [F-Droid](https://f-droid.org/packages/com.termux/) or [official GitHub releases](https://github.com/termux/termux-app/releases), plus Python. |
+| Windows / macOS / desktop Linux | Build tools only | Android Studio is free and can build the APK, but the Python monitor does not control desktop Roblox clients. |
+| Android emulator / cloud phone | Device-dependent | Android/Termux or APK mode; test process visibility, accessibility and battery restrictions on that image. |
+
+Install Termux and its add-ons from the **same distribution source**; F-Droid and GitHub APK signatures are not interchangeable. The Termux app itself is free. The optional [Termux:Boot](https://f-droid.org/packages/com.termux.boot/) add-on can start a Python script after reboot; it is not required for normal use. Review the official [Termux installation notes](https://github.com/termux/termux-app#installation).
+
+For APK users, Android Studio is only needed if you are building from source: [download Android Studio](https://developer.android.com/studio). Gradle downloads the project's dependencies automatically, including libsu. You do not need to install libsu, RootBeer, Shizuku, Magisk, or Termux just to use the APK. Root is optional; do not root a device solely for this app.
 
 > **Important: Python cannot detect every disconnect.** It checks whether the configured Android app process exists. A disconnect screen may remain open while that process is alive, and a successful Android launch request does not prove that Roblox joined a server. The APK has a different set of limitations; see [Accessibility APK](#accessibility-apk).
 
@@ -119,7 +132,7 @@ Roblox's older direct-app deep-link process is deprecated in its documentation; 
 
 ## Accessibility APK
 
-The Android project in `android/` is a separate, experimental implementation. It was **not updated or runtime-tested** as part of the Python 0.6.0 work.
+The Android project in `android/` is a separate Android-only implementation. It has been updated with asynchronous libsu root handling, safer configuration validation, a start/pause control, and bounded accessibility scans. It remains unverified on physical devices and across Android/OEM versions.
 
 The current source:
 - Stores one configured Android package, not a list of packages.
@@ -128,9 +141,9 @@ The current source:
 - After repeated matching events, tries to click a visible **Reconnect**, **Retry**, or **Try Again** control.
 - If no matching control is clicked, it attempts to launch the configured Roblox link.
 - Does not currently detect a dead Roblox process or independently determine that the app is stuck.
-- Does not provide a Start Monitoring button. The accessibility service is connected through Android's Accessibility settings; the app screen provides configuration and a manual test-rejoin action.
+- Requires both Android Accessibility to be enabled in system settings and the app-level Start Monitoring control to be enabled.
 
-Accessibility detection depends on what Roblox exposes through Android's accessibility tree. It may miss dialogs or text that are not exposed as accessible nodes. The current Android source also has unresolved engineering and security work; treat it as experimental rather than a verified recovery solution. See [android/README.md](android/README.md) for the current source-level setup notes and limitations.
+Accessibility detection depends on what Roblox exposes through Android's accessibility tree. It may miss dialogs or text that are not exposed as accessible nodes. The Android source still needs physical-device and OEM testing; treat automatic recovery as best-effort rather than guaranteed. See [android/README.md](android/README.md) for the current source-level setup notes and limitations.
 
 Do not assume that running the APK and Python monitor together is safe: both can send launch requests for the same Roblox app.
 
