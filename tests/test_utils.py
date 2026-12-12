@@ -2,7 +2,7 @@ import unittest
 from urllib.parse import parse_qs
 from unittest.mock import patch
 
-from core.utils import build_deeplink, is_package_running, launch_deeplink, run_cmd
+from core.utils import build_deeplink, force_stop, is_package_running, launch_deeplink, run_cmd
 
 
 class UtilityTests(unittest.TestCase):
@@ -58,6 +58,11 @@ class UtilityTests(unittest.TestCase):
     def test_running_package_uses_exact_package_argument(self, run_mock):
         self.assertTrue(is_package_running("com.roblox.client"))
         self.assertEqual(run_mock.call_args.args[0], ["pidof", "com.roblox.client"])
+
+    @patch("core.utils.run_cmd")
+    def test_non_root_force_stop_does_not_inject_home(self, run_cmd_mock):
+        self.assertFalse(force_stop("com.roblox.client", root=False))
+        run_cmd_mock.assert_not_called()
 
     def test_invalid_package_is_never_queried(self):
         with patch("core.utils.run_cmd") as run_mock:
