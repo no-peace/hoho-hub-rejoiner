@@ -36,7 +36,8 @@ class MainActivity : AppCompatActivity() {
             requestBatteryUnrestricted()
         }
 
-        binding.btnToggleMonitoring.setOnClickListener {\n            val current = ConfigStore.load(this)\n            val next = current.copy(enabled = !current.enabled)\n            try {\n                ConfigStore.validate(next)\n                ConfigStore.save(this, next)\n                refreshStatus()\n                appendLog(if (next.enabled) "Monitoring enabled" else "Monitoring paused")\n            } catch (e: IllegalArgumentException) {\n                Toast.makeText(this, e.message ?: "Save a valid target first", Toast.LENGTH_LONG).show()\n            }\n        }\n\n        binding.btnRefreshRoot.setOnClickListener {
+        binding.btnToggleMonitoring.setOnClickListener {
+            val current = ConfigStore.load(this)\n            val next = current.copy(enabled = !current.enabled)\n            try {\n                ConfigStore.validate(next)\n                ConfigStore.save(this, next)\n                refreshStatus()\n                appendLog(if (next.enabled) "Monitoring enabled" else "Monitoring paused")\n            } catch (e: IllegalArgumentException) {\n                Toast.makeText(this, e.message ?: "Save a valid target first", Toast.LENGTH_LONG).show()\n            }\n        }\n\n        binding.btnRefreshRoot.setOnClickListener {
             refreshStatus(force = true)
         }
 
@@ -93,7 +94,10 @@ class MainActivity : AppCompatActivity() {
 
     private fun refreshStatus(force: Boolean = false) {
         binding.statusText.text = buildString {
-            append("Monitoring: ")\n            append(if (ConfigStore.load(this).enabled) "Enabled" else "Paused")\n            append("\\nAccessibility: ")
+            append("Monitoring: ")
+            append(if (ConfigStore.load(this).enabled) "Enabled" else "Paused")
+            append("
+Accessibility: ")
             append(if (isAccessibilityEnabled()) "Enabled" else "Needs setup")
             append("\nMonitoring service: ")
             append(if (RejoinAccessibilityService.instance != null) "Connected" else "Not connected")
