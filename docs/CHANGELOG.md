@@ -47,7 +47,7 @@
 - Root is optional and disabled by default.
 - Added Start monitoring / Stop monitoring controls and improved first-run setup labels.
 - Added strict APK configuration validation for Android package IDs, Place IDs, Roblox links, and Discord webhook URLs.
-- Bounded accessibility-tree traversal to reduce stalls on large UI trees and tolerate stale nodes.
+- Move accessibility-tree traversal off the AccessibilityService callback, cap traversal work, and tolerate stale nodes.
 - Disabled app backup and cleartext traffic and removed broad package visibility.
 - Made Python capability reporting platform-aware and prevent Android process-monitor commands from running on unsupported desktop OSes.
 - Updated platform and installation documentation, including free app prerequisites and optional tools.
