@@ -94,7 +94,7 @@ These are manual regression tests. No CI workflow is configured for this reposit
 - Writes configuration and status snapshots atomically.
 - Uses a single-instance lock and PID identity checks.
 - Installs Python modules from a pinned Git commit and stages downloads before replacement.
-- Offers optional anti-AFK input. It is disabled by default and checks the foreground app before sending input.
+- Offers optional anti-AFK input. It is disabled by default and only attempts taps when a root shell is available; ordinary Termux input injection is not assumed to work.
 
 ### Python recovery behaviour
 
