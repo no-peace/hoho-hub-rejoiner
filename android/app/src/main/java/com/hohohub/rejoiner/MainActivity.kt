@@ -125,7 +125,7 @@ class MainActivity : AppCompatActivity() {
         if (!force && !binding.checkUseRoot.isChecked) {
             binding.rootStatusText.text = "Root access: not checked (optional)"
             binding.rootHelpText.text =
-                "Normal mode does not require root. Tap the check button only if you want root force-stop."
+                "Normal mode does not require root. Tap the check button to inspect common root indicators and this app's root permission."
             return
         }
         if (!force && rootCheckJob?.isActive == true) return
