@@ -8,7 +8,7 @@
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
     <queries>
-        <!-- Narrow visibility for common root managers/cloaking tools used by RootBeer. -->
+        <!-- Narrow visibility for common root-manager apps checked by RootBeer. -->
         <package android:name="com.noshufou.android.su" />
         <package android:name="com.noshufou.android.su.elite" />
         <package android:name="eu.chainfire.supersu" />
@@ -21,12 +21,6 @@
         <package android:name="com.smedialink.oneclickroot" />
         <package android:name="com.zhiqupk.root.global" />
         <package android:name="com.alephzain.framaroot" />
-        <package android:name="com.devadvance.rootcloak" />
-        <package android:name="com.devadvance.rootcloakplus" />
-        <package android:name="de.robv.android.xposed.installer" />
-        <package android:name="com.saurik.substrate" />
-        <package android:name="com.amphoras.hidemyroot" />
-        <package android:name="com.amphoras.hidemyrootadfree" />
     </queries>
 
     <application
