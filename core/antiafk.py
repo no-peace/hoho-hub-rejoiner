@@ -13,8 +13,8 @@ from typing import Optional, Sequence
 from .utils import run_cmd
 
 
-def _foreground_package() -> str:
-    code, out, _ = run_cmd(["dumpsys", "window", "windows"], timeout=4.0)
+def _foreground_package(root: bool = False) -> str:
+    code, out, _ = run_cmd(["dumpsys", "window", "windows"], timeout=4.0, root=root)
     if code != 0:
         return ""
     for line in out.splitlines():
@@ -25,8 +25,8 @@ def _foreground_package() -> str:
     return ""
 
 
-def _display_size() -> tuple[int, int]:
-    code, out, _ = run_cmd(["wm", "size"], timeout=3.0)
+def _display_size(root: bool = False) -> tuple[int, int]:
+    code, out, _ = run_cmd(["wm", "size"], timeout=3.0, root=root)
     if code == 0:
         matches = re.findall(r"(?:Physical|Override) size:\s*(\d+)x(\d+)", out)
         if matches:
@@ -36,9 +36,9 @@ def _display_size() -> tuple[int, int]:
 
 def light_tap(package: Optional[str] = None, has_root: bool = False) -> bool:
     """Send a small tap only when the configured target app is foreground."""
-    if not has_root or not package or _foreground_package() != package:
+    if not has_root or not package or _foreground_package(root=True) != package:
         return False
-    width, height = _display_size()
+    width, height = _display_size(root=True)
     if width <= 0 or height <= 0:
         return False
     # Keep the tap near the lower-middle area, scaled to the actual display.
@@ -61,7 +61,7 @@ def maybe_antiafk(
     now = time.monotonic()
     if now - last_action < interval_sec:
         return last_action
-    foreground = _foreground_package()
+    foreground = _foreground_package(root=True)
     if foreground not in packages:
         return last_action
     return now if light_tap(foreground, has_root=True) else last_action
