@@ -51,6 +51,9 @@ object ConfigStore {
         require(cfg.privateLink.isNotBlank() || cfg.placeId.isNotBlank()) {
             "Enter a Place ID or a Roblox share/private-server link."
         }
+        require(cfg.privateLink.isBlank() || cfg.placeId.isBlank()) {
+            "Use either a Place ID or a Roblox link, not both."
+        }
         if (cfg.privateLink.isNotBlank()) {
             val uri = try { URI(cfg.privateLink.trim()) } catch (_: Exception) {
                 throw IllegalArgumentException("The Roblox link is not a valid URL.")
