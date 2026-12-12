@@ -26,7 +26,7 @@ This plan describes the supported Android runtimes and current engineering prior
 - Add explicit Start monitoring / Stop monitoring state, disabled by default for a new install.
 - Add beginner-oriented setup labels and clearer root/accessibility status.
 - Validate package name, Place ID, Roblox URL and Discord webhook before saving.
-- Bound accessibility tree traversal and handle stale node exceptions.
+- Move accessibility tree traversal off the service callback, cap traversal work, and handle stale node exceptions.
 - Disable Android backup and cleartext traffic; remove broad package visibility.
 - Add documentation listing free required/optional apps and source-specific install notes.
 
