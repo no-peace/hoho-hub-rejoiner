@@ -38,3 +38,20 @@
 ## 0.4.0
 
 - Configuration validation, webhooks, test command, and backoff.
+
+
+## Android UX and capability work (unreleased)
+
+- Replaced the custom Android `su` process code with libsu 6.0.0.
+- Added RootBeer 0.1.2 as a heuristic device-root indicator; libsu remains the check for app-granted root privileges.
+- Moved root shell acquisition and force-stop operations off the main thread; root checks are user-initiated and retryable.
+- Root is optional and disabled by default.
+- Added Start monitoring / Stop monitoring controls and improved first-run setup labels.
+- Added strict APK configuration validation for Android package IDs, Place IDs, Roblox links, and Discord webhook URLs.
+- Move accessibility-tree traversal off the AccessibilityService callback, cap traversal work, and tolerate stale nodes.
+- Disabled app backup and cleartext traffic; removed broad package visibility and added narrow queries for common root-manager/cloaking packages.
+- Made Python capability reporting platform-aware and prevent Android process-monitor commands from running on unsupported desktop OSes.
+- Updated platform and installation documentation, including free app prerequisites and optional tools.
+- Not built or device-tested; this is source-level work only.
+
+- Python non-root recovery no longer injects HOME; optional anti-AFK taps are gated behind verified root access.

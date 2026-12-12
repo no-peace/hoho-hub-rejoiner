@@ -10,11 +10,15 @@ import android.provider.Settings
 import android.text.TextUtils
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import androidx.lifecycle.lifecycleScope
 import com.hohohub.rejoiner.databinding.ActivityMainBinding
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
 class MainActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityMainBinding
+    private var rootCheckJob: Job? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -32,6 +36,23 @@ class MainActivity : AppCompatActivity() {
             requestBatteryUnrestricted()
         }
 
+        binding.btnToggleMonitoring.setOnClickListener {
+            val current = ConfigStore.load(this)
+            val next = current.copy(enabled = !current.enabled)
+            try {
+                ConfigStore.validate(next)
+                ConfigStore.save(this, next)
+                refreshStatus()
+                appendLog(if (next.enabled) "Monitoring enabled" else "Monitoring paused")
+            } catch (e: IllegalArgumentException) {
+                Toast.makeText(this, e.message ?: "Save a valid target first", Toast.LENGTH_LONG).show()
+            }
+        }
+
+        binding.btnRefreshRoot.setOnClickListener {
+            refreshStatus(force = true)
+        }
+
         binding.btnSave.setOnClickListener {
             val cfg = RejoinConfig(
                 packageName = binding.inputPackage.text.toString().ifBlank { "com.roblox.client" },
@@ -39,21 +60,36 @@ class MainActivity : AppCompatActivity() {
                 privateLink = binding.inputPrivateLink.text.toString(),
                 webhookUrl = binding.inputWebhook.text.toString(),
                 useRoot = binding.checkUseRoot.isChecked,
-                enabled = true,
+                enabled = ConfigStore.load(this).enabled,
             )
-            if (cfg.placeId.isBlank() && cfg.privateLink.isBlank()) {
-                Toast.makeText(this, "Need Place ID or private link", Toast.LENGTH_LONG).show()
-                return@setOnClickListener
+            try {
+                ConfigStore.save(this, cfg)
+                if (cfg.useRoot) refreshStatus(force = true)
+                appendLog("Configuration saved for ${cfg.packageName}")
+                Toast.makeText(this, "Configuration saved", Toast.LENGTH_SHORT).show()
+            } catch (e: IllegalArgumentException) {
+                Toast.makeText(this, e.message ?: "Check your settings", Toast.LENGTH_LONG).show()
             }
-            ConfigStore.save(this, cfg)
-            appendLog("Config saved for ${cfg.packageName}")
-            Toast.makeText(this, "Saved", Toast.LENGTH_SHORT).show()
         }
 
         binding.btnTestRejoin.setOnClickListener {
             val cfg = ConfigStore.load(this)
-            val ok = RejoinEngine.launchDeeplink(this, cfg)
-            appendLog(if (ok) "Test rejoin sent" else "Test rejoin failed")
+            binding.btnTestRejoin.isEnabled = false
+            binding.btnTestRejoin.text = "Sending test…"
+            lifecycleScope.launch {
+                val ok = RejoinEngine.launchDeeplink(this@MainActivity, cfg)
+                binding.btnTestRejoin.isEnabled = true
+                binding.btnTestRejoin.text = getString(R.string.test_rejoin)
+                appendLog(
+                    if (ok) "Android accepted the launch request"
+                    else "Test launch failed; check target and app installation"
+                )
+                Toast.makeText(
+                    this@MainActivity,
+                    if (ok) "Launch request sent" else "Could not launch. Check your settings.",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
         }
     }
 
@@ -69,16 +105,50 @@ class MainActivity : AppCompatActivity() {
         binding.inputPrivateLink.setText(cfg.privateLink)
         binding.inputWebhook.setText(cfg.webhookUrl)
         binding.checkUseRoot.isChecked = cfg.useRoot
+        binding.btnToggleMonitoring.text =
+            if (cfg.enabled) "Stop monitoring" else "Start monitoring"
     }
 
-    private fun refreshStatus() {
-        val a11y = isAccessibilityEnabled()
-        val root = RootHelper.hasRoot()
+    private fun refreshStatus(force: Boolean = false) {
+        val cfg = ConfigStore.load(this)
         binding.statusText.text = buildString {
-            append("Accessibility: ").append(if (a11y) "ON" else "OFF – enable it")
-            append("\nRoot: ").append(if (root) "YES" else "NO (non-root mode still works)")
-            append("\nService instance: ")
-            append(if (RejoinAccessibilityService.instance != null) "running" else "not bound yet")
+            append("Monitoring: ")
+            append(if (cfg.enabled) "Enabled" else "Paused")
+            append("\nAccessibility: ")
+            append(if (isAccessibilityEnabled()) "Enabled" else "Needs setup")
+            append("\nMonitoring service: ")
+            append(if (RejoinAccessibilityService.instance != null) "Connected" else "Not connected")
+        }
+        binding.btnToggleMonitoring.text =
+            if (cfg.enabled) "Stop monitoring" else "Start monitoring"
+
+        if (!force && !binding.checkUseRoot.isChecked) {
+            binding.rootStatusText.text = "Root access: not checked (optional)"
+            binding.rootHelpText.text =
+                "Normal mode does not require root. Tap the check button only if you want root force-stop."
+            return
+        }
+        if (!force && rootCheckJob?.isActive == true) return
+
+        rootCheckJob?.cancel()
+        binding.rootStatusText.text = "Root access: checking…"
+        rootCheckJob = lifecycleScope.launch {
+            val deviceLooksRooted = RootHelper.checkDeviceRootIndicators(this@MainActivity)
+            val appHasRoot = RootHelper.checkRoot(forceRefresh = force)
+
+            binding.rootStatusText.text = if (deviceLooksRooted) {
+                "Device root check: common root indicators found"
+            } else {
+                "Device root check: no common indicators found"
+            }
+            binding.rootHelpText.text = when {
+                appHasRoot ->
+                    "App root permission: granted. Root force-stop is available. Root-indicator checks are heuristic."
+                deviceLooksRooted ->
+                    "App root permission: unavailable. The device looks rooted, but its root manager may not have granted this app access."
+                else ->
+                    "App root permission: unavailable. The device may be unrooted or root may be hidden. Normal monitoring does not require root."
+            }
         }
     }
 
@@ -109,14 +179,14 @@ class MainActivity : AppCompatActivity() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         if (pm.isIgnoringBatteryOptimizations(packageName)) {
-            Toast.makeText(this, "Already unrestricted", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Battery optimization is already unrestricted", Toast.LENGTH_SHORT).show()
             return
         }
         try {
-            val i = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+            val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
                 data = Uri.parse("package:$packageName")
             }
-            startActivity(i)
+            startActivity(intent)
         } catch (_: Exception) {
             startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
         }

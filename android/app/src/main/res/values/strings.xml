@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Hoho Rejoiner</string>
+    <string name="test_rejoin">Step 3 · Test rejoin</string>
     <string name="accessibility_description">Hoho Hub Rejoiner watches configured Roblox packages for disconnect or crash screens and can tap Reconnect or relaunch the game. Content stays on your device.</string>
     <string name="notification_channel">rejoiner_monitor</string>
-    <string name="notification_title">Hoho Rejoiner active</string>
-    <string name="notification_text">Monitoring Roblox packages</string>
+    <string name="notification_title">Hoho Rejoiner accessibility service</string>
+    <string name="notification_text">Use the app to start or pause monitoring</string>
 </resources>

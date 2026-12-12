@@ -10,6 +10,12 @@ import android.os.Build
 import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.core.app.NotificationCompat
 
 /**
@@ -49,6 +55,9 @@ class RejoinAccessibilityService : AccessibilityService() {
 
     private var lastScanMs = 0L
     private var consecutiveBad = 0
+    private var recoveryInProgress = false
+    private var scanInProgress = false
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -59,6 +68,7 @@ class RejoinAccessibilityService : AccessibilityService() {
 
     override fun onDestroy() {
         instance = null
+        serviceScope.cancel()
         super.onDestroy()
     }
 
@@ -81,58 +91,102 @@ class RejoinAccessibilityService : AccessibilityService() {
         if (now - lastScanMs < 900) return
         lastScanMs = now
 
-        if (!RejoinEngine.canRejoinNow()) return
-
-        val root = rootInActiveWindow ?: return
-        try {
-            val screenText = collectText(root).lowercase()
-            val looksBad = BAD_TEXT.any { screenText.contains(it) }
-
-            if (!looksBad) {
-                consecutiveBad = 0
-                return
-            }
-
-            consecutiveBad++
-            if (consecutiveBad < 2) return
-
-            Log.i(TAG, "Bad UI detected on $pkg – attempting recover")
-
-            val clicked = clickByLabels(root, CLICK_LABELS)
-            if (clicked) {
-                consecutiveBad = 0
-                RejoinEngine.markRejoin()
-                RejoinEngine.notifyWebhook(
-                    cfg.webhookUrl,
-                    "Clicked reconnect UI for ${cfg.packageName}"
-                )
-                return
-            }
-
-            consecutiveBad = 0
-            RejoinEngine.launchDeeplink(this, cfg)
+        // Keep the AccessibilityService callback short. Copy the active root and
+        // do bounded tree traversal/click work on a worker dispatcher.
+        if (!RejoinEngine.canRejoinNow() || recoveryInProgress || scanInProgress) return
+        val activeRoot = rootInActiveWindow ?: return
+        val snapshot = try {
+            AccessibilityNodeInfo.obtain(activeRoot)
+        } catch (e: Exception) {
+            Log.d(TAG, "Could not snapshot active accessibility tree", e)
+            null
         } finally {
+            try { activeRoot.recycle() } catch (_: Exception) { }
+        } ?: return
+
+        scanInProgress = true
+        serviceScope.launch(Dispatchers.Default) {
             try {
-                root.recycle()
-            } catch (_: Exception) {
+                val screenText = collectText(snapshot).lowercase()
+                val looksBad = BAD_TEXT.any { screenText.contains(it) }
+                val shouldRecover = withContext(Dispatchers.Main.immediate) {
+                    if (!looksBad) {
+                        consecutiveBad = 0
+                        false
+                    } else {
+                        consecutiveBad++
+                        if (consecutiveBad >= 2 &&
+                            !recoveryInProgress &&
+                            RejoinEngine.canRejoinNow()
+                        ) {
+                            recoveryInProgress = true
+                            consecutiveBad = 0
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                }
+                if (!shouldRecover) return@launch
+
+                Log.i(TAG, "Bad UI detected on $pkg – attempting recover")
+                val clicked = clickByLabels(snapshot, CLICK_LABELS)
+                if (clicked) {
+                    withContext(Dispatchers.Main.immediate) {
+                        RejoinEngine.markRejoin()
+                        RejoinEngine.notifyWebhook(
+                            cfg.webhookUrl,
+                            "Clicked reconnect UI for ${cfg.packageName}"
+                        )
+                    }
+                    return@launch
+                }
+
+                val launched = RejoinEngine.launchDeeplink(this@RejoinAccessibilityService, cfg)
+                if (!launched) Log.w(TAG, "Automatic rejoin request failed")
+            } catch (e: Exception) {
+                Log.w(TAG, "Accessibility recovery task failed", e)
+            } finally {
+                try { snapshot.recycle() } catch (_: Exception) { }
+                withContext(Dispatchers.Main.immediate) {
+                    scanInProgress = false
+                    recoveryInProgress = false
+                }
             }
         }
     }
 
-    private fun collectText(node: AccessibilityNodeInfo?, depth: Int = 0): String {
-        if (node == null || depth > 16) return ""
+    /**
+     * Bound accessibility traversal. Some games expose very large or rapidly
+     * changing trees; a hard node/text budget prevents one event from monopolizing
+     * the service callback.
+     */
+    private fun collectText(
+        node: AccessibilityNodeInfo?,
+        depth: Int = 0,
+        budget: IntArray = intArrayOf(0)
+    ): String {
+        if (node == null || depth > 12 || budget[0] >= 250) return ""
+        budget[0]++
         val sb = StringBuilder()
-        node.text?.let { sb.append(it).append(' ') }
-        node.contentDescription?.let { sb.append(it).append(' ') }
-        for (i in 0 until node.childCount) {
-            val child = node.getChild(i) ?: continue
-            sb.append(collectText(child, depth + 1))
-            try {
-                child.recycle()
-            } catch (_: Exception) {
+        try {
+            node.text?.let { sb.append(it).append(' ') }
+            node.contentDescription?.let { sb.append(it).append(' ') }
+            for (i in 0 until node.childCount) {
+                if (budget[0] >= 250 || sb.length >= 4000) break
+                val child = node.getChild(i) ?: continue
+                try {
+                    sb.append(collectText(child, depth + 1, budget))
+                } catch (e: Exception) {
+                    Log.d(TAG, "Accessibility node changed during text scan", e)
+                } finally {
+                    try { child.recycle() } catch (_: Exception) { }
+                }
             }
+        } catch (e: Exception) {
+            Log.d(TAG, "Accessibility tree unavailable", e)
         }
-        return sb.toString()
+        return sb.toString().take(4000)
     }
 
     /** Case-insensitive label match + walk up to clickable parent. */
@@ -142,8 +196,16 @@ class RejoinAccessibilityService : AccessibilityService() {
             val variants = listOf(label, label.replaceFirstChar { it.uppercase() }, label.uppercase())
             for (v in variants) {
                 val nodes = root.findAccessibilityNodeInfosByText(v) ?: continue
-                for (n in nodes) {
-                    if (tryClickChain(n)) {
+                for (n in nodes.take(50)) {
+                    val clicked = try {
+                        tryClickChain(n)
+                    } catch (e: Exception) {
+                        Log.d(TAG, "Accessibility search result became stale", e)
+                        false
+                    } finally {
+                        try { n.recycle() } catch (_: Exception) { }
+                    }
+                    if (clicked) {
                         Log.i(TAG, "Clicked node with label: $v")
                         return true
                     }
@@ -156,34 +218,58 @@ class RejoinAccessibilityService : AccessibilityService() {
 
     private fun tryClickChain(node: AccessibilityNodeInfo): Boolean {
         var target: AccessibilityNodeInfo? = node
+        var ownedParent: AccessibilityNodeInfo? = null
         var hops = 0
-        while (target != null && hops < 6) {
-            if (target.isClickable) {
-                if (target.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
+        try {
+            while (target != null && hops < 6) {
+                if (target.isClickable &&
+                    target.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                ) return true
+                val parent = target.parent
+                ownedParent?.recycle()
+                ownedParent = parent
+                target = parent
+                hops++
             }
-            target = target.parent
-            hops++
+            return false
+        } finally {
+            try { ownedParent?.recycle() } catch (_: Exception) { }
         }
-        return false
     }
 
-    private fun clickByTreeScan(node: AccessibilityNodeInfo?, labels: List<String>, depth: Int = 0): Boolean {
-        if (node == null || depth > 16) return false
-        val t = (node.text?.toString() ?: "") + " " + (node.contentDescription?.toString() ?: "")
-        val low = t.lowercase()
-        if (node.isClickable && labels.any { low.contains(it) }) {
-            if (node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
-        }
-        for (i in 0 until node.childCount) {
-            val child = node.getChild(i) ?: continue
-            val ok = clickByTreeScan(child, labels, depth + 1)
-            try {
-                child.recycle()
-            } catch (_: Exception) {
+    private fun clickByTreeScan(
+        node: AccessibilityNodeInfo?,
+        labels: List<String>,
+        depth: Int = 0,
+        budget: IntArray = intArrayOf(0)
+    ): Boolean {
+        if (node == null || depth > 12 || budget[0] >= 250) return false
+        budget[0]++
+        return try {
+            val t = (node.text?.toString() ?: "") + " " +
+                (node.contentDescription?.toString() ?: "")
+            val low = t.lowercase()
+            if (node.isClickable && labels.any { low.contains(it) }) {
+                if (node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
             }
-            if (ok) return true
+            for (i in 0 until node.childCount) {
+                if (budget[0] >= 250) break
+                val child = node.getChild(i) ?: continue
+                val clicked = try {
+                    clickByTreeScan(child, labels, depth + 1, budget)
+                } catch (e: Exception) {
+                    Log.d(TAG, "Accessibility tree changed during click scan", e)
+                    false
+                } finally {
+                    try { child.recycle() } catch (_: Exception) { }
+                }
+                if (clicked) return true
+            }
+            false
+        } catch (e: Exception) {
+            Log.d(TAG, "Accessibility node became stale", e)
+            false
         }
-        return false
     }
 
     private fun startAsForeground() {

@@ -158,7 +158,7 @@ class Monitor:
         accepted = False
         reason = rt.last_reason or ""
         try:
-            # Root mode force-stops; non-root mode sends HOME before relaunching.
+            # Root mode attempts a force-stop. Non-root mode cannot stop another app.
             force_stop(rt.package, root=self.has_root)
             random_delay(0.9, 2.1) if self.has_root else random_delay(0.4, 1.0)
 
@@ -325,6 +325,7 @@ class Monitor:
                 self._last_antiafk = maybe_antiafk(
                     anti_afk_enabled, self._last_antiafk, interval_sec=280.0,
                     packages=[rt.package for rt in self.packages if rt.enabled],
+                    has_root=self.has_root,
                 )
 
                 now = time.monotonic()

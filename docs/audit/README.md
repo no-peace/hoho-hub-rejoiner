@@ -2,7 +2,8 @@
 
 This folder contains the source audits and remediation records.
 
-- [Function-level implementation audit — 2026-12-10](2026-12-10-function-level-audit.md): current review of Python functions, Android source, configuration, updater, notifications, tests, and Android/Roblox platform behaviour.
+- [Platform and UX remediation — 2026-12-12](2026-12-12-platform-ux-remediation.md): Android root-shell library adoption, non-blocking root checks, first-run UX, platform boundaries, free app prerequisites, and verification status.
+- [Function-level implementation audit — 2026-12-10](2026-12-10-function-level-audit.md): source review of Python functions, Android source, configuration, updater, notifications, tests, and Android/Roblox platform behaviour.
 - [Full baseline audit — 2026-12-08](2026-12-08-full-audit.md): baseline review of the Python and Android implementations.
 - [Python remediation status](PYTHON-REMEDIATION.md): file-by-file summary of the Python changes merged to main.
 
