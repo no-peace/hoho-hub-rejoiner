@@ -52,3 +52,5 @@
 - Made Python capability reporting platform-aware and prevent Android process-monitor commands from running on unsupported desktop OSes.
 - Updated platform and installation documentation, including free app prerequisites and optional tools.
 - Not built or device-tested; this is source-level work only.
+
+- Python non-root recovery no longer injects HOME; optional anti-AFK taps are gated behind verified root access.
