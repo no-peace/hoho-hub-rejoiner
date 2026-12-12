@@ -133,16 +133,21 @@ class MainActivity : AppCompatActivity() {
         rootCheckJob?.cancel()
         binding.rootStatusText.text = "Root access: checking…"
         rootCheckJob = lifecycleScope.launch {
-            val hasRoot = RootHelper.checkRoot(forceRefresh = force)
-            binding.rootStatusText.text = if (hasRoot) {
-                "Root access: available and granted"
+            val deviceLooksRooted = RootHelper.checkDeviceRootIndicators(this@MainActivity)
+            val appHasRoot = RootHelper.checkRoot(forceRefresh = force)
+
+            binding.rootStatusText.text = if (deviceLooksRooted) {
+                "Device root check: common root indicators found"
             } else {
-                "Root access: not available to this app"
+                "Device root check: no common indicators found"
             }
-            binding.rootHelpText.text = if (hasRoot) {
-                "Root force-stop is available. It is optional."
-            } else {
-                "The app still works without root. The device may be unrooted or its root manager may not have granted access."
+            binding.rootHelpText.text = when {
+                appHasRoot ->
+                    "App root permission: granted. Root force-stop is available. Root-indicator checks are heuristic."
+                deviceLooksRooted ->
+                    "App root permission: unavailable. The device looks rooted, but its root manager may not have granted this app access."
+                else ->
+                    "App root permission: unavailable. The device may be unrooted or root may be hidden. Normal monitoring does not require root."
             }
         }
     }
