@@ -24,15 +24,19 @@ For APK users, Android Studio is only needed if you are building from source: [d
 
 ## Python / Termux quick start
 
-Place `main.py` in a working directory on your Android device, open Termux in that directory, then run:
+Install Termux from [F-Droid](https://f-droid.org/packages/com.termux/) or the [official GitHub releases](https://github.com/termux/termux-app/releases). Open Termux and run:
 
 ```bash
-pkg update
-pkg install python
+pkg update && pkg upgrade
+pkg install git python
+git clone https://github.com/no-peace/hoho-hub-rejoiner.git
+cd hoho-hub-rejoiner
 python main.py install
 python main.py setup
 python main.py start
 ```
+
+The setup wizard asks for your Roblox package and experience target. Keep the optional Discord webhook blank if you do not need notifications. Root is not required for link launching; without root, Python mode cannot force-stop Roblox.
 
 Python 3.10 or newer is required. The installer downloads the Python modules and supporting files from one resolved Git commit, stages the downloads, and attempts to restore replaced files if an installation step fails. It also refreshes `main.py`. The installer installs `requests` with pip if it is missing.
 
