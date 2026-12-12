@@ -18,7 +18,7 @@ object RootHelper {
 
     private fun configureShell() {
         if (configured.compareAndSet(false, true)) {
-            Shell.setDefaultBuilder(Shell.Builder.create().setTimeout(8))
+            Shell.setDefaultBuilder(Shell.Builder.create().setTimeout(20))
         }
     }
 
@@ -52,7 +52,12 @@ object RootHelper {
         try {
             val shell = Shell.getCachedShell() ?: obtainShell()
             if (!shell.isRoot) return@withContext false
-            Shell.cmd("am force-stop $packageName").exec().isSuccess
+            val command = Shell.cmd("am force-stop $packageName").enqueue()
+            try {
+                command.get(6, TimeUnit.SECONDS).isSuccess
+            } finally {
+                if (!command.isDone) command.cancel(true)
+            }
         } catch (_: Exception) {
             false
         }
