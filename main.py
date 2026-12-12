@@ -254,6 +254,10 @@ def cmd_start():
     caps = detect_capabilities()
     print(caps.summary())
     print("-" * 42)
+    if not caps.is_android:
+        print("[!] Python mode requires Android/Termux. Use an Android device or emulator.")
+        remove_pid()
+        return
 
     try:
         cfg = load_config()
@@ -401,6 +405,9 @@ def cmd_test():
         return
 
     caps = detect_capabilities()
+    if not caps.is_android:
+        print("[!] Python mode requires Android/Termux; desktop operating systems are not supported targets.")
+        return
     mon = Monitor(cfg, has_root=caps.has_root, version=get_version())
     target = sys.argv[2]
     ok = mon.force_rejoin_once(target)
@@ -426,6 +433,9 @@ def cmd_setup():
     print()
     print(caps.summary())
     print()
+    if not caps.is_android:
+        print("[!] This setup wizard configures Android app packages and can only run on Android/Termux.")
+        return
 
     found = find_roblox_packages()
     print("Detected packages:")
