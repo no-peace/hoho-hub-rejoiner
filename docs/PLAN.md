@@ -18,7 +18,7 @@ This plan describes the supported Android runtimes and current engineering prior
 
 ## Android APK improvements in this branch
 
-- Replace hand-written `su` process handling with libsu 6.0.0.
+- Replace hand-written `su` process handling with libsu 6.0.0; use RootBeer 0.1.2 only for heuristic device root indicators.
 - Root shell creation and execution are asynchronous and configured with an 20-second shell verification timeout.
 - Root access is optional and checked only when the user requests it; an explicit retry refreshes the cached shell after an earlier denial.
 - Remove shell interpolation of arbitrary package values; validate package names before force-stop.
@@ -38,7 +38,7 @@ This plan describes the supported Android runtimes and current engineering prior
 - Python non-root mode no longer sends a HOME key event; it cannot force-stop another app without elevated privileges.
 - OEM battery management and Android background execution restrictions vary.
 - Windows/macOS/desktop Linux can build the APK with Android Studio but are not supported runtime targets.
-- Shizuku and RootBeer are not dependencies or integrated features.
+- Shizuku is not integrated. RootBeer is integrated only as a heuristic indicator; libsu remains authoritative for app-granted root shell access.
 - No physical-device matrix, Android build, CI run, or GitHub Actions workflow has been run for this branch.
 
 ## Next priorities
