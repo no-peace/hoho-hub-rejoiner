@@ -19,7 +19,7 @@ This plan describes the supported Android runtimes and current engineering prior
 ## Android APK improvements in this branch
 
 - Replace hand-written `su` process handling with libsu 6.0.0.
-- Root shell creation and execution are asynchronous and configured with an eight-second shell verification timeout.
+- Root shell creation and execution are asynchronous and configured with an 20-second shell verification timeout.
 - Root access is optional and checked only when the user requests it; an explicit retry refreshes the cached shell after an earlier denial.
 - Remove shell interpolation of arbitrary package values; validate package names before force-stop.
 - Move root work off the UI thread using Kotlin coroutines.
