@@ -39,7 +39,22 @@ impl Default for TargetConfig {
 }
 impl AppConfig {
     pub fn load(path: &Path) -> Result<Self> {
-        let raw = fs::read_to_string(path).with_context(|| format!("Could not read {}. Run rejoiner setup first.", path.display()))?;
+        let raw = match fs::read_to_string(path) {
+            Ok(raw) => raw,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                if let Some(source) = find_legacy_config() {
+                    let legacy_raw = fs::read_to_string(&source)
+                        .with_context(|| format!("Could not read existing configuration at {}", source.display()))?;
+                    let migrated = migrate_legacy_config(&legacy_raw)
+                        .with_context(|| format!("Could not import existing configuration from {}", source.display()))?;
+                    migrated.save(path)?;
+                    ui::success(&format!("Imported existing settings from {}. The source file was left unchanged.", source.display()));
+                    return Ok(migrated);
+                }
+                return Err(error).with_context(|| format!("Could not read {}. Run rejoiner setup first.", path.display()));
+            }
+            Err(error) => return Err(error).with_context(|| format!("Could not read {}", path.display())),
+        };
         let config: Self = serde_json::from_str(&raw).with_context(|| format!("Invalid JSON in {}", path.display()))?;
         config.validate()?; Ok(config)
     }
@@ -47,6 +62,10 @@ impl AppConfig {
         self.validate()?;
         let parent = path.parent().context("Configuration path has no parent directory")?;
         fs::create_dir_all(parent)?;
+        #[cfg(unix)] {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(parent, fs::Permissions::from_mode(0o700))?;
+        }
         let temporary = parent.join(format!(".config.{}.tmp", std::process::id()));
         let result = (|| -> Result<()> {
             let mut file = fs::File::create(&temporary)?;
@@ -106,6 +125,70 @@ impl AppConfig {
         Ok(())
     }
 }
+
+fn find_legacy_config() -> Option<std::path::PathBuf> {
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from)?;
+    let mut candidates = Vec::new();
+    if let Some(explicit) = std::env::var_os("HOHO_REJOINER_IMPORT_CONFIG") {
+        candidates.push(std::path::PathBuf::from(explicit));
+    }
+    candidates.push(home.join("hoho-hub-rejoiner/config.json"));
+    candidates.push(home.join(".hoho-hub-rejoiner/config.json"));
+    candidates.into_iter().find(|path| path.is_file())
+}
+
+fn migrate_legacy_config(raw: &str) -> Result<AppConfig> {
+    let value: serde_json::Value = serde_json::from_str(raw).context("Existing configuration is not valid JSON")?;
+    let global = value.get("global").and_then(serde_json::Value::as_object)
+        .context("Existing configuration has no valid global settings object")?;
+    let packages = value.get("packages").and_then(serde_json::Value::as_array)
+        .context("Existing configuration has no packages array")?;
+    let string = |object: &serde_json::Map<String, serde_json::Value>, key: &str| {
+        object.get(key).and_then(serde_json::Value::as_str).unwrap_or("").to_owned()
+    };
+    let number = |key: &str, fallback: f64| global.get(key).and_then(serde_json::Value::as_f64).unwrap_or(fallback);
+    let integer = |key: &str, fallback: u64| global.get(key).and_then(serde_json::Value::as_u64).unwrap_or(fallback);
+
+    let mut targets = Vec::new();
+    for (index, package) in packages.iter().enumerate() {
+        let object = package.as_object().with_context(|| format!("Existing packages[{index}] is not an object"))?;
+        let package_id = string(object, "package");
+        let name = match string(object, "name").trim() {
+            "" => package_id.clone(),
+            value => value.to_owned(),
+        };
+        let private_link = string(object, "private_link");
+        let has_link = !private_link.trim().is_empty();
+        targets.push(TargetConfig {
+            name,
+            package: package_id,
+            enabled: object.get("enabled").and_then(serde_json::Value::as_bool).unwrap_or(true),
+            place_id: if has_link { String::new() } else { string(object, "place_id") },
+            access_code: if has_link { String::new() } else { string(object, "access_code") },
+            job_id: if has_link { String::new() } else { string(object, "job_id") },
+            private_link,
+        });
+    }
+
+    let config = AppConfig {
+        schema_version: 1,
+        global: GlobalConfig {
+            strictness: global.get("strictness").and_then(serde_json::Value::as_str).unwrap_or("balanced").to_owned(),
+            healthy_poll_seconds: number("healthy_poll_sec", 1.5),
+            suspect_poll_seconds: number("suspect_poll_sec", 0.6),
+            loading_timeout_seconds: integer("loading_timeout_sec", 90),
+            recovery_cooldown_seconds: integer("rejoin_cooldown_sec", 12),
+            max_backoff_seconds: integer("max_backoff_sec", 3600),
+            max_consecutive_failures: u32::try_from(integer("max_consecutive_fails", 5)).unwrap_or(5),
+            backoff_multiplier: number("fail_backoff_multiplier", 1.6),
+            webhook_url: string(global, "webhook_url"),
+        },
+        targets,
+    };
+    config.validate()?;
+    Ok(config)
+}
+
 fn bounded(name: &str, value: f64, min: f64, max: f64) -> Result<()> {
     if !value.is_finite() || value < min || value > max { bail!("{name} must be between {min} and {max}"); } Ok(())
 }
@@ -269,6 +352,31 @@ mod tests {
         value.targets[0].enabled = false;
         assert!(value.validate().unwrap_err().to_string().contains("Enable at least one target"));
     }
+    #[test]
+    fn migrates_existing_target_and_global_settings() {
+        let raw = r#"{
+            "global": {"strictness":"conservative","healthy_poll_sec":2.0,"webhook_url":""},
+            "packages":[{"name":"Main","package":"com.roblox.client","enabled":true,"place_id":"12345"}]
+        }"#;
+        let migrated = migrate_legacy_config(raw).unwrap();
+        assert_eq!(migrated.global.strictness, "conservative");
+        assert_eq!(migrated.global.healthy_poll_seconds, 2.0);
+        assert_eq!(migrated.targets[0].name, "Main");
+        assert_eq!(migrated.targets[0].place_id, "12345");
+    }
+    #[test]
+    fn migration_prefers_a_private_link_without_mixing_place_parameters() {
+        let raw = r#"{
+            "global": {},
+            "packages":[{"name":"Private","package":"com.roblox.client","enabled":true,
+                "place_id":"12345","access_code":"secret","private_link":"https://www.roblox.com/share?code=abc"}]
+        }"#;
+        let migrated = migrate_legacy_config(raw).unwrap();
+        assert_eq!(migrated.targets[0].private_link, "https://www.roblox.com/share?code=abc");
+        assert!(migrated.targets[0].place_id.is_empty());
+        assert!(migrated.targets[0].access_code.is_empty());
+    }
+
     #[test]
     fn rejects_non_discord_webhook_host() {
         let mut value = sample();
