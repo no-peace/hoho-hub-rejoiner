@@ -94,7 +94,10 @@ class RejoinAccessibilityService : AccessibilityService() {
         // Keep the AccessibilityService callback short. Copy the active root and
         // do bounded tree traversal/click work on a worker dispatcher.
         if (!RejoinEngine.canRejoinNow() || recoveryInProgress || scanInProgress) return
-        val activeRoot = rootInActiveWindow ?: return
+        val activeRoot = rootInActiveWindow ?: run {
+            consecutiveBad = 0
+            return
+        }
         val snapshot = try {
             AccessibilityNodeInfo.obtain(activeRoot)
         } catch (e: Exception) {
@@ -129,20 +132,28 @@ class RejoinAccessibilityService : AccessibilityService() {
                 }
                 if (!shouldRecover) return@launch
 
+                val currentConfig = ConfigStore.load(this@RejoinAccessibilityService)
+                if (!currentConfig.enabled || currentConfig.packageName != pkg) {
+                    Log.i(TAG, "Monitoring was disabled or target changed before recovery")
+                    return@launch
+                }
+
                 Log.i(TAG, "Bad UI detected on $pkg – attempting recover")
                 val clicked = clickByLabels(snapshot, CLICK_LABELS)
                 if (clicked) {
                     withContext(Dispatchers.Main.immediate) {
                         RejoinEngine.markRejoin()
                         RejoinEngine.notifyWebhook(
-                            cfg.webhookUrl,
-                            "Clicked reconnect UI for ${cfg.packageName}"
+                            currentConfig.webhookUrl,
+                            "Clicked reconnect UI for ${currentConfig.packageName}"
                         )
                     }
                     return@launch
                 }
 
-                val launched = RejoinEngine.launchDeeplink(this@RejoinAccessibilityService, cfg)
+                val latestConfig = ConfigStore.load(this@RejoinAccessibilityService)
+                if (!latestConfig.enabled || latestConfig.packageName != pkg) return@launch
+                val launched = RejoinEngine.launchDeeplink(this@RejoinAccessibilityService, latestConfig)
                 if (!launched) Log.w(TAG, "Automatic rejoin request failed")
             } catch (e: Exception) {
                 Log.w(TAG, "Accessibility recovery task failed", e)
