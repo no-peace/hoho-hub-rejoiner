@@ -13,7 +13,7 @@ Install Git and run the installer from Termux:
 ```sh
 pkg update
 pkg install git
-git clone https://github.com/no-peace/hoho-hub-rejoiner.git
+git clone -b rust-termux-rewrite https://github.com/no-peace/hoho-hub-rejoiner.git
 cd hoho-hub-rejoiner
 bash install.sh
 ```
