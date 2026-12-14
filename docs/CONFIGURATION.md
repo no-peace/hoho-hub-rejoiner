@@ -12,21 +12,23 @@ Use `rejoiner config show` to inspect settings with private values redacted, and
 
 The configuration may contain private-server access codes, private links, and a Discord webhook URL. Do not share it or commit it to a public repository. The application creates owner-only configuration directories and files on Unix-like systems.
 
-## Targets
+## Game profiles
 
-Each target contains:
+Each saved game profile contains:
 
 | Field | Meaning |
 |---|---|
-| `name` | Unique friendly label |
+| `name` | Unique friendly profile label shown in the start menu |
 | `package` | Installed Android package identifier |
 | `enabled` | Whether monitoring includes this target |
-| `place_id` | Numeric Roblox Place ID |
+| `place_id` | Numeric Roblox Place ID; used for public games or with private-server credentials |
 | `access_code` | Optional private-server access code |
 | `job_id` | Optional specific server instance ID |
-| `private_link` | Supported Roblox HTTPS share/private-server link or supported Roblox URI |
+| `private_link` | Supported Roblox HTTPS share/private-server link or supported Roblox URI; treated as a private/share destination and never printed in the menu |
 
-Use either a Place ID with optional access code/Job ID, or a private/share link. The validator rejects conflicting target destinations.
+Use one destination per profile: a public Place ID, a Place ID with private-server access code/optional Job ID, or a private/share link. The validator rejects conflicting destinations.
+
+The setup wizard also accepts public Roblox game URLs (`/games/<place-id>/...`) and extracts the numeric Place ID. A private/share URL is stored as a private value. The start menu displays the profile name and destination type, not the private URL or access code.
 
 Manage targets without replacing the full file:
 
@@ -38,7 +40,7 @@ rejoiner target disable "Roblox Main"
 rejoiner target remove "Roblox Main"
 ```
 
-Adding a target uses hidden prompts for private values. Removing a target requires typing `REMOVE` to confirm. Names and package identifiers are matched case-insensitively.
+Adding a profile uses the same guided destination choices as first-time setup and hidden prompts for private values. Removing a target requires typing `REMOVE` to confirm. Names and package identifiers are matched case-insensitively.
 
 ## Global settings
 
