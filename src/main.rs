@@ -6,6 +6,7 @@ mod paths;
 mod platform;
 mod monitor;
 mod ui;
+mod webhook;
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 use crate::{config::AppConfig, paths::AppPaths};
@@ -34,6 +35,10 @@ enum Commands {
     Start,
     /// Request a graceful stop from another Termux session.
     Stop,
+    /// Send one manual launch request for a configured target (does not count as a monitor launch).
+    Test { target: String },
+    /// Print the most recent monitor log entries.
+    Logs { #[arg(long, default_value_t = 100)] lines: usize },
     /// Print application and configuration paths.
     Paths,
 }
@@ -67,10 +72,12 @@ fn run() -> Result<()> {
             ui::success("Stop request accepted. The monitor is shutting down.");
             Ok(())
         },
+        Commands::Test { target } => test_target(&paths, &target),
+        Commands::Logs { lines } => show_logs(&paths, lines),
         Commands::Paths => {
             println!("Config   : {}", paths.config_file.display());
             println!("Data     : {}", paths.data_dir.display());
-            println!("Logs     : {}", paths.log_dir.display());
+            println!("Logs     : {}", paths.log_dir.join("rejoiner.log").display());
             println!("Reports  : {}", paths.report_dir.display());
             println!("Runtime  : {}", paths.runtime_dir.display());
             Ok(())
@@ -111,5 +118,39 @@ fn show_status(paths: &AppPaths, json: bool) -> Result<()> {
     println!("  Start          rejoiner start");
     println!("  Diagnostics    rejoiner doctor");
     println!("  Stop           Ctrl+C or rejoiner stop in a second Termux session");
+    Ok(())
+}
+
+fn test_target(paths: &AppPaths, query: &str) -> Result<()> {
+    if !platform::is_termux() {
+        anyhow::bail!("Manual launch tests must be run inside Termux on Android.");
+    }
+    let config = AppConfig::load(&paths.config_file)?;
+    let target = config.targets.iter().find(|item|
+        item.name.eq_ignore_ascii_case(query) || item.package.eq_ignore_ascii_case(query)
+    ).ok_or_else(|| anyhow::anyhow!("No configured target matches '{}'.", query))?;
+    if !target.enabled {
+        anyhow::bail!("Target '{}' is disabled. Enable it in your configuration first.", target.name);
+    }
+    if !platform::is_package_installed(&target.package) {
+        anyhow::bail!("The configured Android package is not installed or cannot be queried.");
+    }
+    platform::launch_target(target)?;
+    ui::success(&format!("Android accepted the launch request for '{}'. This does not confirm a server join and is not counted by the monitor.", target.name));
+    Ok(())
+}
+
+fn show_logs(paths: &AppPaths, requested_lines: usize) -> Result<()> {
+    let path = paths.log_dir.join("rejoiner.log");
+    if !path.exists() {
+        ui::info("No monitor log has been written yet.");
+        return Ok(());
+    }
+    let content = std::fs::read_to_string(&path)?;
+    let lines: Vec<&str> = content.lines().collect();
+    let count = requested_lines.clamp(1, 5000);
+    for line in lines.iter().rev().take(count).collect::<Vec<_>>().into_iter().rev() {
+        println!("{line}");
+    }
     Ok(())
 }
