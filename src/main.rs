@@ -43,7 +43,9 @@ enum TargetCommands {
 #[derive(Debug, Subcommand)]
 enum Commands {
     /// Check Termux, Android, permissions, and required commands.
-    Doctor,
+    Doctor { /// Explicitly request a root availability check from the root manager.
+        #[arg(long)] check_root: bool
+    },
     /// Create or edit the target configuration.
     Setup,
     /// Validate the saved configuration.
@@ -81,7 +83,7 @@ fn run() -> Result<()> {
     ui::set_color_enabled(!cli.no_color);
     let paths = AppPaths::discover()?;
     match cli.command.unwrap_or(Commands::Status { json: false }) {
-        Commands::Doctor => doctor::run(&paths),
+        Commands::Doctor { check_root } => doctor::run(&paths, check_root),
         Commands::Setup => config::run_setup(&paths),
         Commands::Validate => validate_config(&paths),
         Commands::Config { command } => match command {
