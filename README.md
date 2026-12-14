@@ -36,7 +36,7 @@ For development builds, set `HOHO_REJOINER_REF` to the branch or tag to install.
 | `rejoiner status --json` | Print machine-readable status |
 | `rejoiner paths` | Show configuration, data, log, report, and runtime paths |
 | `rejoiner start` | Start foreground process monitoring. Press Ctrl+C to stop |
-| `rejoiner stop` | Request a graceful stop from another Termux session (control channel is not yet available) |
+| `rejoiner stop` | Request a graceful stop from another Termux session using the authenticated local control channel |
 
 ## Configuration
 
