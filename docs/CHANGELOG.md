@@ -19,7 +19,8 @@ This project follows Semantic Versioning. The 0.x series is under active develop
 - Foreground process monitor with repeated absence checks, launch verification waits, cooldowns, configurable hysteresis, exponential retry backoff, and bounded failure counts.
 - Android process inspection and package-scoped Roblox launch intents.
 - Launch accounting that increments only after an accepted cold-launch request is followed by process detection; already-running targets and unconfirmed launches do not count.
-- Centralized configuration, data, log, report, and runtime path discovery.
+- Centralized configuration, data, log, report, and runtime path discovery with owner-only directory permissions.
+- Restricted configuration, diagnostic report, and monitor snapshot files to owner-only access.
 - Authenticated cross-session stop using a private Unix socket and per-run token.
 - Termux installer/uninstaller with optional collision-checked shell aliases, backups, and user-data preservation.
 - Initial development and release policy.
