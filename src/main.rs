@@ -285,12 +285,12 @@ fn restart_monitor(paths: &AppPaths) -> Result<()> {
     let socket = paths.runtime_dir.join("control.sock");
     if socket.exists() {
         control::request_stop(paths)?;
-        for _ in 0..50 {
+        for _ in 0..250 {
             if !socket.exists() { break; }
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
         if socket.exists() {
-            anyhow::bail!("The active monitor did not stop within five seconds. Use Ctrl+C in its session and retry.");
+            anyhow::bail!("The active monitor did not stop within 25 seconds. Use Ctrl+C in its session and retry.");
         }
     }
     start_monitor(paths)
