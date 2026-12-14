@@ -251,8 +251,8 @@ fn valid_roblox_link(value: &str) -> bool {
         return place_id.is_some();
     }
     let Some(rest) = value.strip_prefix("https://") else { return false; };
-    let authority = rest.split('/').next().unwrap_or("");
-    if authority.is_empty() || authority.contains('@') { return false; }
+    let Some((authority, path)) = rest.split_once('/') else { return false; };
+    if authority.is_empty() || authority.contains('@') || path.is_empty() { return false; }
     let host = if let Some((host, port)) = authority.rsplit_once(':') {
         if port != "443" || host.contains(':') { return false; }
         host
@@ -383,6 +383,7 @@ mod tests {
     #[test]
     fn rejects_non_roblox_and_unknown_app_link_parameters() {
         assert!(!valid_roblox_link("https://roblox.com.example.net/share?code=abc"));
+        assert!(!valid_roblox_link("https://www.roblox.com"));
         assert!(!valid_roblox_link("roblox://placeId=123&unexpected=value"));
         assert!(!valid_roblox_link("roblox://placeId=123&placeId=456"));
     }
