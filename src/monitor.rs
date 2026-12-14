@@ -41,6 +41,14 @@ pub fn run(config: AppConfig, paths: &AppPaths) -> Result<()> {
         }
     }).collect();
 
+    for runtime in &mut targets {
+        if runtime.target.enabled && !platform::is_package_installed(&runtime.target.package) {
+            runtime.state.state = "unavailable".into();
+            runtime.state.last_error = "Configured Android package is not installed or cannot be queried".into();
+            ui::warning(&format!("{} · {}", runtime.state.name, runtime.state.last_error));
+        }
+    }
+
     ui::header("Hoho Rejoiner · Monitor", env!("CARGO_PKG_VERSION"));
     println!("  Mode       Foreground");
     println!("  Targets    {}", targets.iter().filter(|item| item.target.enabled).count());
@@ -53,7 +61,7 @@ pub fn run(config: AppConfig, paths: &AppPaths) -> Result<()> {
     while running.load(Ordering::SeqCst) {
         let now = Instant::now();
         for runtime in &mut targets {
-            if !runtime.target.enabled { continue; }
+            if !runtime.target.enabled || runtime.state.state == "unavailable" { continue; }
             let alive = platform::is_process_running(&runtime.target.package);
             if alive {
                 if runtime.pending_launch_accepted {
