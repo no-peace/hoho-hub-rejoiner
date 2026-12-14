@@ -275,6 +275,17 @@ fn prompt_f64(label: &str, default: f64) -> Result<f64> {
 pub fn run_setup(paths: &AppPaths) -> Result<()> {
     paths.ensure_directories()?;
     ui::header("Hoho Rejoiner · Setup", env!("CARGO_PKG_VERSION"));
+    if !paths.config_file.exists() {
+        if let Some(source) = find_legacy_config() {
+            let raw = fs::read_to_string(&source)
+                .with_context(|| format!("Could not read existing configuration at {}", source.display()))?;
+            let migrated = migrate_legacy_config(&raw)
+                .with_context(|| format!("Could not import existing configuration from {}", source.display()))?;
+            migrated.save(&paths.config_file)?;
+            ui::success(&format!("Imported existing settings from {}. The source file was left unchanged.", source.display()));
+            return Ok(());
+        }
+    }
     if paths.config_file.exists() {
         ui::warning("An existing configuration was found. It will not be overwritten automatically.");
         if prompt("Replace it? Type REPLACE to confirm: ")? != "REPLACE" {
