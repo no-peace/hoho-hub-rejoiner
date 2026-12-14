@@ -78,7 +78,7 @@ rejoiner setup
 rejoiner validate
 ```
 
-The setup wizard creates named game profiles. It detects installed Roblox packages and suggests one automatically. For each profile, choose one destination type:
+The setup wizard creates named game profiles. Multiple profiles may point to the same Roblox app package, so you can save many experiences for one Roblox installation. It detects installed Roblox packages and suggests one automatically. For each profile, choose one destination type:
 - **Public experience:** enter a numeric Place ID or paste a public Roblox game URL such as `https://www.roblox.com/games/123456789/Game-Name`. Rejoiner extracts and stores the Place ID.
 - **Private server link:** paste a supported Roblox share/private-server URL. The value is stored but never shown in the profile menu or ordinary listings.
 - **Private server access code:** enter a Place ID or public game URL, then provide the private access code and optional Job ID.
@@ -100,8 +100,8 @@ Existing configurations are preserved by default: setup offers to add another pr
 | `rejoiner status --json` | Print machine-readable status |
 | `rejoiner paths` | Show configuration, data, log, report, and runtime paths |
 | `rejoiner start` | Open the profile picker, then monitor the selected profile; Ctrl+C stops it |
-| `rejoiner start --target NAME` | Start one profile directly by name or package identifier |
-| `rejoiner start --all` | Monitor every enabled profile without opening the picker |
+| `rejoiner start --target NAME` | Start one profile directly by name; a package identifier works only when it maps to one profile |
+| `rejoiner start --all` | Monitor all enabled profiles with distinct package IDs; no single profile is preselected |
 | `rejoiner restart` | Gracefully stop the active monitor and start it again in the foreground |
 | `rejoiner stop` | Request graceful shutdown from another Termux session |
 | `rejoiner target list` | List saved profiles and destination types without exposing private values |
@@ -167,7 +167,7 @@ The uninstaller attempts a graceful stop, removes the installed executable and t
 
 ## Development and verification
 
-See the [installation guide](docs/INSTALLATION.md), [configuration guide](docs/CONFIGURATION.md), [troubleshooting guide](docs/TROUBLESHOOTING.md), [development guide](docs/DEVELOPMENT.md), [implementation specification](docs/RUST-TERMUX-REWRITE.md), and [engineering plan](docs/PLAN.md).
+See the [installation guide](docs/INSTALLATION.md), [configuration guide](docs/CONFIGURATION.md), [profile menu and setup behavior](docs/PROFILE-MENU-AND-SETUP.md), [troubleshooting guide](docs/TROUBLESHOOTING.md), [development guide](docs/DEVELOPMENT.md), [implementation specification](docs/RUST-TERMUX-REWRITE.md), and [engineering plan](docs/PLAN.md).
 
 Manual checks (do not run CI):
 
