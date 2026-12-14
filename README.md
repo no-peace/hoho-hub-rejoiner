@@ -54,7 +54,7 @@ Each target has:
 - Optional access code and Job ID.
 - An enabled/disabled setting.
 
-You can configure multiple targets for different Roblox apps and experiences. Keep private links and access codes private.
+You can configure multiple targets for different Roblox apps and experiences. The setup wizard collects Place IDs, links, access codes, Job IDs, and global retry settings; private values are entered without terminal echo. See [config.example.json](config.example.json) for every supported field. Keep private links and access codes private.
 
 ## Device diagnostics
 
