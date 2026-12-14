@@ -16,7 +16,7 @@ import kotlin.coroutines.resume
  */
 object RootHelper {
     private val configured = AtomicBoolean(false)
-    private val packagePattern = Regex("^[A-Za-z0-9_]+(?:\\.[A-Za-z0-9_]+)+$")
+    private val packagePattern = Regex("^[A-Za-z][A-Za-z0-9_]*(?:\\.[A-Za-z][A-Za-z0-9_]*)+$")
 
     private fun configureShell() {
         if (configured.compareAndSet(false, true)) {
