@@ -21,7 +21,7 @@ Every release must update `Cargo.toml`, `VERSION`, and `CHANGELOG.md` together. 
 - Keep modules small and separate platform detection, configuration, process control, monitoring, screen observation, storage, and presentation.
 - Never infer a connected Roblox session from Android process presence alone.
 - Do not increment a launch counter for an already-running Roblox process. Count only a Rejoiner-initiated cold launch after the process was confirmed absent and Android accepted the launch request.
-- Do not add synthetic gameplay input or anti-idle behavior.
+- Do not send synthetic gameplay input.
 - Keep secrets such as access codes, private links, and webhook tokens out of terminal output and diagnostic reports.
 - Make configuration writes atomic and restrictive on Unix-like systems.
 - Bound subprocess execution and never interpolate user-controlled values into shell commands.
