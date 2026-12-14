@@ -17,7 +17,7 @@ This project follows Semantic Versioning. The 0.x series is under active develop
 - Added bounded Discord webhook notifications with rate limiting, duplicate suppression, redirect blocking, and secret-safe error handling.
 - Added safe configuration import, per-target add/remove/enable/disable/list commands, redacted configuration inspection, restart, manual target launch test, operational log viewer, and read-only update check.
 - Added owner-only application directories, restricted configuration/status/report/log files, and bounded operational log rotation.
-- Added a Termux installer/uninstaller with optional collision-checked shell aliases, backups, verified binary replacement, and user-data preservation.
+- Added a Termux installer/uninstaller with optional collision-checked shell aliases, backups, verified binary replacement, first-run setup offer, and user-data preservation.
 
 ### Limitations
 - The monitor currently detects Android process presence only; it cannot detect a disconnect or kick overlay while Roblox remains open.
