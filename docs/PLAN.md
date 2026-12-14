@@ -69,3 +69,21 @@ No synthetic gameplay input is sent.
 - Do not edit shell startup files without explicit user opt-in.
 - Do not add or trigger CI/GitHub Actions.
 - Update documentation and changelog alongside behavior changes.
+
+## MuMu Player multi-instance integration (planned)
+
+The user has confirmed that managing multiple MuMu instances independently is a desired feature. This is separate from the existing ability to save multiple Roblox game profiles and separate from the current `start --all` mode.
+
+- [ ] Discover MuMu ADB devices dynamically; never hard-code serials or ports.
+- [ ] Verify each instance's online state and ADB shell identity independently.
+- [ ] Support explicit, verified per-instance ADB root requests where MuMu permits them.
+- [ ] Bind each selected emulator instance to its own Roblox package/profile and runtime state.
+- [ ] Scope every process, force-stop, and launch command to an explicit ADB serial.
+- [ ] Verify two-instance isolation: stopping or launching Roblox in one instance must not affect the other.
+- [ ] Handle offline instances, emulator restarts, and serial changes safely.
+- [ ] Add independent per-instance logs, cooldowns, retries, and stop controls.
+- [ ] Review the host/controller security boundary; do not expose an unauthenticated ADB TCP server.
+
+One-instance MuMu ADB root, Roblox process detection, force-stop, and relaunch have been manually verified. Multi-instance discovery and isolation have not yet been tested. Termux-side root is also unconfirmed. See [Device Testing Record and MuMu ADB Integration](DEVICE-TESTING-AND-MUMU-ADB.md) for commands, output, environment details, and the staged test plan.
+
+A host-side Windows controller is the leading architecture to investigate because the tested ADB executable and ADB server are on the Windows host. A Termux-to-host reverse-forwarding experiment was discussed but is not verified. Do not implement it as an assumed-working bridge.
