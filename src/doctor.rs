@@ -2,7 +2,7 @@ use anyhow::{Context, Result};
 use serde::Serialize;
 use std::{env, fs, time::{Duration, SystemTime, UNIX_EPOCH}};
 use crate::command;
-use crate::{paths::AppPaths, ui};
+use crate::{paths::AppPaths, platform, ui};
 
 #[derive(Serialize)]
 struct Check { name: &'static str, status: &'static str, detail: String }
@@ -63,7 +63,7 @@ pub fn run(paths: &AppPaths) -> Result<()> {
     };
     checks.push(configuration_check);
 
-    let roblox_packages = installed_roblox_packages();
+    let roblox_packages = platform::installed_roblox_packages();
     checks.push(Check { name: "Roblox app packages", status: if roblox_packages.is_empty() { "WARN" } else { "PASS" },
         detail: if roblox_packages.is_empty() { "No installed package with 'roblox' in its identifier was detected".into() }
             else { format!("Detected {} package(s): {}", roblox_packages.len(), roblox_packages.join(", ")) } });
@@ -120,12 +120,6 @@ fn command_output(program: &str, args: &[&str], timeout: Duration) -> Option<Str
 fn find_on_path(program: &str) -> bool {
     env::var_os("PATH").into_iter().flat_map(|paths| env::split_paths(&paths))
         .any(|directory| directory.join(program).is_file())
-}
-fn installed_roblox_packages() -> Vec<String> {
-    let Some(output) = command_output("pm", &["list", "packages"], Duration::from_secs(12)) else { return Vec::new(); };
-    output.lines().filter_map(|line| line.strip_prefix("package:"))
-        .map(str::trim).filter(|name| name.to_ascii_lowercase().contains("roblox"))
-        .map(str::to_owned).collect()
 }
 fn free_storage_mb() -> Option<u64> {
     let home = env::var("HOME").ok()?;
