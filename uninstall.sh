@@ -36,7 +36,7 @@ if [[ -S "$CONTROL_SOCKET" ]]; then
     [[ -x "$APP_BIN" ]] || fail "A monitor control socket exists, but the installed command is missing; stop it with Ctrl+C first."
     info "Requesting a graceful stop from the active monitor..."
     "$APP_BIN" stop || fail "Could not verify a graceful stop. Stop the monitor with Ctrl+C and retry."
-    for _ in {1..8}; do
+    for _ in {1..25}; do
         [[ ! -S "$CONTROL_SOCKET" ]] && break
         sleep 1
     done
