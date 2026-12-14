@@ -42,6 +42,13 @@ enum MumuCommands {
     Stop { vm_index: u32 },
 }
 #[derive(Debug, Subcommand)]
+enum AdbCommands {
+    /// List ADB devices and their current connection states.
+    List,
+    /// Connect to a Wi-Fi/cloud-phone/emulator endpoint in host:port form.
+    Connect { endpoint: String },
+}
+#[derive(Debug, Subcommand)]
 enum TargetCommands {
     /// List saved game profiles without displaying private values.
     List,
@@ -53,6 +60,8 @@ enum TargetCommands {
     Enable { name: String },
     /// Disable a saved game profile.
     Disable { name: String },
+    /// Assign an ADB serial to a profile.
+    Device { name: String, serial: String },
 }
 #[derive(Debug, Subcommand)]
 enum Commands {
@@ -99,6 +108,8 @@ enum Commands {
         #[arg(long, default_value_t = 100)]
         lines: usize,
     },
+    /// Discover or connect Android devices through ADB.
+    Adb { #[command(subcommand)] command: AdbCommands },
     /// Manage MuMu Player instances on the Windows host.
     Mumu {
         #[command(subcommand)]
@@ -143,6 +154,15 @@ fn run() -> Result<()> {
         Commands::Test { target } => test_target(&paths, &target),
         Commands::Logs { lines } => show_logs(&paths, lines),
         Commands::Update => update::run(),
+        Commands::Adb { command } => match command {
+            AdbCommands::List => {
+                let devices = adb::AdbBackend::list_devices()?;
+                if devices.is_empty() { println!("No ADB devices found. Connect a device or run rejoiner adb connect HOST:PORT."); }
+                for device in devices { println!("{:<28} {:<14} {}", device.serial, device.state, device.details); }
+                Ok(())
+            }
+            AdbCommands::Connect { endpoint } => adb::AdbBackend::connect(&endpoint),
+        },
         Commands::Mumu { command } => match command {
             MumuCommands::List => mumu::list(),
             MumuCommands::Start { vm_index } => mumu::start(vm_index),
@@ -375,6 +395,7 @@ fn manage_target(paths: &AppPaths, command: TargetCommands) -> Result<()> {
         }
         TargetCommands::Enable { name } => set_target_enabled(paths, &name, true),
         TargetCommands::Disable { name } => set_target_enabled(paths, &name, false),
+        TargetCommands::Device { name, serial } => set_target_device(paths, &name, &serial),
     }
 }
 
