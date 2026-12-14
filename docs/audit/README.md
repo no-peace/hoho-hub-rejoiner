@@ -1,16 +1,16 @@
-# Hoho Hub Rejoiner audit archive
+# Hoho Rejoiner audit archive
 
-This folder contains the source audits and remediation records.
+This folder preserves dated source reviews and technical research.
 
-- [Function-level implementation audit — 2026-12-10](2026-12-10-function-level-audit.md): current review of Python functions, Android source, configuration, updater, notifications, tests, and Android/Roblox platform behaviour.
-- [Full baseline audit — 2026-12-08](2026-12-08-full-audit.md): baseline review of the Python and Android implementations.
-- [Python remediation status](PYTHON-REMEDIATION.md): file-by-file summary of the Python changes merged to main.
+- [Platform and UX remediation — 2026-12-12](2026-12-12-platform-ux-remediation.md): Android root handling, first-run UX, platform boundaries, prerequisites, and verification notes.
+- [Function-level implementation audit — 2026-12-10](2026-12-10-function-level-audit.md): detailed review of configuration, monitoring, notifications, update checks, tests, and platform behavior.
+- [Full baseline audit — 2026-12-08](2026-12-08-full-audit.md): initial repository-wide review.
+- [Screen-detection research — 2026-12-14](2026-12-14-roblox-screen-detection-research.md): options and constraints for observing Roblox disconnect/kick UI.
 
-## Audit conventions
+## Archive conventions
 
-- **Baseline** refers to the reviewed 0.5.2 source snapshot at commit 0e3d946 on main.
-- **Merged** means the change is in main. It is not evidence of a successful Android runtime test or public release.
-- **Open / deferred** means the issue remains in the repository or requires device-level validation.
-- **Not tested** means no physical Android, Termux, rooted device, cloud phone, or emulator validation was performed.
+These reports are historical source-level reviews. Their findings describe the exact snapshots they inspected and may have been superseded by later implementation work. Consult the current [engineering plan](../PLAN.md) and [implementation specification](../RUST-TERMUX-REWRITE.md) for present behavior.
 
-The audits are source-level unless they explicitly state otherwise. A Python CI matrix was run during the earlier remediation phase, before the user instructed that CI must not be run. The workflow has since been removed. **Do not run CI or trigger GitHub Actions unless the user explicitly reverses that instruction.**
+Do not interpret a source review as evidence of successful runtime behavior. Physical Android and Termux verification must be recorded separately.
+
+No CI or GitHub Actions should be added or triggered.

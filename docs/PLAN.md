@@ -1,54 +1,49 @@
 # Engineering plan
 
-This plan describes the intended direction. It distinguishes implemented Python work from deferred Android/APK work.
+This document tracks the Rust Termux CLI. The Android APK remains a separate component and is outside the current CLI implementation scope.
 
-## Python 0.6.0 hardening
+## Current implementation
 
-- Strict configuration validation without mutating input.
-- Atomic config and status writes.
-- Validated package identifiers, Roblox links, webhook URLs, and bounded numeric settings.
-- URL-encoded direct-app URI parameters.
-- Conservative process-level detection with truthful state labels.
-- Sequential recovery scheduler, hysteresis, loading wait, cooldown, and exponential backoff.
-- Root/non-root command handling with timeouts.
-- Single-instance file lock and PID identity checks.
-- Pinned Git commit downloads, staged installation, bounded download size, and rollback on replacement failure.
-- Discord webhook rate-limit handling, bounded deduplication, mention suppression, and local diagnostics.
-- Regression tests for local/manual execution.
+- [x] Rust CLI and `rejoiner` executable.
+- [x] Versioned multi-target configuration and guided setup.
+- [x] Strict validation for package IDs, Place IDs, Roblox links, webhook URLs, and recovery settings.
+- [x] Termux/device diagnostics with timestamped reports.
+- [x] Android package discovery and process inspection.
+- [x] Foreground monitoring with absence hysteresis, launch verification, cooldowns, and exponential backoff.
+- [x] Authenticated cross-session stop and Ctrl+C shutdown.
+- [x] Cold-start-only launch counter.
+- [x] Discord webhook notifications with bounded retries, rate limiting, and duplicate suppression.
+- [x] Safe configuration import from supported existing checkout locations.
+- [x] Target list/add/remove/enable/disable commands with secret-safe prompts and confirmation for removal.
+- [x] Manual launch test, log viewer, read-only update check, restart command, and redacted configuration display.
+- [x] Termux installer/uninstaller with rollback-aware binary replacement and optional aliases.
+- [x] Owner-only configuration, status, report, and log storage.
+- [x] Rust unit tests for configuration, command execution, launch URI handling, launch accounting, notifications, and semantic-version ordering.
 
-## Known Python limitations
+## Remaining engineering work
 
-- No reliable way to inspect Roblox's rendered in-game UI or confirm a successful server join from an ordinary Termux process.
-- Process-alive does not mean connected. The monitor intentionally reports accepted launch requests rather than claiming verified joins.
-- The scheduler is sequential. The legacy max_concurrent_rejoins setting does not start parallel workers.
-- Roblox's older direct deep-link process is deprecated; share links should be preferred when Roblox provides them.
-- Android process commands and permissions vary by device, OEM, Android release, and root manager.
+1. **Screen-level detection:** design and implement a consent-based Android AccessibilityService bridge. The CLI cannot access Android accessibility APIs directly. The bridge must be tested against actual Roblox disconnect, kick, loading, and normal gameplay screens before automatic UI recovery is enabled.
+2. **Diagnostics:** expand checks for battery optimization and Android background restrictions. Do not request root approval automatically.
+3. **Installer lifecycle:** validate clean installs, upgrades, interrupted builds, backup restoration, alias changes, and uninstall behavior on Termux.
+4. **Verification:** generate Cargo.lock and run formatting, check, clippy, tests, shell syntax checks, and manual device tests when a suitable toolchain/device is available.
 
-## Next Python work
+## Detection contract
 
-1. Run the regression suite locally when requested; CI is intentionally not configured.
-2. Test on real rooted and non-rooted Android/Termux devices.
-3. Add an optional, carefully bounded diagnostic collector for recent package-scoped Android logs; it must not kill a live process based on stale log lines.
-4. Add structured recovery history and per-package counters separating attempts, accepted launch requests, and verified process restarts.
-5. Add a documented configuration migration path before changing or removing legacy keys.
-6. Add signed release manifests if binary/module distribution becomes a security requirement.
+Process presence is not session health. The monitor must not claim that Roblox is connected merely because its process exists. It must not claim a server join merely because Android accepted a launch intent.
 
-## Android/APK work — deferred
+The Launches counter increments only when:
+1. The target package is confirmed absent immediately before a Rejoiner launch request.
+2. Android accepts that request.
+3. The new process is subsequently observed.
 
-- Validate Android package names before constructing root shell commands.
-- Move process and shell work off AccessibilityService callbacks.
-- Add process timeouts, cancellation, and duplicate recovery suppression.
-- Protect webhook/private-server configuration from Android backup.
-- Add runtime notification permission handling.
-- Add explicit start/stop/pause state and monitoring status.
-- Decide and implement multi-package configuration.
-- Remove unnecessary broad package visibility and cleartext traffic permissions.
-- Add Gradle wrapper, reproducible debug/release builds, and Android tests.
+No synthetic gameplay input is sent.
 
-## Release requirements
+## Project constraints
 
-- Local regression suite passes on the supported Python versions.
-- Termux rooted/non-rooted smoke tests pass.
-- README, example config, VERSION, changelog, and release tag agree.
-- APK version remains separately identified until APK work is completed.
-- License terms are clarified before describing the project as open source.
+- The product supports configurable Roblox experiences; it is not tied to a specific game.
+- The Termux command is `rejoiner` and must work from any directory after installation.
+- Foreground operation is the default; Ctrl+C is the normal stop action.
+- `rejoiner stop` works from a second Termux session through an authenticated local channel.
+- Do not edit shell startup files without explicit user opt-in.
+- Do not add or trigger CI/GitHub Actions.
+- Update documentation and changelog alongside behavior changes.
