@@ -55,14 +55,29 @@ FREE_KB="$(df -Pk "$HOME" | awk 'END {print $(NF-2)}')"
 printf '\nHoho Rejoiner installer\n'
 printf 'Source: %s (ref: %s)\n' "$REPO_URL" "$REF"
 printf 'Install: %s\n' "$APP_BIN"
-printf 'Build requirements: rust, git, clang, make\n\n'
+printf 'Build requirements: curl, rust, git, clang, make\n\n'
 confirm "Install or upgrade Hoho Rejoiner?" || { info "Cancelled; no changes made."; exit 0; }
+
+# Termux's pkg wrapper checks curl before performing mirror operations. If curl
+# is absent, install it through apt first; if it exists but cannot start, stop
+# with repair instructions instead of letting pkg fail with a confusing error.
+if ! command -v curl >/dev/null 2>&1; then
+    info "curl is missing; installing it before using the Termux pkg wrapper..."
+    command -v apt >/dev/null 2>&1 || fail "Neither curl nor apt is available. Repair the Termux package manager manually."
+    apt update || fail "Could not update package indexes. Check your Termux repository/mirror, then run: apt update"
+    apt install -y curl || fail "Could not install curl. Repair Termux packages, then rerun this installer."
+fi
+if ! curl --version >/dev/null 2>&1; then
+    fail "curl is installed but cannot run. Repair Termux's package versions first with: termux-change-repo, then apt update && apt full-upgrade -y. Verify with 'curl --version' before rerunning this installer."
+fi
 
 if ! command -v rustc >/dev/null 2>&1 || ! command -v cargo >/dev/null 2>&1 || ! command -v git >/dev/null 2>&1 || ! command -v clang >/dev/null 2>&1 || ! command -v make >/dev/null 2>&1; then
     info "Installing required Termux packages..."
     pkg update
-    pkg install -y rust git clang make
+    pkg install -y curl rust git clang make
 fi
+command -v curl >/dev/null 2>&1 || fail "curl is still unavailable after package installation."
+curl --version >/dev/null 2>&1 || fail "curl is installed but cannot run; repair Termux packages before continuing."
 command -v cargo >/dev/null 2>&1 || fail "Cargo is still unavailable after package installation."
 command -v rustc >/dev/null 2>&1 || fail "The Rust compiler is still unavailable after package installation."
 command -v git >/dev/null 2>&1 || fail "Git is still unavailable after package installation."
