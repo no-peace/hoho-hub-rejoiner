@@ -16,14 +16,14 @@ This project follows Semantic Versioning. The 0.x series is under active develop
 - Termux and Android environment diagnostics covering device properties, architecture, storage, command availability, and installed Roblox package identifiers.
 - Timestamped JSON device reports.
 - Human-readable and JSON status output.
-- Foreground process monitor with repeated absence checks, launch verification waits, cooldowns, and bounded failure counts.
+- Foreground process monitor with repeated absence checks, launch verification waits, cooldowns, configurable hysteresis, exponential retry backoff, and bounded failure counts.
 - Android process inspection and package-scoped Roblox launch intents.
 - Launch accounting that increments only after an accepted cold-launch request is followed by process detection; already-running targets and unconfirmed launches do not count.
 - Centralized configuration, data, log, report, and runtime path discovery.
+- Authenticated cross-session stop using a private Unix socket and per-run token.
+- Termux installer/uninstaller with optional collision-checked shell aliases, backups, and user-data preservation.
 - Initial development and release policy.
 
 ### In progress
-- Expanded recovery scheduler, loading verification, and retry/backoff behavior.
-- Authenticated cross-session stop control.
 - Reliable UI-level disconnect and kick detection.
-- Launch accounting, notifications, and managed installation.
+- Notification delivery and additional configuration-management commands.
