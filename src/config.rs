@@ -87,6 +87,9 @@ impl AppConfig {
             if !target.place_id.is_empty() && !target.place_id.bytes().all(|b| b.is_ascii_digit()) { bail!("{label}.place_id must contain digits only"); }
             if target.place_id.len() > 20 { bail!("{label}.place_id is too long"); }
             if target.access_code.len() > 256 || target.access_code.chars().any(char::is_control) { bail!("{label}.access_code is invalid"); }
+            if !target.private_link.is_empty() && !target.place_id.is_empty() {
+                bail!("{label} must use either a Place ID or a private/share link, not both");
+            }
             if !target.private_link.is_empty() && (!target.access_code.is_empty() || !target.job_id.is_empty()) {
                 bail!("{label} must use either a private/share link or Place ID plus access code/Job ID, not both");
             }
