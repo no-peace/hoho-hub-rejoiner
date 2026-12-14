@@ -14,7 +14,7 @@ data class RejoinConfig(
 
 object ConfigStore {
     private const val PREFS = "hoho_rejoiner"
-    private val packagePattern = Regex("^[A-Za-z0-9_]+(?:\\.[A-Za-z0-9_]+)+$")
+    private val packagePattern = Regex("^[A-Za-z][A-Za-z0-9_]*(?:\\.[A-Za-z][A-Za-z0-9_]*)+$")
     private val placePattern = Regex("^[0-9]{1,20}$")
 
     fun load(ctx: Context): RejoinConfig {
@@ -42,7 +42,7 @@ object ConfigStore {
     }
 
     fun validate(cfg: RejoinConfig) {
-        require(packagePattern.matches(cfg.packageName.trim())) {
+        require(cfg.packageName.trim().length <= 255 && packagePattern.matches(cfg.packageName.trim())) {
             "Enter a valid Android package name, for example com.roblox.client."
         }
         require(cfg.placeId.isBlank() || placePattern.matches(cfg.placeId.trim())) {
@@ -61,8 +61,11 @@ object ConfigStore {
             val host = uri.host?.lowercase().orEmpty()
             val validHttps = uri.scheme.equals("https", true) &&
                 (host == "roblox.com" || host.endsWith(".roblox.com")) &&
-                uri.userInfo == null && (uri.port == -1 || uri.port == 443)
-            val validRoblox = uri.scheme.equals("roblox", true)
+                uri.path.isNotBlank() && uri.userInfo == null &&
+                (uri.port == -1 || uri.port == 443) && uri.fragment == null
+            val validRoblox = uri.scheme.equals("roblox", true) &&
+                uri.host == "experiences" && uri.path == "/start" &&
+                uri.query?.split("&")?.any { it.matches(Regex("placeId=[0-9]{1,20}")) } == true
             require(validHttps || validRoblox) {
                 "Use an HTTPS Roblox link or a roblox:// link."
             }
@@ -74,7 +77,9 @@ object ConfigStore {
             val host = uri.host?.lowercase().orEmpty()
             require(uri.scheme.equals("https", true) &&
                 (host == "discord.com" || host == "discordapp.com") &&
-                uri.path.startsWith("/api/webhooks/") && uri.userInfo == null) {
+                uri.path.matches(Regex("^/api/webhooks/[0-9]+/[A-Za-z0-9._-]+/?$")) &&
+                uri.userInfo == null && (uri.port == -1 || uri.port == 443) &&
+                uri.query == null && uri.fragment == null) {
                 "Webhook must be a Discord HTTPS webhook URL."
             }
         }
