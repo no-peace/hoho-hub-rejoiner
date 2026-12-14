@@ -289,7 +289,6 @@ fn restart_monitor(paths: &AppPaths) -> Result<()> {
     if !platform::is_termux() {
         anyhow::bail!("Hoho Rejoiner must be restarted inside Termux on Android.");
     }
-    let socket = paths.runtime_dir.join("control.sock");
     if control::is_monitor_active(paths) {
         control::request_stop(paths)?;
         for _ in 0..250 {
