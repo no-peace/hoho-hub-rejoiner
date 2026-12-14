@@ -195,26 +195,185 @@ fn migrate_legacy_config(raw: &str) -> Result<AppConfig> {
 }
 
 
-pub fn run_add_target(paths: &AppPaths) -> Result<()> {
-    let mut config = AppConfig::load(&paths.config_file)?;
-    println!("Add a Roblox target. Private values are entered without terminal echo.");
-    let name = prompt("Friendly target name: ")?;
-    let package = prompt("Android package identifier: ")?;
-    let place_id = prompt("Experience Place ID (leave blank when using a link): ")?;
-    let private_link = rpassword::prompt_password("Roblox share/private-server link (hidden, optional): ")?;
-    let (access_code, job_id) = if private_link.is_empty() {
-        (
-            rpassword::prompt_password("Private server access code (hidden, optional): ")?,
-            prompt("Specific Job ID (optional): ")?,
-        )
-    } else { (String::new(), String::new()) };
-    config.targets.push(TargetConfig {
+fn prompt_target(index: usize, detected_packages: &[String]) -> Result<TargetConfig> {
+    println!();
+    ui::info(&format!("Game profile {index}"));
+    let default_name = if index == 1 { "Roblox".to_owned() } else { format!("Roblox {index}") };
+    let name = prompt_default("Profile name", &default_name)?;
+    let suggested_package = detected_packages.first().map(String::as_str).unwrap_or("com.roblox.client");
+    if detected_packages.is_empty() {
+        ui::warning("No Roblox package was detected. Keep the suggested package or enter the package installed on this device.");
+    } else {
+        ui::success(&format!("Detected Roblox package: {suggested_package}"));
+    }
+    let package = prompt_default("Android package", suggested_package)?;
+
+    println!();
+    println!("  How do you join this experience?");
+    println!("  1. Public experience — Place ID or public Roblox game URL");
+    println!("  2. Private server — private/share invite link");
+    println!("  3. Private server — Place ID plus access code");
+    let mode = prompt_number("Choose 1, 2, or 3", 1, 3)?;
+
+    let (place_id, private_link, access_code, job_id) = match mode {
+        1 => {
+            let value = prompt("Place ID or public game URL: ")?;
+            (parse_public_place_id(&value)?, String::new(), String::new(), String::new())
+        }
+        2 => {
+            let link = rpassword::prompt_password("Private/share link (input hidden): ")?;
+            if !valid_roblox_link(&link) {
+                bail!("That does not look like a supported Roblox HTTPS or roblox:// link. Run 'rejoiner setup' and try again.");
+            }
+            (String::new(), link, String::new(), String::new())
+        }
+        3 => {
+            let value = prompt("Experience Place ID or public game URL: ")?;
+            let place_id = parse_public_place_id(&value)?;
+            let access_code = rpassword::prompt_password("Private server access code (input hidden): ")?;
+            let job_id = prompt("Specific Job ID (optional; press Enter to skip): ")?;
+            if access_code.is_empty() {
+                bail!("A private server access code is required for this profile type.");
+            }
+            (place_id, String::new(), access_code, job_id)
+        }
+        _ => unreachable!(),
+    };
+
+    let target = TargetConfig {
         name, package, place_id, private_link, access_code, job_id,
         ..TargetConfig::default()
-    });
+    };
+    AppConfig { targets: vec![target.clone()], ..AppConfig::default() }.validate()?;
+    Ok(target)
+}
+
+fn parse_public_place_id(input: &str) -> Result<String> {
+    let value = input.trim();
+    if !value.is_empty() && value.len() <= 20 && value.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Ok(value.to_owned());
+    }
+    if !valid_roblox_link(value) {
+        bail!("Enter a numeric Place ID or a valid public Roblox game URL such as https://www.roblox.com/games/123456789/Game-Name.");
+    }
+    let rest = value.strip_prefix("https://").context("Expected an HTTPS Roblox game URL")?;
+    let (_, path_and_query) = rest.split_once('/').context("The Roblox game URL is missing its path")?;
+    let path = path_and_query.split(['?', '#']).next().unwrap_or("");
+    let mut segments = path.split('/');
+    if segments.next() != Some("games") {
+        bail!("That Roblox URL is not a public game URL. Choose the private/share-link option for invite links.");
+    }
+    let place_id = segments.next().unwrap_or("");
+    if place_id.is_empty() || place_id.len() > 20 || !place_id.bytes().all(|byte| byte.is_ascii_digit()) {
+        bail!("Could not read a numeric Place ID from that Roblox game URL.");
+    }
+    Ok(place_id.to_owned())
+}
+
+fn prompt(label: &str) -> Result<String> {
+    print!("{label}"); io::stdout().flush()?;
+    let mut value = String::new(); io::stdin().read_line(&mut value)?;
+    Ok(value.trim().to_owned())
+}
+fn prompt_default(label: &str, default: &str) -> Result<String> {
+    let value = prompt(&format!("{label} [{default}]: "))?;
+    Ok(if value.is_empty() { default.to_owned() } else { value })
+}
+fn prompt_number(label: &str, minimum: usize, maximum: usize) -> Result<usize> {
+    loop {
+        let value = prompt(&format!("{label} [{minimum}-{maximum}]: "))?;
+        match value.parse::<usize>() {
+            Ok(number) if (minimum..=maximum).contains(&number) => return Ok(number),
+            _ => ui::warning(&format!("Enter a number from {minimum} to {maximum}.")),
+        }
+    }
+}
+fn prompt_yes_no(label: &str) -> Result<bool> {
+    let answer = prompt(label)?;
+    Ok(matches!(answer.to_ascii_lowercase().as_str(), "y" | "yes"))
+}
+fn prompt_u64(label: &str, default: u64) -> Result<u64> {
+    let value = prompt_default(label, &default.to_string())?;
+    value.parse().with_context(|| format!("{label} must be a whole number"))
+}
+fn prompt_f64(label: &str, default: f64) -> Result<f64> {
+    let value = prompt_default(label, &default.to_string())?;
+    value.parse().with_context(|| format!("{label} must be a number"))
+}
+
+pub fn run_add_target(paths: &AppPaths) -> Result<()> {
+    let mut config = AppConfig::load(&paths.config_file)?;
+    let detected_packages = platform::installed_roblox_packages();
+    let target = prompt_target(config.targets.len() + 1, &detected_packages)?;
+    config.targets.push(target);
     config.validate()?;
     config.save(&paths.config_file)?;
-    ui::success("Target added and configuration saved.");
+    ui::success("Game profile added and saved. Use 'rejoiner start' to choose it.");
+    Ok(())
+}
+
+pub fn run_setup(paths: &AppPaths) -> Result<()> {
+    paths.ensure_directories()?;
+    ui::header("Hoho Rejoiner · Setup", env!("CARGO_PKG_VERSION"));
+    println!("This guided setup saves game profiles for the start menu.");
+    println!("You can add more profiles later with 'rejoiner target add'.");
+    println!("Private links, access codes, and webhook URLs are never echoed while typing.");
+
+    let mut config = if paths.config_file.exists() {
+        let existing = AppConfig::load(&paths.config_file)?;
+        println!();
+        ui::info(&format!("Found an existing configuration with {} saved profile(s).", existing.targets.len()));
+        println!("  1. Add a game profile (keep current profiles and settings)");
+        println!("  2. Replace the configuration");
+        println!("  3. Cancel");
+        match prompt_number("Choose an option", 1, 3)? {
+            1 => existing,
+            2 => {
+                if prompt("Type REPLACE to confirm replacing all profiles and settings: ")? != "REPLACE" {
+                    ui::info("Existing configuration preserved. Setup cancelled.");
+                    return Ok(());
+                }
+                AppConfig::default()
+            }
+            _ => {
+                ui::info("Setup cancelled. Existing configuration preserved.");
+                return Ok(());
+            }
+        }
+    } else {
+        AppConfig::default()
+    };
+
+    let detected_packages = platform::installed_roblox_packages();
+    loop {
+        let target = prompt_target(config.targets.len() + 1, &detected_packages)?;
+        config.targets.push(target);
+        if !prompt_yes_no("Add another game profile? [y/N]: ")? { break; }
+    }
+
+    println!();
+    ui::info("Recommended monitoring settings are ready to use.");
+    if prompt_yes_no("Customize advanced retry and monitoring settings? [y/N]: ")? {
+        config.global.strictness = prompt_default("Detection strictness (aggressive/balanced/conservative)", &config.global.strictness)?;
+        config.global.healthy_poll_seconds = prompt_f64("Normal polling interval in seconds", config.global.healthy_poll_seconds)?;
+        config.global.suspect_poll_seconds = prompt_f64("Suspect polling interval in seconds", config.global.suspect_poll_seconds)?;
+        config.global.loading_timeout_seconds = prompt_u64("Launch verification timeout in seconds", config.global.loading_timeout_seconds)?;
+        config.global.recovery_cooldown_seconds = prompt_u64("Initial recovery cooldown in seconds", config.global.recovery_cooldown_seconds)?;
+        config.global.max_backoff_seconds = prompt_u64("Maximum retry backoff in seconds", config.global.max_backoff_seconds)?;
+        config.global.max_consecutive_failures = u32::try_from(prompt_u64("Maximum consecutive failures before pausing", u64::from(config.global.max_consecutive_failures))?)
+            .context("Maximum consecutive failures is too large")?;
+        config.global.backoff_multiplier = prompt_f64("Exponential backoff multiplier", config.global.backoff_multiplier)?;
+    }
+
+    if config.global.webhook_url.is_empty() && prompt_yes_no("Configure optional Discord notifications? [y/N]: ")? {
+        config.global.webhook_url = rpassword::prompt_password("Discord webhook URL (input hidden): ")?;
+    }
+
+    config.validate()?;
+    config.save(&paths.config_file)?;
+    ui::success(&format!("Setup complete. Saved {} game profile(s).", config.targets.len()));
+    ui::info("Run 'rejoiner start' to choose which experience to join.");
+    ui::info("Use 'rejoiner target list' to review saved profile names.");
     Ok(())
 }
 
