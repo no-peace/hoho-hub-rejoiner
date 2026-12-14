@@ -305,8 +305,8 @@ fn manage_target(paths: &AppPaths, command: TargetCommands) -> Result<()> {
         TargetCommands::List => {
             let config = AppConfig::load(&paths.config_file)?;
             println!(
-                "{:<22} {:<36} {:<30} {}",
-                "PROFILE", "PACKAGE", "DESTINATION", "STATE"
+                "{:<22} {:<36} {:<30} STATE",
+                "PROFILE", "PACKAGE", "DESTINATION"
             );
             for target in config.targets {
                 let destination = if !target.private_link.is_empty() {
