@@ -16,8 +16,6 @@ impl WebhookClient {
             last_sent: None, recent_keys: HashMap::new() }
     }
 
-    pub fn enabled(&self) -> bool { !self.url.is_empty() }
-
     pub fn notify(&mut self, title: &str, description: &str, key: &str) -> bool {
         if self.url.is_empty() || !valid_webhook_url(&self.url) { return false; }
         let now = Instant::now();
