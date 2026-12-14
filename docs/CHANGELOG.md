@@ -5,13 +5,13 @@ All notable changes to Hoho Rejoiner are documented here. The 0.x series is unde
 ## [0.1.0] - Unreleased
 
 ### Added
-- Rust CLI with setup, validation, diagnostics, status, paths, foreground monitoring, cross-session stop, manual target test, logs, and update-check commands.
+- Rust CLI with setup, validation, diagnostics, status, paths, foreground monitoring, single-instance enforcement, cross-session stop, manual target test, logs, and update-check commands.
 - Versioned multi-target configuration with strict validation and hidden prompts for private values.
 - Android package/process inspection and package-scoped Roblox launch requests.
 - Launch verification and conservative cold-start accounting.
 - Bounded Discord webhook event notifications with rate limiting and duplicate suppression.
 - Timestamped device reports and operational logs with restrictive permissions.
-- Termux-native installer/uninstaller with safe binary replacement, optional shell aliases, backups, and user-data preservation.
+- Termux-native installer/uninstaller with safe binary replacement, initial diagnostics and setup offer, optional shell aliases, backups, and user-data preservation.
 
 ### Limitations
 - Monitoring is process-level and does not detect disconnect/kick UI while the app process remains alive.
