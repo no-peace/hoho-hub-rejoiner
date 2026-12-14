@@ -105,7 +105,7 @@ Existing configurations are preserved by default: setup offers to add another pr
 | `rejoiner restart` | Gracefully stop the active monitor and start it again in the foreground |
 | `rejoiner stop` | Request graceful shutdown from another Termux session |
 | `rejoiner target list` | List saved profiles and destination types without exposing private values |
-| `rejoiner target add` | Add a target through guided, secret-safe prompts |
+| `rejoiner target add` | Add a game profile through guided, secret-safe prompts |
 | `rejoiner target remove NAME` | Remove a target after explicit confirmation |
 | `rejoiner target enable NAME` | Enable a configured target |
 | `rejoiner target disable NAME` | Disable a configured target |
