@@ -125,9 +125,11 @@ fn show_status(paths: &AppPaths, json: bool) -> Result<()> {
             .and_then(serde_json::Value::as_bool).map(|running| if running { "stopped (last snapshot was running)" } else { "stopped" })
             .unwrap_or("no monitor snapshot")
     };
+    let snapshot_targets = monitor_snapshot.as_ref().and_then(|value| value.get("targets"))
+        .and_then(serde_json::Value::as_array);
     let snapshot = serde_json::json!({
         "application": "Hoho Rejoiner", "version": VERSION, "monitor": monitor_state,
-        "monitor_active": monitor_active, "last_monitor_snapshot": monitor_snapshot,
+        "monitor_active": monitor_active, "last_monitor_snapshot": monitor_snapshot.clone(),
         "configuration": if config.is_some() { "valid" } else { "not_configured_or_invalid" },
         "targets": config.as_ref().map(|value| value.targets.iter().map(|target| serde_json::json!({
             "name": target.name, "package": target.package, "enabled": target.enabled
@@ -145,7 +147,16 @@ fn show_status(paths: &AppPaths, json: bool) -> Result<()> {
         Some(value) => {
             ui::success(&format!("Configuration valid · {} target(s)", value.targets.len()));
             for target in value.targets {
-                println!("  {:<22} {} · {}", target.name, target.package, if target.enabled { "enabled" } else { "disabled" });
+                let runtime = snapshot_targets.and_then(|items| items.iter().find(|item|
+                    item.get("package").and_then(serde_json::Value::as_str) == Some(target.package.as_str())
+                ));
+                let state = runtime.and_then(|item| item.get("state")).and_then(serde_json::Value::as_str).unwrap_or("not observed");
+                let launches = runtime.and_then(|item| item.get("launches_started")).and_then(serde_json::Value::as_u64).unwrap_or(0);
+                println!("  {:<22} {} · {} · {} · launches: {}", target.name, target.package,
+                    if target.enabled { "enabled" } else { "disabled" }, state, launches);
+                if let Some(error) = runtime.and_then(|item| item.get("last_error")).and_then(serde_json::Value::as_str).filter(|value| !value.is_empty()) {
+                    println!("    ! {error}");
+                }
             }
         }
         None => {
