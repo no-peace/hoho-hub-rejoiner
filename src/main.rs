@@ -109,6 +109,6 @@ fn show_status(paths: &AppPaths, json: bool) -> Result<()> {
     println!();
     println!("  Start          rejoiner start");
     println!("  Diagnostics    rejoiner doctor");
-    println!("  Stop           Ctrl+C in the monitoring session");
+    println!("  Stop           Ctrl+C or rejoiner stop in a second Termux session");
     Ok(())
 }
