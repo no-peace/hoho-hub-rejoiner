@@ -189,6 +189,30 @@ fn migrate_legacy_config(raw: &str) -> Result<AppConfig> {
     Ok(config)
 }
 
+
+pub fn run_add_target(paths: &AppPaths) -> Result<()> {
+    let mut config = AppConfig::load(&paths.config_file)?;
+    println!("Add a Roblox target. Private values are entered without terminal echo.");
+    let name = prompt("Friendly target name: ")?;
+    let package = prompt("Android package identifier: ")?;
+    let place_id = prompt("Experience Place ID (leave blank when using a link): ")?;
+    let private_link = rpassword::prompt_password("Roblox share/private-server link (hidden, optional): ")?;
+    let (access_code, job_id) = if private_link.is_empty() {
+        (
+            rpassword::prompt_password("Private server access code (hidden, optional): ")?,
+            prompt("Specific Job ID (optional): ")?,
+        )
+    } else { (String::new(), String::new()) };
+    config.targets.push(TargetConfig {
+        name, package, place_id, private_link, access_code, job_id,
+        ..TargetConfig::default()
+    });
+    config.validate()?;
+    config.save(&paths.config_file)?;
+    ui::success("Target added and configuration saved.");
+    Ok(())
+}
+
 fn bounded(name: &str, value: f64, min: f64, max: f64) -> Result<()> {
     if !value.is_finite() || value < min || value > max { bail!("{name} must be between {min} and {max}"); } Ok(())
 }
