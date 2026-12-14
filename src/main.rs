@@ -76,7 +76,7 @@ fn show_status(paths: &AppPaths, json: bool) -> Result<()> {
     let monitor_snapshot = std::fs::read(paths.data_dir.join("status.json")).ok()
         .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok());
     let monitor_state = monitor_snapshot.as_ref().and_then(|value| value.get("running"))
-        .and_then(serde_json::Value::as_bool).map(|running| if running { "running (last snapshot)" } else { "stopped" })
+        .and_then(serde_json::Value::as_bool).map(|running| if running { "running (last snapshot; may be stale)" } else { "stopped" })
         .unwrap_or("no monitor snapshot");
     let snapshot = serde_json::json!({
         "application": "Hoho Rejoiner", "version": VERSION, "monitor": monitor_state,
