@@ -20,7 +20,12 @@ struct Runtime {
     pending_launch_accepted: bool, pending_launch_was_cold: bool,
 }
 
-pub fn run(config: AppConfig, paths: &AppPaths) -> Result<()> {
+pub struct InitialLaunch {
+    pub package: String,
+    pub was_cold: bool,
+}
+
+pub fn run(config: AppConfig, paths: &AppPaths, initial_launch: Option<InitialLaunch>) -> Result<()> {
     paths.ensure_directories()?;
     let mut webhook = WebhookClient::new(config.global.webhook_url.clone(), Duration::from_secs(4));
     let running = Arc::new(AtomicBool::new(true));
@@ -32,14 +37,23 @@ pub fn run(config: AppConfig, paths: &AppPaths) -> Result<()> {
         monitor_thread.unpark();
     })
         .context("Could not install Ctrl+C handler")?;
+    let loading_timeout_seconds = config.global.loading_timeout_seconds;
     let mut targets: Vec<Runtime> = config.targets.into_iter().map(|target| {
         let enabled = target.enabled;
+        let initial = initial_launch.as_ref()
+            .filter(|launch| launch.package == target.package);
+        let launch_pending = initial.is_some();
         Runtime {
             state: TargetStatus { name: target.name.clone(), package: target.package.clone(),
-                enabled, state: if enabled { "starting" } else { "disabled" }.into(),
+                enabled, state: if !enabled { "disabled" } else if launch_pending { "launching" } else { "starting" }.into(),
                 launches_started: 0, consecutive_failures: 0, last_error: String::new() },
-            target, missed_checks: 0, loading_until: None, cooldown_until: None,
-            pending_launch_accepted: false, pending_launch_was_cold: false,
+            target, missed_checks: 0,
+            loading_until: if launch_pending {
+                Some(Instant::now() + Duration::from_secs(loading_timeout_seconds))
+            } else { None },
+            cooldown_until: None,
+            pending_launch_accepted: launch_pending,
+            pending_launch_was_cold: initial.map(|launch| launch.was_cold).unwrap_or(false),
         }
     }).collect();
 
