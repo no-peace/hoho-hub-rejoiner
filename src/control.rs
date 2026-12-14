@@ -36,20 +36,23 @@ impl ControlServer {
         if token_path.exists() { fs::remove_file(&token_path)?; }
 
         let token = create_token()?;
-        let mut token_file = OpenOptions::new().write(true).create_new(true).open(&token_path)?;
-        token_file.write_all(token.as_bytes())?;
-        token_file.sync_all()?;
-        fs::set_permissions(&token_path, fs::Permissions::from_mode(0o600))?;
-
-        let listener = match UnixListener::bind(&socket_path) {
-            Ok(value) => value,
-            Err(error) => {
-                let _ = fs::remove_file(&token_path);
-                return Err(error).context("Could not create the local control socket");
-            }
-        };
-        fs::set_permissions(&socket_path, fs::Permissions::from_mode(0o600))?;
-        listener.set_nonblocking(true)?;
+        // Binding the socket first makes concurrent starts mutually exclusive.
+        let listener = UnixListener::bind(&socket_path)
+            .context("Could not create the local control socket; another instance may be starting")?;
+        let token_result = (|| -> Result<()> {
+            let mut token_file = OpenOptions::new().write(true).create_new(true).open(&token_path)?;
+            token_file.write_all(token.as_bytes())?;
+            token_file.sync_all()?;
+            fs::set_permissions(&token_path, fs::Permissions::from_mode(0o600))?;
+            fs::set_permissions(&socket_path, fs::Permissions::from_mode(0o600))?;
+            listener.set_nonblocking(true)?;
+            Ok(())
+        })();
+        if let Err(error) = token_result {
+            let _ = fs::remove_file(&socket_path);
+            let _ = fs::remove_file(&token_path);
+            return Err(error).context("Could not secure the local monitor control channel");
+        }
 
         let expected = token.into_bytes();
         thread::spawn(move || {
