@@ -10,19 +10,40 @@ pub trait DeviceBackend: Send + Sync {
     fn launch(&self, target: &TargetConfig) -> Result<()>;
 
     /// True only when force-stop was issued with verified root; false means skipped.
-    fn force_stop(&self, _package: &str) -> Result<bool> { Ok(false) }
+    fn force_stop(&self, _package: &str) -> Result<bool> {
+        Ok(false)
+    }
 
     fn running_packages(&self, packages: &[String]) -> HashSet<String> {
-        packages.iter().filter(|package| self.is_process_running(package).unwrap_or(false)).cloned().collect()
+        packages
+            .iter()
+            .filter(|package| self.is_process_running(package).unwrap_or(false))
+            .cloned()
+            .collect()
     }
 }
 
 /// Android-local backend. Existing Termux command behavior remains in platform.rs.
 pub struct LocalBackend;
+
 impl DeviceBackend for LocalBackend {
-    fn name(&self) -> &'static str { "local Android" }
-    fn is_package_installed(&self, package: &str) -> Result<bool> { Ok(platform::is_package_installed(package)) }
-    fn is_process_running(&self, package: &str) -> Result<bool> { Ok(platform::is_process_running(package)) }
-    fn launch(&self, target: &TargetConfig) -> Result<()> { platform::launch_target(target) }
-    fn running_packages(&self, packages: &[String]) -> HashSet<String> { platform::running_packages(packages) }
+    fn name(&self) -> &'static str {
+        "local Android"
+    }
+
+    fn is_package_installed(&self, package: &str) -> Result<bool> {
+        Ok(platform::is_package_installed(package))
+    }
+
+    fn is_process_running(&self, package: &str) -> Result<bool> {
+        Ok(platform::is_process_running(package))
+    }
+
+    fn launch(&self, target: &TargetConfig) -> Result<()> {
+        platform::launch_target(target)
+    }
+
+    fn running_packages(&self, packages: &[String]) -> HashSet<String> {
+        platform::running_packages(packages)
+    }
 }
