@@ -18,7 +18,7 @@ There are **three separate surfaces**:
 |---------|--------|-----|
 | **Rust CLI on Termux** (`rejoiner`) | Implemented baseline v0.1.0 | Process monitor + launch intent recovery |
 | **Android APK** | Separate product ~0.6.0 | Accessibility UI detect + optional root force-stop |
-| **Windows + MuMu controller** | Scaffold only | Host-side multi-instance emulator orchestration |
+| **Windows + ADB host monitor** | Sprint 1 implementation written; verification pending | One selected ADB device monitor; MuMu inventory endpoint parsing |
 
 **Hard truths (never violate in docs or code comments):**
 
@@ -50,13 +50,23 @@ There are **three separate surfaces**:
 - Start/Stop monitoring UI
 - **Do not expand the APK in the Windows/MuMu workstream** unless the task explicitly says so.
 
-### Windows today
-- Preliminary: `rejoiner mumu list|start|stop`
-- **Not** implemented: Windows `rejoiner start` monitoring, ADB adapter, profile↔VM mapping, multi-instance recovery
+### Windows / ADB today
+- Existing: `rejoiner mumu list|start|stop`.
+- Sprint 1 source now includes `rejoiner mumu endpoints`, `rejoiner adb list|connect`, and `rejoiner target device PROFILE [SERIAL]`.
+- `DeviceBackend`, `LocalBackend`, and `AdbBackend` route the existing monitor through local Android or a selected serial.
+- Windows foreground monitoring of an already-running ADB device is implemented in source; local Cargo verification and device smoke test are still pending.
+- **Not** implemented: automatic MuMu boot, profile-to-VM assignment UI, multi-instance monitor/control, Windows cross-session stop, or session-health detection.
 
 ---
 
 ## 3. Ordered work (do in this order)
+
+### Sprint 1 — Shared device backend (implementation written; verification pending)
+- `DeviceBackend` trait with package-installed, process-running, launch, optional force-stop.
+- `LocalBackend` delegates to the existing Termux platform implementation.
+- `AdbBackend` scopes Android commands to one serial, uses bounded command timeouts, and never prints raw launch output.
+- Minimal ADB list/connect and profile serial selection commands; MuMu inventory endpoint parsing.
+- Required local checks and one-device smoke test remain outstanding; do not claim Sprint 1 complete until they pass.
 
 ### Sprint A — Platform correctness (must be first)
 **Goal:** Windows never enters Android-only monitor code; Termux behavior unchanged.
