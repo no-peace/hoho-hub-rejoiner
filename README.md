@@ -46,8 +46,8 @@ The guided installer and upgrade/uninstall commands are being developed separate
 | `rejoiner status` | Show monitor and configured-target status |
 | `rejoiner status --json` | Print machine-readable status |
 | `rejoiner paths` | Show configuration, data, log, report, and runtime paths |
-| `rejoiner start` | Start foreground monitoring (monitoring engine is under development) |
-| `rejoiner stop` | Request a graceful stop from another Termux session (control channel is under development) |
+| `rejoiner start` | Start foreground process monitoring. Press Ctrl+C to stop |
+| `rejoiner stop` | Request a graceful stop from another Termux session (control channel is not yet available) |
 
 ## Configuration
 
@@ -84,7 +84,7 @@ The report does not include target access codes or private server links. Root ac
 - Process presence alone does not prove that a Roblox session is connected.
 - Disconnect/kick-screen detection must be validated using an actual UI observation capability before it can be considered reliable.
 - Foreground operation is the default; Ctrl+C is the normal stop method.
-- The monitoring engine, cross-session control, accessibility bridge, notifications, and managed installer are being implemented in stages.
+- The current monitor detects whether the configured Android app process exists and can request a cold launch when it is absent. It does not yet detect disconnect or kick overlays while Roblox remains open. Cross-session control, accessibility observation, notifications, and the managed installer are being implemented in stages.
 
 ## Development
 
