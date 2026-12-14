@@ -109,7 +109,7 @@ alias_setup() {
         alias_name="$candidate"
         conflict=""
 
-        case " if then else elif fi for while until do done case esac select function time coproc in " in
+        case " if then else elif fi for while until do done case esac select function time coproc in and begin break builtin command continue end exec exit not or read return set source status switch test " in
             *" $alias_name "*) conflict="reserved shell keyword" ;;
         esac
         if [[ -z "$conflict" ]]; then
