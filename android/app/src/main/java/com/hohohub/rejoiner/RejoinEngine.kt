@@ -70,6 +70,7 @@ object RejoinEngine {
 
                 conn = safeUrl.openConnection() as HttpURLConnection
                 conn.requestMethod = "POST"
+                conn.instanceFollowRedirects = false
                 conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
                 conn.connectTimeout = 5000
                 conn.readTimeout = 5000
