@@ -40,7 +40,7 @@ rejoiner validate
 rejoiner start
 ```
 
-Monitoring runs in the foreground. Press Ctrl+C to stop. From a second Termux session, `rejoiner stop` sends an authenticated shutdown request.
+After setup, `rejoiner start` opens the saved-profile picker. Choose the public or private game profile you want Rejoiner to launch and monitor. Use `rejoiner start --target "Profile name"` to skip the picker, or `rejoiner start --all` to monitor every enabled profile. Monitoring runs in the foreground. Press Ctrl+C to stop. From a second Termux session, `rejoiner stop` sends an authenticated shutdown request.
 
 ## Optional shell alias
 

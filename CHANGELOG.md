@@ -7,9 +7,13 @@ This project follows Semantic Versioning. The 0.x series is under active develop
 ## [0.1.0] - Unreleased
 
 ### Added
+- Added an interactive saved-game profile picker to `rejoiner start`, with direct `--target` selection and explicit `--all` mode. Selecting one profile sends its saved destination to Android before monitoring begins, and the monitor waits for that initial launch rather than immediately duplicating it.
+- Added guided public Place ID/public game URL, private/share-link, and private access-code profile setup; public game URLs are normalized to Place IDs. Multiple profiles may share one Roblox app package.
+- Made setup preserve existing profiles by default, with explicit replace confirmation, recommended defaults, and optional advanced settings.
+- Added destination-type labels to profile listings while keeping private URLs and access codes redacted. The `--all` mode rejects duplicate enabled package IDs to prevent duplicate monitoring of one process.
 - Established the Rust command-line application and the `rejoiner` executable.
-- Added versioned multi-target configuration and a guided setup wizard with hidden entry for private values.
-- Added strict validation for Android package identifiers, duplicate targets, Place IDs, supported Roblox links, Discord webhook URLs, polling intervals, and recovery limits.
+- Added versioned multi-profile configuration and a guided setup wizard with hidden entry for private values.
+- Added strict validation for Android package identifiers, duplicate profile names, Place IDs, supported Roblox links, Discord webhook URLs, polling intervals, and recovery limits.
 - Added Termux/device diagnostics, installed-package discovery, optional explicit root checks, and timestamped redacted JSON reports.
 - Added foreground process monitoring, repeated absence checks, launch verification, cooldowns, exponential backoff, and bounded failure handling.
 - Added authenticated cross-session shutdown and single-instance enforcement using a private Unix socket and per-run token.
@@ -22,7 +26,7 @@ This project follows Semantic Versioning. The 0.x series is under active develop
 ### Limitations
 - The monitor currently detects Android process presence only; it cannot detect a disconnect or kick overlay while Roblox remains open.
 - A launch request accepted by Android is not proof of a successful Roblox server join.
-- The optional Android accessibility bridge and device-level verification remain outstanding.
+- The Android APK's AccessibilityService is implemented as a separate component; a CLI-to-APK state bridge is not integrated, and real-device verification remains outstanding.
 - The release is not marked stable until local Rust checks and real-device Termux verification are completed.
 - No CI workflows are used or triggered.
 

@@ -20,7 +20,12 @@ struct Runtime {
     pending_launch_accepted: bool, pending_launch_was_cold: bool,
 }
 
-pub fn run(config: AppConfig, paths: &AppPaths) -> Result<()> {
+pub struct InitialLaunch {
+    pub package: String,
+    pub was_cold: bool,
+}
+
+pub fn run(config: AppConfig, paths: &AppPaths, initial_target: Option<TargetConfig>) -> Result<()> {
     paths.ensure_directories()?;
     let mut webhook = WebhookClient::new(config.global.webhook_url.clone(), Duration::from_secs(4));
     let running = Arc::new(AtomicBool::new(true));
@@ -32,14 +37,42 @@ pub fn run(config: AppConfig, paths: &AppPaths) -> Result<()> {
         monitor_thread.unpark();
     })
         .context("Could not install Ctrl+C handler")?;
+    // Acquire the single-instance control lock before launching the selected
+    // experience. Otherwise a second invocation could launch Roblox and only
+    // then discover that another monitor already owns the session.
+    let initial_launch = if let Some(target) = initial_target {
+        if !platform::is_package_installed(&target.package) {
+            anyhow::bail!("Roblox package '{}' is not installed or cannot be queried. Run 'rejoiner doctor' to inspect detected packages.", target.package);
+        }
+        let was_running = platform::is_process_running(&target.package);
+        ui::info(&format!("Opening saved experience '{}'...", target.name));
+        platform::launch_target(&target)?;
+        ui::success("Android accepted the selected experience launch request. This does not prove that a server join succeeded.");
+        Some(InitialLaunch {
+            package: target.package.clone(),
+            was_cold: !was_running,
+        })
+    } else {
+        None
+    };
+
+    let loading_timeout_seconds = config.global.loading_timeout_seconds;
     let mut targets: Vec<Runtime> = config.targets.into_iter().map(|target| {
         let enabled = target.enabled;
+        let initial = initial_launch.as_ref()
+            .filter(|launch| launch.package.as_str() == target.package.as_str());
+        let launch_pending = initial.is_some();
         Runtime {
             state: TargetStatus { name: target.name.clone(), package: target.package.clone(),
-                enabled, state: if enabled { "starting" } else { "disabled" }.into(),
+                enabled, state: if !enabled { "disabled" } else if launch_pending { "launching" } else { "starting" }.into(),
                 launches_started: 0, consecutive_failures: 0, last_error: String::new() },
-            target, missed_checks: 0, loading_until: None, cooldown_until: None,
-            pending_launch_accepted: false, pending_launch_was_cold: false,
+            target, missed_checks: 0,
+            loading_until: if launch_pending {
+                Some(Instant::now() + Duration::from_secs(loading_timeout_seconds))
+            } else { None },
+            cooldown_until: None,
+            pending_launch_accepted: launch_pending,
+            pending_launch_was_cold: initial.map(|launch| launch.was_cold).unwrap_or(false),
         }
     }).collect();
 

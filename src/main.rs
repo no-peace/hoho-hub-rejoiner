@@ -29,15 +29,15 @@ enum ConfigCommands {
 }
 #[derive(Debug, Subcommand)]
 enum TargetCommands {
-    /// List configured targets without displaying private values.
+    /// List saved game profiles without displaying private values.
     List,
-    /// Add a target using hidden prompts for private values.
+    /// Add a game profile through guided prompts with hidden private values.
     Add,
-    /// Remove a target by its name or package identifier.
+    /// Remove a saved profile by its name or unambiguous package identifier.
     Remove { name: String },
-    /// Enable a configured target.
+    /// Enable a saved game profile.
     Enable { name: String },
-    /// Disable a configured target.
+    /// Disable a saved game profile.
     Disable { name: String },
 }
 #[derive(Debug, Subcommand)]
@@ -46,7 +46,7 @@ enum Commands {
     Doctor { /// Explicitly request a root availability check from the root manager.
         #[arg(long)] check_root: bool
     },
-    /// Create or edit the target configuration.
+    /// Run guided setup for saved game profiles.
     Setup,
     /// Validate the saved configuration.
     Validate,
@@ -56,8 +56,15 @@ enum Commands {
     Status { /// Print stable machine-readable JSON.
         #[arg(long)] json: bool
     },
-    /// Start foreground monitoring. Press Ctrl+C to stop.
-    Start,
+    /// Choose a saved game profile and start monitoring it. Use --all to monitor every enabled profile.
+    Start {
+        /// Start one profile directly by its friendly name or Android package.
+        #[arg(long, conflicts_with = "all")]
+        target: Option<String>,
+        /// Skip the profile picker and monitor every enabled profile.
+        #[arg(long)]
+        all: bool,
+    },
     /// Stop the active monitor and start it again in the foreground.
     Restart,
     /// Request a graceful stop from another Termux session.
@@ -68,7 +75,7 @@ enum Commands {
     Update,
     /// Print the most recent monitor log entries.
     Logs { #[arg(long, default_value_t = 100)] lines: usize },
-    /// Manage configured Roblox targets.
+    /// Manage saved Roblox game profiles.
     Target { #[command(subcommand)] command: TargetCommands },
     /// Print application and configuration paths.
     Paths,
@@ -91,7 +98,7 @@ fn run() -> Result<()> {
             ConfigCommands::Show => show_config(&paths),
         },
         Commands::Status { json } => show_status(&paths, json),
-        Commands::Start => start_monitor(&paths),
+        Commands::Start { target, all } => start_monitor(&paths, target.as_deref(), all),
         Commands::Restart => restart_monitor(&paths),
         Commands::Stop => {
             control::request_stop(&paths)?;
@@ -145,10 +152,11 @@ fn show_status(paths: &AppPaths, json: bool) -> Result<()> {
     }
     match config {
         Some(value) => {
-            ui::success(&format!("Configuration valid · {} target(s)", value.targets.len()));
+            ui::success(&format!("Configuration valid · {} profile(s)", value.targets.len()));
             for target in value.targets {
                 let runtime = snapshot_targets.and_then(|items| items.iter().find(|item|
                     item.get("package").and_then(serde_json::Value::as_str) == Some(target.package.as_str())
+                        && item.get("name").and_then(serde_json::Value::as_str) == Some(target.name.as_str())
                 ));
                 let state = runtime.and_then(|item| item.get("state")).and_then(serde_json::Value::as_str).unwrap_or("not observed");
                 let launches = runtime.and_then(|item| item.get("launches_started")).and_then(serde_json::Value::as_u64).unwrap_or(0);
@@ -161,7 +169,7 @@ fn show_status(paths: &AppPaths, json: bool) -> Result<()> {
         }
         None => {
             ui::warning("No valid configuration found.");
-            println!("  Run rejoiner setup to configure Roblox targets.");
+            println!("  Run rejoiner setup to save game profiles.");
         }
     }
     println!();
@@ -176,11 +184,10 @@ fn test_target(paths: &AppPaths, query: &str) -> Result<()> {
         anyhow::bail!("Manual launch tests must be run inside Termux on Android.");
     }
     let config = AppConfig::load(&paths.config_file)?;
-    let target = config.targets.iter().find(|item|
-        item.name.eq_ignore_ascii_case(query) || item.package.eq_ignore_ascii_case(query)
-    ).ok_or_else(|| anyhow::anyhow!("No configured target matches '{}'.", query))?;
+    let target_index = find_target_index(&config, query)?;
+    let target = &config.targets[target_index];
     if !target.enabled {
-        anyhow::bail!("Target '{}' is disabled. Enable it in your configuration first.", target.name);
+        anyhow::bail!("Profile '{}' is disabled. Enable it in your configuration first.", target.name);
     }
     if !platform::is_package_installed(&target.package) {
         anyhow::bail!("The configured Android package is not installed or cannot be queried.");
@@ -213,18 +220,23 @@ fn manage_target(paths: &AppPaths, command: TargetCommands) -> Result<()> {
         TargetCommands::Add => config::run_add_target(paths),
         TargetCommands::List => {
             let config = AppConfig::load(&paths.config_file)?;
-            println!("{:<22} {:<36} {}", "NAME", "PACKAGE", "STATE");
+            println!("{:<22} {:<36} {:<30} {}", "PROFILE", "PACKAGE", "DESTINATION", "STATE");
             for target in config.targets {
-                println!("{:<22} {:<36} {}", target.name, target.package,
+                let destination = if !target.private_link.is_empty() {
+                    "private/share link (hidden)"
+                } else if !target.access_code.is_empty() || !target.job_id.is_empty() {
+                    "private server credentials"
+                } else {
+                    "public Place ID"
+                };
+                println!("{:<22} {:<36} {:<30} {}", target.name, target.package, destination,
                     if target.enabled { "enabled" } else { "disabled" });
             }
             Ok(())
         }
         TargetCommands::Remove { name } => {
             let mut config = AppConfig::load(&paths.config_file)?;
-            let Some(index) = config.targets.iter().position(|target|
-                target.name.eq_ignore_ascii_case(&name) || target.package.eq_ignore_ascii_case(&name)
-            ) else { anyhow::bail!("No configured target matches '{}'.", name); };
+            let index = find_target_index(&config, &name)?;
             let label = config.targets[index].name.clone();
             if prompt_confirmation(&format!("Type REMOVE to delete target '{}': ", label))? != "REMOVE" {
                 ui::info("Target removal cancelled.");
@@ -238,12 +250,37 @@ fn manage_target(paths: &AppPaths, command: TargetCommands) -> Result<()> {
             }
             config.validate()?;
             config.save(&paths.config_file)?;
-            ui::success(&format!("Removed target '{}'.", label));
+            ui::success(&format!("Removed profile '{}'.", label));
             Ok(())
         }
         TargetCommands::Enable { name } => set_target_enabled(paths, &name, true),
         TargetCommands::Disable { name } => set_target_enabled(paths, &name, false)
     }
+}
+
+fn validate_all_profiles(config: &AppConfig) -> Result<()> {
+    let mut packages = std::collections::HashSet::new();
+    for target in config.targets.iter().filter(|target| target.enabled) {
+        if !packages.insert(target.package.to_ascii_lowercase()) {
+            anyhow::bail!("'rejoiner start --all' cannot monitor multiple profiles that use the same Roblox app package. Choose one profile with 'rejoiner start' or 'rejoiner start --target NAME'.");
+        }
+    }
+    Ok(())
+}
+
+fn find_target_index(config: &AppConfig, query: &str) -> Result<usize> {
+    if let Some(index) = config.targets.iter().position(|target| target.name.eq_ignore_ascii_case(query)) {
+        return Ok(index);
+    }
+    let mut matches = config.targets.iter().enumerate()
+        .filter(|(_, target)| target.package.eq_ignore_ascii_case(query));
+    let Some((index, _)) = matches.next() else {
+        anyhow::bail!("No saved profile matches '{}'. Run 'rejoiner target list' to see profile names.", query);
+    };
+    if matches.next().is_some() {
+        anyhow::bail!("More than one saved profile uses package '{}'. Use a unique profile name instead.", query);
+    }
+    Ok(index)
 }
 
 fn prompt_confirmation(label: &str) -> Result<String> {
@@ -257,14 +294,12 @@ fn prompt_confirmation(label: &str) -> Result<String> {
 
 fn set_target_enabled(paths: &AppPaths, name: &str, enabled: bool) -> Result<()> {
     let mut config = AppConfig::load(&paths.config_file)?;
-    let target = config.targets.iter_mut().find(|target|
-        target.name.eq_ignore_ascii_case(name) || target.package.eq_ignore_ascii_case(name)
-    ).ok_or_else(|| anyhow::anyhow!("No configured target matches '{}'.", name))?;
-    target.enabled = enabled;
-    let label = target.name.clone();
+    let index = find_target_index(&config, name)?;
+    config.targets[index].enabled = enabled;
+    let label = config.targets[index].name.clone();
     config.validate()?;
     config.save(&paths.config_file)?;
-    ui::success(&format!("Target '{}' {}.", label, if enabled { "enabled" } else { "disabled" }));
+    ui::success(&format!("Profile '{}' {}.", label, if enabled { "enabled" } else { "disabled" }));
     Ok(())
 }
 
@@ -288,20 +323,95 @@ fn show_config(paths: &AppPaths) -> Result<()> {
     println!("Maximum consecutive fails  {}", config.global.max_consecutive_failures);
     println!("Backoff multiplier         {:.2}", config.global.backoff_multiplier);
     println!("Discord notifications      {}", if config.global.webhook_url.is_empty() { "disabled" } else { "configured" });
-    println!("Targets                    {}", config.targets.len());
+    println!("Profiles                   {}", config.targets.len());
     for target in config.targets {
         println!("  - {} · {} · {}", target.name, target.package, if target.enabled { "enabled" } else { "disabled" });
     }
     Ok(())
 }
 
-fn start_monitor(paths: &AppPaths) -> Result<()> {
+fn start_monitor(paths: &AppPaths, requested_target: Option<&str>, all: bool) -> Result<()> {
     if !platform::is_termux() {
         anyhow::bail!("Hoho Rejoiner must be started inside Termux on Android. Run rejoiner doctor for diagnostics.");
     }
-    let config = AppConfig::load(&paths.config_file)?;
+    let mut config = AppConfig::load(&paths.config_file)?;
     config.validate()?;
-    monitor::run(config, paths)
+
+    let selected = if let Some(query) = requested_target {
+        let target = &config.targets[find_target_index(&config, query)?];
+        if !target.enabled {
+            anyhow::bail!("Profile '{}' is disabled. Enable it with: rejoiner target enable \"{}\"", target.name, target.name);
+        }
+        Some(target.clone())
+    } else if all {
+        validate_all_profiles(&config)?;
+        None
+    } else {
+        match select_profile(&config)? {
+            Some(target) => Some(target),
+            None => return Ok(()),
+        }
+    };
+
+    if let Some(target) = &selected {
+        config.targets = vec![target.clone()];
+    }
+
+    monitor::run(config, paths, selected)
+}
+
+fn select_profile(config: &AppConfig) -> Result<Option<crate::config::TargetConfig>> {
+    use std::io::{IsTerminal, Write};
+    if !std::io::stdin().is_terminal() {
+        anyhow::bail!("The profile menu needs an interactive terminal. Use 'rejoiner start --target NAME' or 'rejoiner start --all'.");
+    }
+
+    println!();
+    ui::header("Choose a game profile", env!("CARGO_PKG_VERSION"));
+    println!("  Select the Roblox experience you want Rejoiner to launch and monitor.");
+    println!("  Private links and access codes are never displayed here.");
+    println!();
+
+    for (index, target) in config.targets.iter().enumerate() {
+        let kind = if !target.private_link.is_empty() {
+            "Private/share link · saved (hidden)".to_owned()
+        } else if !target.access_code.is_empty() || !target.job_id.is_empty() {
+            format!("Private server · Place ID {} · credentials saved", target.place_id)
+        } else {
+            format!("Public experience · Place ID {}", target.place_id)
+        };
+        let state = if target.enabled { "enabled" } else { "disabled" };
+        println!("  {:>2}. {:<24} {} · {}", index + 1, target.name, kind, state);
+    }
+    println!("   0. Cancel");
+    println!();
+
+    loop {
+        print!("Choose a profile [0-{}]: ", config.targets.len());
+        std::io::stdout().flush()?;
+        let mut input = String::new();
+        if std::io::stdin().read_line(&mut input)? == 0 {
+            anyhow::bail!("No selection received; start cancelled.");
+        }
+        let choice = input.trim().parse::<usize>();
+        match choice {
+            Ok(0) => {
+                ui::info("Start cancelled.");
+                return Ok(None);
+            },
+            Ok(index) if (1..=config.targets.len()).contains(&index) => {
+                let target = &config.targets[index - 1];
+                if !target.enabled {
+                    ui::warning(&format!("'{}' is disabled. Enable it with: rejoiner target enable \"{}\"", target.name, target.name));
+                    continue;
+                }
+                println!();
+                ui::success(&format!("Selected '{}' · {}", target.name, target.package));
+                return Ok(Some(target.clone()));
+            }
+            _ => ui::warning("Enter one of the listed profile numbers, or 0 to cancel."),
+        }
+    }
 }
 
 fn restart_monitor(paths: &AppPaths) -> Result<()> {
@@ -318,7 +428,7 @@ fn restart_monitor(paths: &AppPaths) -> Result<()> {
             anyhow::bail!("The active monitor did not stop within 25 seconds. Use Ctrl+C in its session and retry.");
         }
     }
-    start_monitor(paths)
+    start_monitor(paths, None, false)
 }
 
 fn format_uptime(seconds: u64) -> String {
@@ -326,4 +436,56 @@ fn format_uptime(seconds: u64) -> String {
     let minutes = (seconds % 3600) / 60;
     let remaining = seconds % 60;
     format!("{hours:02}h {minutes:02}m {remaining:02}s")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::TargetConfig;
+
+    fn profiles() -> AppConfig {
+        AppConfig {
+            targets: vec![
+                TargetConfig {
+                    name: "Public".into(),
+                    package: "com.roblox.client".into(),
+                    place_id: "123".into(),
+                    ..TargetConfig::default()
+                },
+                TargetConfig {
+                    name: "Private".into(),
+                    package: "com.roblox.client".into(),
+                    private_link: "https://www.roblox.com/share?code=secret".into(),
+                    ..TargetConfig::default()
+                },
+            ],
+            ..AppConfig::default()
+        }
+    }
+
+    #[test]
+    fn profile_name_resolves_when_multiple_profiles_share_a_package() {
+        let config = profiles();
+        assert_eq!(find_target_index(&config, "Private").unwrap(), 1);
+    }
+
+    #[test]
+    fn package_lookup_is_rejected_when_ambiguous() {
+        let config = profiles();
+        assert!(find_target_index(&config, "com.roblox.client")
+            .unwrap_err().to_string().contains("More than one saved profile"));
+    }
+
+    #[test]
+    fn all_mode_rejects_duplicate_enabled_packages() {
+        let config = profiles();
+        assert!(validate_all_profiles(&config).is_err());
+    }
+
+    #[test]
+    fn all_mode_accepts_distinct_enabled_packages() {
+        let mut config = profiles();
+        config.targets[1].package = "com.roblox.alternate".into();
+        assert!(validate_all_profiles(&config).is_ok());
+    }
 }
