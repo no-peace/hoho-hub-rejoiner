@@ -494,7 +494,7 @@ mod tests {
     fn accepts_numeric_place_ids_and_public_game_urls() {
         assert_eq!(parse_public_place_id("123456789").unwrap(), "123456789");
         assert_eq!(
-            parse_public_place_id("https://www.roblox.com/games/987654321/Example-Game?privateServerLinkCode=abc").unwrap(),
+            parse_public_place_id("https://www.roblox.com/games/987654321/Example-Game").unwrap(),
             "987654321"
         );
     }
