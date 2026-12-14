@@ -24,6 +24,11 @@ impl AppPaths {
     pub fn ensure_directories(&self) -> Result<()> {
         for directory in [&self.config_dir, &self.data_dir, &self.log_dir, &self.report_dir, &self.runtime_dir] {
             std::fs::create_dir_all(directory).with_context(|| format!("Could not create {}", directory.display()))?;
+            #[cfg(unix)] {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(directory, std::fs::Permissions::from_mode(0o700))
+                    .with_context(|| format!("Could not secure {}", directory.display()))?;
+            }
         }
         Ok(())
     }
