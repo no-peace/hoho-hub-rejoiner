@@ -341,7 +341,10 @@ fn start_monitor(paths: &AppPaths, requested_target: Option<&str>, all: bool) ->
         }
         None
     } else {
-        Some(select_profile(&config)?)
+        match select_profile(&config)? {
+            Some(target) => Some(target),
+            None => return Ok(()),
+        }
     };
 
     let mut initial_launch = None;
@@ -363,7 +366,7 @@ fn start_monitor(paths: &AppPaths, requested_target: Option<&str>, all: bool) ->
     monitor::run(config, paths, initial_launch)
 }
 
-fn select_profile(config: &AppConfig) -> Result<crate::config::TargetConfig> {
+fn select_profile(config: &AppConfig) -> Result<Option<crate::config::TargetConfig>> {
     use std::io::{IsTerminal, Write};
     if !std::io::stdin().is_terminal() {
         anyhow::bail!("The profile menu needs an interactive terminal. Use 'rejoiner start --target NAME' or 'rejoiner start --all'.");
@@ -398,7 +401,10 @@ fn select_profile(config: &AppConfig) -> Result<crate::config::TargetConfig> {
         }
         let choice = input.trim().parse::<usize>();
         match choice {
-            Ok(0) => anyhow::bail!("Start cancelled."),
+            Ok(0) => {
+                ui::info("Start cancelled.");
+                return Ok(None);
+            },
             Ok(index) if (1..=config.targets.len()).contains(&index) => {
                 let target = &config.targets[index - 1];
                 if !target.enabled {
@@ -407,7 +413,7 @@ fn select_profile(config: &AppConfig) -> Result<crate::config::TargetConfig> {
                 }
                 println!();
                 ui::success(&format!("Selected '{}' · {}", target.name, target.package));
-                return Ok(target.clone());
+                return Ok(Some(target.clone()));
             }
             _ => ui::warning("Enter one of the listed profile numbers, or 0 to cancel."),
         }
