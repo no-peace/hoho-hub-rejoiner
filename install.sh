@@ -176,6 +176,18 @@ alias_setup() {
 
 alias_setup
 printf '\n'
+CONFIG_FILE="$HOME/.config/hoho-rejoiner/config.json"
+if [[ ! -f "$CONFIG_FILE" ]]; then
+    if confirm "Run the first-time configuration wizard now?"; then
+        if "$APP_BIN" setup; then
+            ok "Initial configuration is ready."
+        else
+            warn "Setup was not completed. Run 'rejoiner setup' when you are ready."
+        fi
+    else
+        info "Run 'rejoiner setup' when you are ready to configure targets."
+    fi
+fi
 ok "Installation complete."
 printf 'Next: rejoiner doctor\n'
 printf 'Then: rejoiner setup\n'
