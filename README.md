@@ -48,7 +48,7 @@ The installer:
 
 No upstream `rustup` installer is used. The installer uses Termux's packaged Rust toolchain.
 
-The installer may offer optional shell alias setup. It never edits shell startup files without your confirmation. It checks known command and alias conflicts, backs up the file, and edits only its own managed block.
+The installer runs initial device diagnostics, then offers first-time configuration if no configuration exists. It may also offer optional shell alias setup. It never edits shell startup files without your confirmation. It checks known command and alias conflicts, backs up the file, and edits only its own managed block.
 
 To upgrade, run `bash install.sh` again from the repository checkout. The installer builds and verifies the new binary before replacing the current one.
 
