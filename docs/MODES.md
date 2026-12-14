@@ -20,7 +20,7 @@ Hoho Rejoiner targets Android devices through two independent components: the An
 - Optional aliases are user-configured. The installer checks common command and startup-file conflicts, backs up edited files, and modifies only its managed block.
 - `rejoiner start` opens a numbered profile picker and runs the selected saved game profile in the foreground.
 - The picker lists public Place ID profiles (including the numeric ID), private/share-link profiles, and private-server credential profiles without printing secret URLs or access codes. After selection, Rejoiner sends the saved destination to Android before starting process monitoring. Disabled profiles remain visible but cannot be selected until enabled.
-- `rejoiner start --target NAME` selects one profile directly; `rejoiner start --all` monitors all enabled profiles.
+- `rejoiner start --target NAME` selects one profile directly; `rejoiner start --all` monitors all enabled profiles with distinct package IDs. The `--all` option rejects duplicate enabled package IDs because process state cannot distinguish multiple destinations for one Roblox process.
 - `rejoiner restart` requests a graceful stop and starts a new foreground monitor.
 - `rejoiner config show` displays effective settings with private values redacted.
 - `rejoiner config validate` validates the saved configuration.
