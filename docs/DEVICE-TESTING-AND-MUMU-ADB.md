@@ -502,3 +502,30 @@ When extending this record:
 - Record the actual serial returned by `adb devices`; do not turn one observed serial into a hard-coded assumption.
 - Update this document and the engineering plan when implementation status changes.
 - Do not claim multi-instance support until the isolation and restart tests in section 11 pass.
+
+
+## 7B. Roblox process and targeted force-stop test on both instances (2026-12-15)
+
+After opening Roblox in both MuMu instances, the user ran:
+
+```powershell
+& $ADB -s 127.0.0.1:16384 shell "pidof com.roblox.client"
+& $ADB -s 127.0.0.1:16416 shell "pidof com.roblox.client"
+```
+
+Observed process IDs:
+
+| MuMu VM index | ADB serial | Roblox PID |
+|---|---|---:|
+| 0 | `127.0.0.1:16384` | `2802` |
+| 1 | `127.0.0.1:16416` | `2419` |
+
+The user then ran a force-stop scoped to VM 0:
+
+```powershell
+& $ADB -s 127.0.0.1:16384 shell am force-stop com.roblox.client
+```
+
+The user reported that Roblox closed in the targeted instance, but the other Roblox session was also kicked. Both emulator instances were signed into the **same Roblox account**. Roblox account-session enforcement is therefore a confounding factor: the ADB command was explicitly scoped to VM 0, but the observed account kick prevents this test from proving independent Roblox session isolation.
+
+**Conclusion:** separate ADB targeting and process discovery are verified. Independent Roblox session behavior is **not yet verified**. Repeat the force-stop/launch test later with a different Roblox account in each instance. Do not mark the isolation requirement complete until that test succeeds.
