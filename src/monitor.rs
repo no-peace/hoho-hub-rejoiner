@@ -117,12 +117,19 @@ pub fn run(config: AppConfig, paths: &AppPaths) -> Result<()> {
                 if now < deadline { runtime.state.state = "cooldown".into(); continue; }
                 runtime.cooldown_until = None;
             }
+            let previous_state = runtime.state.state.clone();
             runtime.missed_checks = runtime.missed_checks.saturating_add(1);
             runtime.state.state = "suspect".into();
             if runtime.missed_checks < required_absence_checks(&config.global.strictness) { continue; }
             if runtime.state.consecutive_failures >= config.global.max_consecutive_failures {
                 runtime.state.state = "paused".into();
                 runtime.state.last_error = "Recovery paused after reaching the consecutive failure limit".into();
+                if previous_state != "paused" {
+                    let detail = format!("{} ({}) reached the configured consecutive failure limit and is paused.",
+                        runtime.target.name, runtime.target.package);
+                    let _ = webhook.notify("Recovery paused", &detail, &format!("paused:{}", runtime.target.package));
+                    let _ = append_event(paths, &format!("{}: recovery paused after consecutive failures", runtime.target.name));
+                }
                 continue;
             }
 
@@ -149,6 +156,7 @@ pub fn run(config: AppConfig, paths: &AppPaths) -> Result<()> {
                 }
                 Err(error) => {
                     runtime.state.consecutive_failures = runtime.state.consecutive_failures.saturating_add(1);
+                    runtime.missed_checks = 0;
                     runtime.state.last_error = format!("{error:#}");
                     runtime.state.state = "cooldown".into();
                     runtime.cooldown_until = Some(Instant::now() + retry_delay(&config.global, runtime.state.consecutive_failures));
