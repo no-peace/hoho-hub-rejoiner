@@ -5,24 +5,24 @@ pub fn is_termux() -> bool {
 }
 
 use anyhow::{bail, Context, Result};
-use std::process::Command;
-use crate::config::TargetConfig;
+use std::time::Duration;
+use crate::{command, config::TargetConfig};
 
 pub fn is_package_installed(package: &str) -> bool {
     if !valid_package(package) { return false; }
-    Command::new("pm").args(["path", package]).output()
-        .map(|output| output.status.success() && String::from_utf8_lossy(&output.stdout).contains("package:"))
+    command::run("pm", &["path", package], Duration::from_secs(5))
+        .map(|output| output.success() && output.stdout.contains("package:"))
         .unwrap_or(false)
 }
 
 pub fn is_process_running(package: &str) -> bool {
     if !valid_package(package) { return false; }
-    if let Ok(output) = Command::new("pidof").arg(package).output() {
-        if output.status.success() && !String::from_utf8_lossy(&output.stdout).trim().is_empty() { return true; }
+    if let Ok(output) = command::run("pidof", &[package], Duration::from_secs(3)) {
+        if output.success() && !output.stdout.trim().is_empty() { return true; }
     }
-    let Ok(output) = Command::new("ps").arg("-A").output() else { return false; };
-    if !output.status.success() { return false; }
-    String::from_utf8_lossy(&output.stdout).lines().skip(1).any(|line| {
+    let Ok(output) = command::run("ps", &["-A"], Duration::from_secs(4)) else { return false; };
+    if !output.success() { return false; }
+    output.stdout.lines().skip(1).any(|line| {
         line.split_whitespace().any(|column| column == package || column.ends_with(&format!("/{package}")))
     })
 }
@@ -30,16 +30,10 @@ pub fn is_process_running(package: &str) -> bool {
 pub fn launch_target(target: &TargetConfig) -> Result<()> {
     if !valid_package(&target.package) { bail!("Invalid Android package identifier"); }
     let link = target_link(target)?;
-    let output = Command::new("am")
-        .args(["start", "-a", "android.intent.action.VIEW", "-d"])
-        .arg(&link)
-        .arg("-p")
-        .arg(&target.package)
-        .output()
-        .context("Could not execute Android Activity Manager (am)")?;
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    if !output.status.success() || format!("{stdout}{stderr}").to_ascii_lowercase().contains("error:") {
+    let output = command::run("am", &[
+        "start", "-a", "android.intent.action.VIEW", "-d", &link, "-p", &target.package,
+    ], Duration::from_secs(15)).context("Could not execute Android Activity Manager (am)")?;
+    if !output.success() || format!("{}{}", output.stdout, output.stderr).to_ascii_lowercase().contains("error:") {
         // Android may echo the full intent URI, including private-server access codes.
         // Never copy command output into logs or the status file.
         bail!("Android rejected the launch request (exit status {}).", output.status.code().unwrap_or(-1));
