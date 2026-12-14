@@ -76,3 +76,11 @@ The import validates the converted result before saving it. Unsupported fields a
 The webhook URL must use HTTPS and a supported Discord webhook host/path. Notifications are best-effort and do not stop monitoring when delivery fails. The client disables redirects, applies request timeouts, limits message sizes, suppresses duplicate events, and handles a bounded number of rate-limit/transient retries.
 
 The webhook URL is never included in operational logs or diagnostic reports.
+
+## MuMu multi-instance controller configuration (planned)
+
+The existing JSON configuration is for the Android/Termux monitor. Its game profiles describe Roblox destinations and Android package identifiers; they do not identify Windows MuMu instances. Do not add MuMu ADB ports, Windows executable paths, or per-instance controller settings to the Termux configuration until a host-side controller and separate configuration schema are implemented.
+
+The planned Windows-side setup must discover instances through MuMu's management CLI, display each discovered VM index/name/current ADB endpoint, let the user explicitly assign a game profile to an instance, and verify the selected endpoint before saving. ADB ports must be refreshed from MuMu rather than treated as permanent constants. The controller must not identify a cloned instance by IMEI or copied Android properties.
+
+This setup flow is **not implemented**. The current `rejoiner setup` only configures game profiles for the Termux runtime.
