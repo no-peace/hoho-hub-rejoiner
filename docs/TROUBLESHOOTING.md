@@ -13,6 +13,8 @@ rejoiner logs --lines 200
 
 The doctor report is written to the reports directory shown by `rejoiner paths`. It records device and Termux capabilities, not private target values.
 
+Use `rejoiner doctor --check-root` only when you explicitly want to request a root availability check from your root manager. Root is not required for normal monitoring.
+
 ## Common issues
 
 ### Termux was not detected
