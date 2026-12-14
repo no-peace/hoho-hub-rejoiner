@@ -21,7 +21,7 @@ cd hoho-hub-rejoiner
 bash install.sh
 ```
 
-The installer checks the environment and architecture, confirms the operation, installs build dependencies through `pkg`, fetches the selected Git ref, compiles a release executable, verifies its version output, and only then swaps the installed binary.
+The installer checks the environment and architecture, confirms the operation, installs build dependencies through `pkg`, fetches the selected Git ref, compiles a release executable, verifies its version output, and only then swaps the installed binary. If no configuration exists, it offers to launch the first-time setup wizard after installation.
 
 The default source ref is `main`. To install a different branch or tag:
 
