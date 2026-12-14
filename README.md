@@ -69,7 +69,6 @@ The report does not include target access codes or private server links. Root ac
 ## Product behavior
 
 - Any Roblox experience can be configured by its Place ID or supported Roblox link.
-- Anti-AFK behavior is not included.
 - Process presence alone does not prove that a Roblox session is connected.
 - Disconnect/kick-screen detection must be validated using an actual UI observation capability before it can be considered reliable.
 - Foreground operation is the default; Ctrl+C is the normal stop method.
