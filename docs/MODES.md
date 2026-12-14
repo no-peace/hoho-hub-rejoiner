@@ -23,9 +23,10 @@ Hoho Rejoiner targets Android devices. The Android APK and Rust Termux CLI are s
 - `rejoiner config validate` validates the saved configuration.
 - `rejoiner version` prints the installed version.
 - Ctrl+C is the normal stop method.
-- `rejoiner stop` works from another Termux session through an authenticated local control socket.
+- Only one monitor can own the authenticated local control socket; a second start is rejected instead of replacing the active socket.
+- `rejoiner stop` works from another Termux session through that authenticated local control socket.
 - `rejoiner status` reports the latest saved monitor snapshot and warns when it may be stale.
-- `rejoiner doctor` checks Termux/device readiness and writes a timestamped diagnostic report.
+- `rejoiner doctor` checks Termux/device readiness and writes a timestamped diagnostic report. Root availability is checked only with the explicit `--check-root` option.
 - `rejoiner target list/add/remove/enable/disable` manages configured targets without exposing private values.
 - `rejoiner test TARGET` sends one manual launch request. It does not affect the monitor counter.
 - `rejoiner logs` displays recent operational events.
