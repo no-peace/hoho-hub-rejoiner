@@ -70,9 +70,21 @@ No synthetic gameplay input is sent.
 - Do not add or trigger CI/GitHub Actions.
 - Update documentation and changelog alongside behavior changes.
 
-## MuMu Player multi-instance integration (planned)
+## MuMu Player multi-instance integration (in progress)
 
 The user has confirmed that managing multiple MuMu instances independently is a desired feature. This is separate from the existing ability to save multiple Roblox game profiles and separate from the current `start --all` mode.
+
+- [x] Add a Windows-only MuMu CLI wrapper foundation with automatic common-path discovery and an explicit `HOHO_MUMU_CLI` override.
+- [x] Add host commands to inspect MuMu's instance inventory and request start/shutdown by VM index.
+- [x] Give Windows builds Windows-appropriate per-user configuration/data paths.
+- [ ] Verify the wrapper against the user's installed MuMu Player 15 CLI and its exact output/exit behavior.
+- [ ] Parse the inventory into typed instance records and refresh ADB host/port data dynamically.
+- [ ] Add a separate Windows controller configuration that maps game profiles to MuMu VM indexes.
+- [ ] Make Windows `rejoiner start` start a mapped offline instance, wait for Android/ADB readiness, then launch and monitor the assigned Roblox profile.
+- [ ] Add ADB discovery, connection, optional root request/identity verification, package launch, process monitoring, and safe shutdown.
+- [ ] Verify two-instance isolation using different Roblox accounts before claiming independent session behavior.
+
+See [MuMu Windows controller](MUMU-WINDOWS-CONTROLLER.md) for the staged architecture and current limitations.
 
 - [ ] Integrate MuMu's local management CLI (`mumu-cli.exe info --vmindex all`) to discover instance indexes, runtime state, and current ADB host/ports; do not hard-code ports.
 - [ ] Verify each instance's online state and ADB shell identity independently.
