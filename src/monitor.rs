@@ -1,7 +1,7 @@
 use anyhow::{Context, Result};
 use serde::Serialize;
 use std::{fs, io::{self, Write}, path::PathBuf, sync::{atomic::{AtomicBool, Ordering}, Arc}, thread, time::{Duration, Instant, SystemTime, UNIX_EPOCH}};
-use crate::{config::{AppConfig, GlobalConfig, TargetConfig}, paths::AppPaths, platform, ui};
+use crate::{config::{AppConfig, GlobalConfig, TargetConfig}, control::ControlServer, paths::AppPaths, platform, ui};
 
 #[derive(Clone, Serialize)]
 struct TargetStatus {
@@ -22,6 +22,7 @@ struct Runtime {
 pub fn run(config: AppConfig, paths: &AppPaths) -> Result<()> {
     paths.ensure_directories()?;
     let running = Arc::new(AtomicBool::new(true));
+    let _control_server = ControlServer::start(paths, Arc::clone(&running))?;
     let signal_flag = Arc::clone(&running);
     let monitor_thread = thread::current();
     ctrlc::set_handler(move || {
