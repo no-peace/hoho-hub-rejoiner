@@ -22,7 +22,7 @@ Only one destination representation is allowed per profile. Existing configurati
 
 1. Loads and validates the saved configuration.
 2. Lists every saved profile, including disabled profiles.
-3. Shows the friendly name, destination category, package, and enabled/disabled state. It never prints private URLs or access codes.
+3. Shows the friendly name, destination category, public Place ID where applicable, and enabled/disabled state. It never prints private URLs or access codes. The selected package is confirmed after selection and is available in `rejoiner target list`.
 4. Lets the user choose a profile or cancel.
 5. Checks that the selected Roblox package is installed.
 6. Sends the selected profile's saved launch destination to Android using a package-scoped VIEW intent.
