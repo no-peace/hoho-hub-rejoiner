@@ -8,6 +8,8 @@ This document tracks both supported Android components. The Android APK and Rust
 - [x] Versioned multi-profile configuration and guided setup with public Place ID, public game URL, private/share link, and private access-code choices.
 - [x] Interactive `rejoiner start` profile picker, direct `--target` selection, and explicit `--all` mode.
 - [x] Setup preserves existing profiles by default and requires explicit confirmation before replacing configuration; advanced settings are optional.
+- [x] Multiple profiles can share one Roblox package; the picker shows public Place IDs while redacting private URLs and credentials.
+- [x] Selecting a profile sends its saved launch destination to Android before monitoring the selected package.
 - [x] Strict validation for package IDs, Place IDs, Roblox links, webhook URLs, and recovery settings.
 - [x] Termux/device diagnostics, installed-package discovery, optional explicit root checks, and timestamped reports.
 - [x] Android package discovery and process inspection.
@@ -38,10 +40,14 @@ This document tracks both supported Android components. The Android APK and Rust
 ## Remaining engineering work
 
 1. **Android verification:** build the APK and test Accessibility enable/disable, service restart, root grant/denial/revocation, disconnect detection, reconnect clicks, and launch fallback on supported Android versions and OEMs.
-2. **CLI verification:** generate and commit Cargo.lock, then run formatting, check, clippy, unit tests, and shell syntax checks with a local toolchain. Add Termux tests for the interactive profile picker, public URL normalization, private-link redaction, and direct/all selection. Do not use CI.
+2. **CLI verification:** generate and commit Cargo.lock, then run formatting, check, clippy, unit tests, and shell syntax checks with a local toolchain. Add Termux tests for the interactive profile picker, public URL normalization, private-link redaction, launch dispatch, and direct/all selection. Do not use CI.
 3. **Termux lifecycle:** validate clean install, upgrade, interrupted build rollback, alias changes, stop/restart, and uninstall on physical Termux devices.
 4. **Detection coverage:** expand and tune phrase/control matching only from observed Roblox accessibility trees; do not claim support for UI that is not exposed to Accessibility.
 5. **Release engineering:** provide reproducible APK build instructions and publish signed release artifacts only after device verification.
+
+## Profile workflow
+
+See [profile menu and setup behavior](PROFILE-MENU-AND-SETUP.md) for the profile model, launch semantics, secret-handling requirements, and remaining device tests.
 
 ## Detection contract
 
