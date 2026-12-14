@@ -18,7 +18,7 @@ Root access is not required during normal operation. `rejoiner doctor --check-ro
 - Counts only confirmed cold starts. An already-running app, a rejected request, or a request that never produces an observed process does not increment the counter.
 - Supports optional Discord webhook event notifications with bounded retries and duplicate suppression.
 - Saves device diagnostics, monitor status, and operational logs with restrictive file permissions.
-- Supports graceful shutdown with Ctrl+C or `rejoiner stop` from another Termux session.
+- Enforces a single active monitor, with graceful shutdown through Ctrl+C or `rejoiner stop` from another Termux session.
 
 ## Important detection limitation
 
@@ -122,7 +122,7 @@ Use `rejoiner target add/list/remove/enable/disable` to manage targets without r
 
 ## Diagnostics and files
 
-Run `rejoiner doctor` to inspect the Termux environment, Android properties, available storage, required commands, and installed package identifiers containing `roblox`. The command writes a timestamped JSON report without including private target links, access codes, or webhook credentials.
+Run `rejoiner doctor` to inspect the Termux environment, Android properties, available storage, required commands, installed package identifiers containing `roblox`, and configuration validity. Use `rejoiner doctor --check-root` only if you explicitly want to request a root availability check. The command writes a timestamped JSON report without including private target links, access codes, or webhook credentials.
 
 `rejoiner paths` prints the exact locations used by the application:
 
