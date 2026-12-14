@@ -126,14 +126,14 @@ pub fn parse_adb_endpoints(output: &str) -> Vec<String> {
     for line in output.lines() {
         let lower = line.to_ascii_lowercase();
         if lower.contains("adb") && lower.contains("host") {
-            let value = line.split_once(':').or_else(|| line.split_once('=')).or_else(|| line.split_once('|')).map(|(_, value)| value).unwrap_or("");
+            let value = if line.contains('|') { line.split('|').skip(2).collect::<Vec<_>>().join(" ") } else { line.split_once(':').or_else(|| line.split_once('=')).map(|(_, value)| value).unwrap_or("").to_owned() };
             for token in value.split(|character: char| character.is_whitespace() || matches!(character, '|' | ',' | '"' | '{' | '}')) {
                 let host = token.trim();
                 if !host.is_empty() && host.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':')) { hosts.push(host.to_owned()); }
             }
         }
         if lower.contains("adb") && lower.contains("port") {
-            let value = line.split_once(':').or_else(|| line.split_once('=')).or_else(|| line.split_once('|')).map(|(_, value)| value).unwrap_or("");
+            let value = if line.contains('|') { line.split('|').skip(2).collect::<Vec<_>>().join(" ") } else { line.split_once(':').or_else(|| line.split_once('=')).map(|(_, value)| value).unwrap_or("").to_owned() };
             for token in value.split(|character: char| !character.is_ascii_digit()) {
                 if token.parse::<u16>().is_ok_and(|port| port > 0) { ports.push(token.to_owned()); }
             }
@@ -171,6 +171,11 @@ mod adb_inventory_tests {
     #[test]
     fn parses_dynamic_host_and_port_fields() {
         let output = "vm_index: 0\nadb_host: 127.0.0.1\nadb_port: 16384\nvm_index: 1\nadb_host: 127.0.0.1\nadb_port: 16416\n";
+        assert_eq!(parse_adb_endpoints(output), vec!["127.0.0.1:16384", "127.0.0.1:16416"]);
+    }
+    #[test]
+    fn parses_table_rows_with_multiple_instances() {
+        let output = "| ADB host | 127.0.0.1 | 127.0.0.1 |\n| ADB port | 16384 | 16416 |";
         assert_eq!(parse_adb_endpoints(output), vec!["127.0.0.1:16384", "127.0.0.1:16416"]);
     }
     #[test]
