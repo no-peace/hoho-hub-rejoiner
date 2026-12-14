@@ -18,6 +18,10 @@ Hoho Rejoiner targets Android devices. The Android APK and Rust Termux CLI are s
 - The binary installs to `$PREFIX/bin/rejoiner`, so `rejoiner start` works from any directory.
 - Optional aliases are user-configured. The installer checks common command and startup-file conflicts, backs up edited files, and modifies only its managed block.
 - `rejoiner start` runs in the foreground.
+- `rejoiner restart` requests a graceful stop and starts a new foreground monitor.
+- `rejoiner config show` displays effective settings with private values redacted.
+- `rejoiner config validate` validates the saved configuration.
+- `rejoiner version` prints the installed version.
 - Ctrl+C is the normal stop method.
 - `rejoiner stop` works from another Termux session through an authenticated local control socket.
 - `rejoiner status` reports the latest saved monitor snapshot and warns when it may be stale.
