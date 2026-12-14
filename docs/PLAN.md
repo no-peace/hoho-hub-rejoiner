@@ -13,6 +13,8 @@ This document tracks the Rust Termux CLI. The Android APK remains a separate com
 - [x] Authenticated cross-session stop and Ctrl+C shutdown.
 - [x] Cold-start-only launch counter.
 - [x] Discord webhook notifications with bounded retries, rate limiting, and duplicate suppression.
+- [x] Safe configuration import from supported existing checkout locations.
+- [x] Target list/add/remove/enable/disable commands with secret-safe prompts and confirmation for removal.
 - [x] Manual launch test, log viewer, and read-only update check.
 - [x] Termux installer/uninstaller with rollback-aware binary replacement and optional aliases.
 - [x] Owner-only configuration, status, report, and log storage.
@@ -21,8 +23,7 @@ This document tracks the Rust Termux CLI. The Android APK remains a separate com
 ## Remaining engineering work
 
 1. **Screen-level detection:** design and implement a consent-based Android AccessibilityService bridge. The CLI cannot access Android accessibility APIs directly. The bridge must be tested against actual Roblox disconnect, kick, loading, and normal gameplay screens before automatic UI recovery is enabled.
-2. **Target management:** add safe `target add/remove/enable/disable` commands so users do not need to replace the full configuration to edit one target.
-3. **Diagnostics:** expand checks for battery optimization, wake-lock support, Android background restrictions, and command availability. Do not request root approval automatically.
+2. **Diagnostics:** expand checks for battery optimization, wake-lock support, Android background restrictions, and command availability. Do not request root approval automatically.
 4. **Installer lifecycle:** validate clean installs, upgrades, interrupted builds, backup restoration, alias changes, and uninstall behavior on Termux.
 5. **Verification:** generate Cargo.lock and run formatting, check, clippy, tests, shell syntax checks, and manual device tests when a suitable toolchain/device is available.
 
