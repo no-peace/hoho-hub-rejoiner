@@ -57,6 +57,7 @@ impl ControlServer {
 
         let expected = token.into_bytes();
         let thread_running = Arc::clone(&running);
+        let monitor_thread = thread::current();
         thread::spawn(move || {
             while thread_running.load(Ordering::SeqCst) {
                 match listener.accept() {
@@ -68,6 +69,7 @@ impl ControlServer {
                         if authenticated {
                             let _ = stream.write_all(b"OK");
                             thread_running.store(false, Ordering::SeqCst);
+                            monitor_thread.unpark();
                             break;
                         } else {
                             let _ = stream.write_all(b"NO");
