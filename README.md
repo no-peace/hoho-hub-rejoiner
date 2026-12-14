@@ -128,7 +128,7 @@ $HOME/.config/hoho-rejoiner/config.json
 
 A complete example is available in [config.example.json](config.example.json). The file can contain private server access details and a Discord webhook URL. Do not commit your real configuration or share it publicly.
 
-Use `rejoiner target add/list/remove/enable/disable` to manage profiles without replacing the entire configuration. `rejoiner start` lists every saved profile, including disabled entries; disabled profiles must be enabled before they can be selected. Public Place IDs are safe to display, but private URLs and access codes are always redacted. Target removal requires typing `REMOVE` to confirm. The main settings control:
+Use `rejoiner target add/list/remove/enable/disable` to manage profiles without replacing the entire configuration. `rejoiner start` lists every saved profile, including disabled entries; disabled profiles must be enabled before they can be selected. Public Place IDs are safe to display, but private URLs and access codes are always redacted. Selecting one profile sends its saved destination to Android before process monitoring starts; Android accepting that request does not prove that the intended server join succeeded. Target removal requires typing `REMOVE` to confirm. The main settings control:
 - Detection strictness: aggressive, balanced, or conservative.
 - Normal and suspect polling intervals.
 - Launch verification timeout.
@@ -167,7 +167,7 @@ The uninstaller attempts a graceful stop, removes the installed executable and t
 
 ## Development and verification
 
-See the [installation guide](docs/INSTALLATION.md), [configuration guide](docs/CONFIGURATION.md), [profile menu and setup behavior](docs/PROFILE-MENU-AND-SETUP.md), [troubleshooting guide](docs/TROUBLESHOOTING.md), [development guide](docs/DEVELOPMENT.md), [implementation specification](docs/RUST-TERMUX-REWRITE.md), and [engineering plan](docs/PLAN.md).
+See the [installation guide](docs/INSTALLATION.md), [configuration guide](docs/CONFIGURATION.md), [profile menu and setup behavior](docs/PROFILE-MENU-AND-SETUP.md), [profile menu and setup behavior](docs/PROFILE-MENU-AND-SETUP.md), [troubleshooting guide](docs/TROUBLESHOOTING.md), [development guide](docs/DEVELOPMENT.md), [implementation specification](docs/RUST-TERMUX-REWRITE.md), and [engineering plan](docs/PLAN.md).
 
 Manual checks (do not run CI):
 
