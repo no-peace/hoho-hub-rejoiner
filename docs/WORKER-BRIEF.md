@@ -1,0 +1,149 @@
+# Worker brief — what to build next
+
+**Audience:** Coding agent (ChatGPT / Cursor / similar)  
+**Planner source of truth:** `docs/PLAN.md`  
+**Product truth:** `README.md`, `docs/MODES.md`, `docs/RUST-TERMUX-REWRITE.md`  
+**Repo:** https://github.com/no-peace/hoho-hub-rejoiner  
+**Rule:** Read the files named in a task *before* writing code. Do not invent features from memory.
+
+---
+
+## 1. What this product is
+
+Hoho Rejoiner helps people who farm Roblox on Android (phones, emulators, cloud phones) recover when the Roblox **app process dies** or (APK only) when a **disconnect UI** is visible.
+
+There are **three separate surfaces**:
+
+| Surface | Status | Job |
+|---------|--------|-----|
+| **Rust CLI on Termux** (`rejoiner`) | Implemented baseline v0.1.0 | Process monitor + launch intent recovery |
+| **Android APK** | Separate product ~0.6.0 | Accessibility UI detect + optional root force-stop |
+| **Windows + MuMu controller** | Scaffold only | Host-side multi-instance emulator orchestration |
+
+**Hard truths (never violate in docs or code comments):**
+
+1. Process alive ≠ connected to a Roblox server.  
+2. Android accepting a VIEW intent ≠ successful join.  
+3. Do **not** run APK monitoring and CLI monitoring against the **same** package at the same time.  
+4. No anti-AFK, macros, taps, or gameplay automation in the CLI/Windows workstream.  
+5. No CI / GitHub Actions.  
+6. Never log or print private links, access codes, or webhook URLs.  
+7. Never hard-code ADB ports or treat MuMu “Copy Info” Android IDs as unique instance IDs.
+
+---
+
+## 2. What is already done (do not rebuild)
+
+### Termux / Rust CLI
+- Installer `install.sh` / uninstaller `uninstall.sh`
+- Commands: setup, validate, doctor, status, paths, start (picker / --target / --all), stop, restart, test, logs, update, target add/list/remove/enable/disable, config show/validate, version
+- Multi-profile config at `~/.config/hoho-rejoiner/config.json`
+- Process detection (`pidof` / `ps`), hysteresis, cooldown, backoff, cold-start-only launch counting
+- Package-scoped `am start` VIEW intents
+- Unix control socket for single instance + cross-session stop
+- Optional Discord webhooks (validated, rate-limited, redacted)
+- Unit tests for core pure logic
+
+### Android APK (`android/`)
+- AccessibilityService with phrase match + reconnect click + deep-link fallback
+- Optional libsu root force-stop (off by default)
+- Start/Stop monitoring UI
+- **Do not expand the APK in the Windows/MuMu workstream** unless the task explicitly says so.
+
+### Windows today
+- Preliminary: `rejoiner mumu list|start|stop`
+- **Not** implemented: Windows `rejoiner start` monitoring, ADB adapter, profile↔VM mapping, multi-instance recovery
+
+---
+
+## 3. Ordered work (do in this order)
+
+### Sprint A — Platform correctness (must be first)
+**Goal:** Windows never enters Android-only monitor code; Termux behavior unchanged.
+
+1. Split dispatch: Android/Termux vs Windows host controller.  
+2. Tag every CLI command: `cross-platform` | `android-only` | `windows-mumu-only`. Unsupported → clear error.  
+3. Fix / verify Windows config atomic replace (`fs::rename` behavior).  
+4. Canonical Windows paths for config/data/log/runtime.  
+5. Platform-aware `doctor` (MuMu/ADB on Windows; Termux/Android on device).  
+
+**Exit:** Windows can load/save config and run diagnostics; `rejoiner start` on Windows does **not** call Termux monitor code.
+
+### Sprint B — MuMu + ADB adapter
+1. Discover `mumu-cli.exe` and matching `adb` (path overrides + clear errors).  
+2. Parse `mumu-cli.exe info --vmindex all` into **typed** records (fixtures + tests).  
+3. Never hard-code ports; refresh inventory after every start/restart.  
+4. Every ADB call uses `-s SERIAL`; refuse unscoped multi-device ops.  
+5. Readiness stages with timeouts: MuMu up → ADB device → boot completed → package present.  
+6. ADB root only if user explicitly enabled it; verify with `id`.  
+
+**Exit:** Can list instances, connect to exact serial, query package/process after cold boot.
+
+### Sprint C — Windows config + assignments
+1. Versioned Windows controller config; **do not** silently reuse schema v1 fields.  
+2. Keep Roblox **profile** separate from **emulator assignment**.  
+3. Setup wizard: list MuMu instances + saved profiles; map profile → instance.  
+4. Per-assignment auto-start flag.  
+5. Commands to list/assign/unassign without raw JSON.  
+6. Secrets stay redacted everywhere.  
+
+**Exit:** User maps any saved experience to a MuMu VM safely.
+
+### Sprint D — `rejoiner start` on Windows (one instance first)
+Orchestration:
+1. Resolve profile → assignment → live inventory  
+2. Auto-start VM if configured  
+3. Wait readiness  
+4. Refresh ADB endpoint  
+5. Package-scoped VIEW intent for that serial only  
+6. Confirm process appeared (cold-start rules same as Termux)  
+7. Enter per-instance monitor  
+
+**Exit:** One profile, one VM, cold start works without manual emulator clicks.
+
+### Sprint E — Multi-instance monitor
+- Independent state per instance (no cross-leak)  
+- Scoped force-stop/launch/process checks by serial  
+- Windows-native lock + local control channel (not Unix sockets)  
+- Stop Rejoiner ≠ stop MuMu by default  
+
+**Exit:** Two instances monitored; failure on A cannot command B.
+
+### Sprint F — Hardening + docs
+- Bounded subprocess capture/timeouts on Windows  
+- Log rotation; atomic status  
+- Update README only when behavior is real  
+- Separate-account isolation test before claiming multi-instance isolation  
+
+---
+
+## 4. Coding rules for the worker
+
+1. **Inspect source first** — open the relevant `src/*.rs` files before editing.  
+2. **Small stages** — one priority slice per response; build + unit tests before claiming done.  
+3. **Local verification only:**  
+   `cargo fmt --check`  
+   `cargo check --workspace`  
+   `cargo clippy --all-targets -- -D warnings`  
+   `cargo test`  
+4. **No CI, no PRs required, no force-push assumptions.**  
+5. **Argument-vector subprocesses only** — never interpolate user data into a shell string.  
+6. **Do not “fix” APK issues** in the Windows sprint unless asked.  
+7. When stuck on MuMu CLI syntax, use `docs/MUMU-WINDOWS-CONTROLLER.md` and `docs/DEVICE-TESTING-AND-MUMU-ADB.md` — observed ports are **examples**, not constants.  
+8. After each stage: list files changed, how to test, and what is still **not** done.
+
+---
+
+## 5. User environment notes (for context)
+
+- Discord community: farming with emulators / cloud phones / Android.  
+- Multi-account: common; isolation matters.  
+- Performance: low CPU; no junk loops.  
+- Fully free tool.  
+- Prefer clear errors over silent fallbacks.
+
+---
+
+## 6. Suggested first message to the worker
+
+See the copy-paste block in the planner reply to the human (or use section 3 Sprint A as the first task).
