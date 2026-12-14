@@ -547,10 +547,12 @@ mod tests {
     }
     #[test]
     fn retry_delay_uses_exponential_backoff_and_respects_cap() {
-        let mut config = GlobalConfig::default();
-        config.recovery_cooldown_seconds = 10;
-        config.backoff_multiplier = 2.0;
-        config.max_backoff_seconds = 25;
+        let config = GlobalConfig {
+            recovery_cooldown_seconds: 10,
+            backoff_multiplier: 2.0,
+            max_backoff_seconds: 25,
+            ..GlobalConfig::default()
+        };
         assert_eq!(retry_delay(&config, 1), Duration::from_secs(10));
         assert_eq!(retry_delay(&config, 2), Duration::from_secs(20));
         assert_eq!(retry_delay(&config, 3), Duration::from_secs(25));
