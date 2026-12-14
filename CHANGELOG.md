@@ -7,6 +7,10 @@ This project follows Semantic Versioning. The 0.x series is under active develop
 ## [0.1.0] - Unreleased
 
 ### Added
+- Added an interactive saved-game profile picker to `rejoiner start`, with direct `--target` selection and explicit `--all` mode.
+- Added guided public Place ID/public game URL, private/share-link, and private access-code profile setup; public game URLs are normalized to Place IDs.
+- Made setup preserve existing profiles by default, with explicit replace confirmation, recommended defaults, and optional advanced settings.
+- Added destination-type labels to profile listings while keeping private URLs and access codes redacted.
 - Established the Rust command-line application and the `rejoiner` executable.
 - Added versioned multi-target configuration and a guided setup wizard with hidden entry for private values.
 - Added strict validation for Android package identifiers, duplicate targets, Place IDs, supported Roblox links, Discord webhook URLs, polling intervals, and recovery limits.
