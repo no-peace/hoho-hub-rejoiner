@@ -22,6 +22,7 @@ This project follows Semantic Versioning. While the major version is zero, compa
 - Added authenticated cross-session stop using a permission-restricted local Unix socket and a random per-run token.
 - Added a restrained live dashboard that refreshes only when target state changes.
 - Added Android package-installation checks, process inspection, and package-scoped Roblox launch intents.
+- Added bounded subprocess execution with captured output and timeout handling for device checks and launch operations.
 - Added launch accounting that increments only after Android accepts a cold-launch request for a target confirmed absent and the process is subsequently observed.
 
 ### Notes
