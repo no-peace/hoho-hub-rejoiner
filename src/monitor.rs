@@ -1,23 +1,54 @@
+use crate::{
+    config::{AppConfig, GlobalConfig, TargetConfig},
+    control::ControlServer,
+    paths::AppPaths,
+    platform, ui,
+    webhook::WebhookClient,
+};
 use anyhow::{Context, Result};
 use serde::Serialize;
-use std::{fs, io::{self, Write}, path::PathBuf, sync::{atomic::{AtomicBool, Ordering}, Arc}, thread, time::{Duration, Instant, SystemTime, UNIX_EPOCH}};
-use crate::{config::{AppConfig, GlobalConfig, TargetConfig}, control::ControlServer, paths::AppPaths, platform, ui, webhook::WebhookClient};
+use std::{
+    fs,
+    io::{self, Write},
+    path::PathBuf,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+    thread,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
 
 #[derive(Clone, Serialize)]
 struct TargetStatus {
-    name: String, package: String, enabled: bool, state: String,
-    launches_started: u64, consecutive_failures: u32, last_error: String,
+    name: String,
+    package: String,
+    enabled: bool,
+    state: String,
+    launches_started: u64,
+    consecutive_failures: u32,
+    last_error: String,
 }
 #[derive(Serialize)]
 struct Snapshot {
-    application: &'static str, version: &'static str, running: bool, pid: u32,
-    updated_unix: u64, started_unix: u64, uptime_seconds: u64,
-    launches_started: u64, targets: Vec<TargetStatus>,
+    application: &'static str,
+    version: &'static str,
+    running: bool,
+    pid: u32,
+    updated_unix: u64,
+    started_unix: u64,
+    uptime_seconds: u64,
+    launches_started: u64,
+    targets: Vec<TargetStatus>,
 }
 struct Runtime {
-    target: TargetConfig, state: TargetStatus, missed_checks: u32,
-    loading_until: Option<Instant>, cooldown_until: Option<Instant>,
-    pending_launch_accepted: bool, pending_launch_was_cold: bool,
+    target: TargetConfig,
+    state: TargetStatus,
+    missed_checks: u32,
+    loading_until: Option<Instant>,
+    cooldown_until: Option<Instant>,
+    pending_launch_accepted: bool,
+    pending_launch_was_cold: bool,
 }
 
 pub struct InitialLaunch {
@@ -25,7 +56,11 @@ pub struct InitialLaunch {
     pub was_cold: bool,
 }
 
-pub fn run(config: AppConfig, paths: &AppPaths, initial_target: Option<TargetConfig>) -> Result<()> {
+pub fn run(
+    config: AppConfig,
+    paths: &AppPaths,
+    initial_target: Option<TargetConfig>,
+) -> Result<()> {
     paths.ensure_directories()?;
     let mut webhook = WebhookClient::new(config.global.webhook_url.clone(), Duration::from_secs(4));
     let running = Arc::new(AtomicBool::new(true));
@@ -36,7 +71,7 @@ pub fn run(config: AppConfig, paths: &AppPaths, initial_target: Option<TargetCon
         signal_flag.store(false, Ordering::SeqCst);
         monitor_thread.unpark();
     })
-        .context("Could not install Ctrl+C handler")?;
+    .context("Could not install Ctrl+C handler")?;
     // Acquire the single-instance control lock before launching the selected
     // experience. Otherwise a second invocation could launch Roblox and only
     // then discover that another monitor already owns the session.
@@ -57,56 +92,93 @@ pub fn run(config: AppConfig, paths: &AppPaths, initial_target: Option<TargetCon
     };
 
     let loading_timeout_seconds = config.global.loading_timeout_seconds;
-    let mut targets: Vec<Runtime> = config.targets.into_iter().map(|target| {
-        let enabled = target.enabled;
-        let initial = initial_launch.as_ref()
-            .filter(|launch| launch.package.as_str() == target.package.as_str());
-        let launch_pending = initial.is_some();
-        Runtime {
-            state: TargetStatus { name: target.name.clone(), package: target.package.clone(),
-                enabled, state: if !enabled { "disabled" } else if launch_pending { "launching" } else { "starting" }.into(),
-                launches_started: 0, consecutive_failures: 0, last_error: String::new() },
-            target, missed_checks: 0,
-            loading_until: if launch_pending {
-                Some(Instant::now() + Duration::from_secs(loading_timeout_seconds))
-            } else { None },
-            cooldown_until: None,
-            pending_launch_accepted: launch_pending,
-            pending_launch_was_cold: initial.map(|launch| launch.was_cold).unwrap_or(false),
-        }
-    }).collect();
+    let mut targets: Vec<Runtime> = config
+        .targets
+        .into_iter()
+        .map(|target| {
+            let enabled = target.enabled;
+            let initial = initial_launch
+                .as_ref()
+                .filter(|launch| launch.package.as_str() == target.package.as_str());
+            let launch_pending = initial.is_some();
+            Runtime {
+                state: TargetStatus {
+                    name: target.name.clone(),
+                    package: target.package.clone(),
+                    enabled,
+                    state: if !enabled {
+                        "disabled"
+                    } else if launch_pending {
+                        "launching"
+                    } else {
+                        "starting"
+                    }
+                    .into(),
+                    launches_started: 0,
+                    consecutive_failures: 0,
+                    last_error: String::new(),
+                },
+                target,
+                missed_checks: 0,
+                loading_until: if launch_pending {
+                    Some(Instant::now() + Duration::from_secs(loading_timeout_seconds))
+                } else {
+                    None
+                },
+                cooldown_until: None,
+                pending_launch_accepted: launch_pending,
+                pending_launch_was_cold: initial.map(|launch| launch.was_cold).unwrap_or(false),
+            }
+        })
+        .collect();
 
     for runtime in &mut targets {
         if runtime.target.enabled && !platform::is_package_installed(&runtime.target.package) {
             runtime.state.state = "unavailable".into();
-            runtime.state.last_error = "Configured Android package is not installed or cannot be queried".into();
-            ui::warning(&format!("{} · {}", runtime.state.name, runtime.state.last_error));
+            runtime.state.last_error =
+                "Configured Android package is not installed or cannot be queried".into();
+            ui::warning(&format!(
+                "{} · {}",
+                runtime.state.name, runtime.state.last_error
+            ));
         }
     }
 
     ui::header("Hoho Rejoiner · Monitor", env!("CARGO_PKG_VERSION"));
     println!("  Mode       Foreground");
-    println!("  Targets    {}", targets.iter().filter(|item| item.target.enabled).count());
+    println!(
+        "  Targets    {}",
+        targets.iter().filter(|item| item.target.enabled).count()
+    );
     println!("  Stop       Ctrl+C or rejoiner stop from a second Termux session");
     println!("  Detection  Android process state (not session/UI state)");
     println!();
     let enabled_count = targets.iter().filter(|item| item.target.enabled).count();
     let _ = webhook.notify("Monitor started", &format!("Monitoring {enabled_count} configured Roblox target(s). Detection is process-level only."), "monitor-started");
-    let _ = append_event(paths, &format!("Monitor started; enabled targets: {enabled_count}"));
+    let _ = append_event(
+        paths,
+        &format!("Monitor started; enabled targets: {enabled_count}"),
+    );
 
     let started_at = Instant::now();
-    let started_unix = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+    let started_unix = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
     let mut last_status = Instant::now();
     let mut last_dashboard = String::new();
     while running.load(Ordering::SeqCst) {
         let now = Instant::now();
-        let packages: Vec<String> = targets.iter()
+        let packages: Vec<String> = targets
+            .iter()
             .filter(|runtime| runtime.target.enabled && runtime.state.state != "unavailable")
             .map(|runtime| runtime.target.package.clone())
             .collect();
         let running_packages = platform::running_packages(&packages);
         for runtime in &mut targets {
-            if !runtime.target.enabled || runtime.state.state == "unavailable" { continue; }
+            if !runtime.target.enabled || runtime.state.state == "unavailable" {
+                continue;
+            }
             let alive = running_packages.contains(&runtime.target.package);
             if alive {
                 if runtime.pending_launch_accepted {
@@ -120,8 +192,18 @@ pub fn run(config: AppConfig, paths: &AppPaths, initial_target: Option<TargetCon
                     if runtime.state.launches_started > previous_total {
                         let detail = format!("{} ({}) was confirmed running after a cold launch request. Confirmed cold starts: {}.",
                             runtime.target.name, runtime.target.package, runtime.state.launches_started);
-                        let _ = webhook.notify("Cold start confirmed", &detail, &format!("cold-start:{}", runtime.target.package));
-                        let _ = append_event(paths, &format!("{}: confirmed cold start; counter {}", runtime.target.name, runtime.state.launches_started));
+                        let _ = webhook.notify(
+                            "Cold start confirmed",
+                            &detail,
+                            &format!("cold-start:{}", runtime.target.package),
+                        );
+                        let _ = append_event(
+                            paths,
+                            &format!(
+                                "{}: confirmed cold start; counter {}",
+                                runtime.target.name, runtime.state.launches_started
+                            ),
+                        );
                     }
                     runtime.pending_launch_accepted = false;
                     runtime.pending_launch_was_cold = false;
@@ -135,36 +217,69 @@ pub fn run(config: AppConfig, paths: &AppPaths, initial_target: Option<TargetCon
                 continue;
             }
             if let Some(deadline) = runtime.loading_until {
-                if now < deadline { runtime.state.state = "launching".into(); continue; }
+                if now < deadline {
+                    runtime.state.state = "launching".into();
+                    continue;
+                }
                 runtime.loading_until = None;
                 runtime.pending_launch_accepted = false;
                 runtime.pending_launch_was_cold = false;
-                runtime.state.consecutive_failures = runtime.state.consecutive_failures.saturating_add(1);
-                runtime.state.last_error = "Roblox process was not detected before the launch timeout".into();
+                runtime.state.consecutive_failures =
+                    runtime.state.consecutive_failures.saturating_add(1);
+                runtime.state.last_error =
+                    "Roblox process was not detected before the launch timeout".into();
                 runtime.state.state = "cooldown".into();
-                runtime.cooldown_until = Some(now + retry_delay(&config.global, runtime.state.consecutive_failures));
-                let detail = format!("{} ({}) did not start before the verification timeout.",
-                    runtime.target.name, runtime.target.package);
-                let _ = webhook.notify("Launch verification timed out", &detail, &format!("stuck:{}", runtime.target.package));
-                let _ = append_event(paths, &format!("{}: launch verification timed out", runtime.target.name));
+                runtime.cooldown_until =
+                    Some(now + retry_delay(&config.global, runtime.state.consecutive_failures));
+                let detail = format!(
+                    "{} ({}) did not start before the verification timeout.",
+                    runtime.target.name, runtime.target.package
+                );
+                let _ = webhook.notify(
+                    "Launch verification timed out",
+                    &detail,
+                    &format!("stuck:{}", runtime.target.package),
+                );
+                let _ = append_event(
+                    paths,
+                    &format!("{}: launch verification timed out", runtime.target.name),
+                );
                 continue;
             }
             if let Some(deadline) = runtime.cooldown_until {
-                if now < deadline { runtime.state.state = "cooldown".into(); continue; }
+                if now < deadline {
+                    runtime.state.state = "cooldown".into();
+                    continue;
+                }
                 runtime.cooldown_until = None;
             }
             let previous_state = runtime.state.state.clone();
             runtime.missed_checks = runtime.missed_checks.saturating_add(1);
             runtime.state.state = "suspect".into();
-            if runtime.missed_checks < required_absence_checks(&config.global.strictness) { continue; }
+            if runtime.missed_checks < required_absence_checks(&config.global.strictness) {
+                continue;
+            }
             if runtime.state.consecutive_failures >= config.global.max_consecutive_failures {
                 runtime.state.state = "paused".into();
-                runtime.state.last_error = "Recovery paused after reaching the consecutive failure limit".into();
+                runtime.state.last_error =
+                    "Recovery paused after reaching the consecutive failure limit".into();
                 if previous_state != "paused" {
-                    let detail = format!("{} ({}) reached the configured consecutive failure limit and is paused.",
-                        runtime.target.name, runtime.target.package);
-                    let _ = webhook.notify("Recovery paused", &detail, &format!("paused:{}", runtime.target.package));
-                    let _ = append_event(paths, &format!("{}: recovery paused after consecutive failures", runtime.target.name));
+                    let detail = format!(
+                        "{} ({}) reached the configured consecutive failure limit and is paused.",
+                        runtime.target.name, runtime.target.package
+                    );
+                    let _ = webhook.notify(
+                        "Recovery paused",
+                        &detail,
+                        &format!("paused:{}", runtime.target.package),
+                    );
+                    let _ = append_event(
+                        paths,
+                        &format!(
+                            "{}: recovery paused after consecutive failures",
+                            runtime.target.name
+                        ),
+                    );
                 }
                 continue;
             }
@@ -183,23 +298,58 @@ pub fn run(config: AppConfig, paths: &AppPaths, initial_target: Option<TargetCon
                     runtime.pending_launch_accepted = true;
                     runtime.pending_launch_was_cold = !was_running;
                     runtime.missed_checks = 0;
-                    runtime.loading_until = Some(Instant::now() + Duration::from_secs(config.global.loading_timeout_seconds));
+                    runtime.loading_until = Some(
+                        Instant::now() + Duration::from_secs(config.global.loading_timeout_seconds),
+                    );
                     runtime.state.last_error.clear();
-                    ui::success(&format!("{} · Android accepted cold-launch request", runtime.target.name));
+                    ui::success(&format!(
+                        "{} · Android accepted cold-launch request",
+                        runtime.target.name
+                    ));
                     let detail = format!("{} ({})\nAndroid accepted the launch request. A process observation is still required; this does not confirm a server join.", runtime.target.name, runtime.target.package);
-                    let _ = webhook.notify("Launch request accepted", &detail, &format!("launch:{}", runtime.target.package));
-                    let _ = append_event(paths, &format!("{}: Android accepted a cold-launch request", runtime.target.name));
+                    let _ = webhook.notify(
+                        "Launch request accepted",
+                        &detail,
+                        &format!("launch:{}", runtime.target.package),
+                    );
+                    let _ = append_event(
+                        paths,
+                        &format!(
+                            "{}: Android accepted a cold-launch request",
+                            runtime.target.name
+                        ),
+                    );
                 }
                 Err(error) => {
-                    runtime.state.consecutive_failures = runtime.state.consecutive_failures.saturating_add(1);
+                    runtime.state.consecutive_failures =
+                        runtime.state.consecutive_failures.saturating_add(1);
                     runtime.missed_checks = 0;
                     runtime.state.last_error = format!("{error:#}");
                     runtime.state.state = "cooldown".into();
-                    runtime.cooldown_until = Some(Instant::now() + retry_delay(&config.global, runtime.state.consecutive_failures));
-                    ui::warning(&format!("{} · {}", runtime.target.name, runtime.state.last_error));
-                    let detail = format!("{} ({})\n{}", runtime.target.name, runtime.target.package, runtime.state.last_error);
-                    let _ = webhook.notify("Launch request failed", &detail, &format!("launch-failed:{}", runtime.target.package));
-                    let _ = append_event(paths, &format!("{}: launch request failed: {}", runtime.target.name, runtime.state.last_error));
+                    runtime.cooldown_until = Some(
+                        Instant::now()
+                            + retry_delay(&config.global, runtime.state.consecutive_failures),
+                    );
+                    ui::warning(&format!(
+                        "{} · {}",
+                        runtime.target.name, runtime.state.last_error
+                    ));
+                    let detail = format!(
+                        "{} ({})\n{}",
+                        runtime.target.name, runtime.target.package, runtime.state.last_error
+                    );
+                    let _ = webhook.notify(
+                        "Launch request failed",
+                        &detail,
+                        &format!("launch-failed:{}", runtime.target.package),
+                    );
+                    let _ = append_event(
+                        paths,
+                        &format!(
+                            "{}: launch request failed: {}",
+                            runtime.target.name, runtime.state.last_error
+                        ),
+                    );
                 }
             }
         }
@@ -210,35 +360,68 @@ pub fn run(config: AppConfig, paths: &AppPaths, initial_target: Option<TargetCon
                 render_status(&dashboard);
                 last_dashboard = dashboard;
             }
-            write_snapshot(&paths.data_dir.join("status.json"), &targets, true, started_unix, started_at.elapsed().as_secs())?;
+            write_snapshot(
+                &paths.data_dir.join("status.json"),
+                &targets,
+                true,
+                started_unix,
+                started_at.elapsed().as_secs(),
+            )?;
             last_status = Instant::now();
         }
         let interval = if targets.iter().any(|item| item.state.state == "suspect") {
             config.global.suspect_poll_seconds
-        } else { config.global.healthy_poll_seconds };
+        } else {
+            config.global.healthy_poll_seconds
+        };
         thread::park_timeout(Duration::from_secs_f64(interval.clamp(0.2, 3600.0)));
     }
-    write_snapshot(&paths.data_dir.join("status.json"), &targets, false, started_unix, started_at.elapsed().as_secs())?;
+    write_snapshot(
+        &paths.data_dir.join("status.json"),
+        &targets,
+        false,
+        started_unix,
+        started_at.elapsed().as_secs(),
+    )?;
     println!();
     let total_launches: u64 = targets.iter().map(|item| item.state.launches_started).sum();
-    let _ = webhook.notify("Monitor stopped", &format!("Session ended. Confirmed cold starts: {total_launches}."), "monitor-stopped");
-    let _ = append_event(paths, &format!("Monitor stopped; confirmed cold starts: {total_launches}"));
+    let _ = webhook.notify(
+        "Monitor stopped",
+        &format!("Session ended. Confirmed cold starts: {total_launches}."),
+        "monitor-stopped",
+    );
+    let _ = append_event(
+        paths,
+        &format!("Monitor stopped; confirmed cold starts: {total_launches}"),
+    );
     ui::success("Monitoring stopped.");
     Ok(())
 }
 
 fn append_event(paths: &AppPaths, message: &str) -> Result<()> {
     let path = paths.log_dir.join("rejoiner.log");
-    if fs::metadata(&path).map(|metadata| metadata.len() > 1_048_576).unwrap_or(false) {
+    if fs::metadata(&path)
+        .map(|metadata| metadata.len() > 1_048_576)
+        .unwrap_or(false)
+    {
         let backup = paths.log_dir.join("rejoiner.log.1");
-        if backup.exists() { fs::remove_file(&backup)?; }
+        if backup.exists() {
+            fs::remove_file(&backup)?;
+        }
         fs::rename(&path, &backup)?;
     }
-    let timestamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
-    let mut file = fs::OpenOptions::new().create(true).append(true).open(&path)?;
+    let timestamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    let mut file = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)?;
     writeln!(file, "[{timestamp}] {message}")?;
     file.flush()?;
-    #[cfg(unix)] {
+    #[cfg(unix)]
+    {
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
     }
@@ -246,27 +429,51 @@ fn append_event(paths: &AppPaths, message: &str) -> Result<()> {
 }
 
 fn required_absence_checks(strictness: &str) -> u32 {
-    match strictness { "aggressive" => 2, "conservative" => 4, _ => 3 }
+    match strictness {
+        "aggressive" => 2,
+        "conservative" => 4,
+        _ => 3,
+    }
 }
 fn retry_delay(config: &GlobalConfig, failures: u32) -> Duration {
     let exponent = failures.saturating_sub(1).min(12) as i32;
     let scaled = config.recovery_cooldown_seconds as f64 * config.backoff_multiplier.powi(exponent);
-    Duration::from_secs(scaled.min(config.max_backoff_seconds as f64).max(1.0).round() as u64)
+    Duration::from_secs(
+        scaled
+            .min(config.max_backoff_seconds as f64)
+            .max(1.0)
+            .round() as u64,
+    )
 }
 
-fn counted_launch_total(current: u64, was_closed_before_request: bool, request_accepted: bool, process_confirmed: bool) -> u64 {
+fn counted_launch_total(
+    current: u64,
+    was_closed_before_request: bool,
+    request_accepted: bool,
+    process_confirmed: bool,
+) -> u64 {
     if was_closed_before_request && request_accepted && process_confirmed {
         current.saturating_add(1)
-    } else { current }
+    } else {
+        current
+    }
 }
 
 fn status_text(targets: &[Runtime]) -> String {
-    let mut lines = vec![format!("Hoho Rejoiner v{} · Live monitor", env!("CARGO_PKG_VERSION"))];
+    let mut lines = vec![format!(
+        "Hoho Rejoiner v{} · Live monitor",
+        env!("CARGO_PKG_VERSION")
+    )];
     lines.push("────────────────────────────────────────────────────".into());
     for runtime in targets {
         let state = &runtime.state;
-        lines.push(format!("  {:<18} {:<12} launches: {}", state.name, state.state, state.launches_started));
-        if !state.last_error.is_empty() { lines.push(format!("    ! {}", state.last_error)); }
+        lines.push(format!(
+            "  {:<18} {:<12} launches: {}",
+            state.name, state.state, state.launches_started
+        ));
+        if !state.last_error.is_empty() {
+            lines.push(format!("    ! {}", state.last_error));
+        }
     }
     lines.push("────────────────────────────────────────────────────".into());
     lines.push("Ctrl+C to stop · or run rejoiner stop from another Termux session".into());
@@ -276,22 +483,37 @@ fn render_status(dashboard: &str) {
     println!("{dashboard}");
     let _ = io::stdout().flush();
 }
-fn write_snapshot(path: &PathBuf, targets: &[Runtime], running: bool, started_unix: u64, uptime_seconds: u64) -> Result<()> {
+fn write_snapshot(
+    path: &PathBuf,
+    targets: &[Runtime],
+    running: bool,
+    started_unix: u64,
+    uptime_seconds: u64,
+) -> Result<()> {
     let total = targets.iter().map(|item| item.state.launches_started).sum();
     let snapshot = Snapshot {
-        application: "Hoho Rejoiner", version: env!("CARGO_PKG_VERSION"),
-        running, pid: std::process::id(),
-        updated_unix: SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs(),
-        started_unix, uptime_seconds,
-        launches_started: total, targets: targets.iter().map(|item| item.state.clone()).collect(),
+        application: "Hoho Rejoiner",
+        version: env!("CARGO_PKG_VERSION"),
+        running,
+        pid: std::process::id(),
+        updated_unix: SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs(),
+        started_unix,
+        uptime_seconds,
+        launches_started: total,
+        targets: targets.iter().map(|item| item.state.clone()).collect(),
     };
     let temp = path.with_extension(format!("{}.tmp", std::process::id()));
     fs::write(&temp, serde_json::to_vec_pretty(&snapshot)?)?;
-    #[cfg(unix)] {
+    #[cfg(unix)]
+    {
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(&temp, fs::Permissions::from_mode(0o600))?;
     }
-    fs::rename(&temp, path).with_context(|| format!("Could not update status snapshot {}", path.display()))?;
+    fs::rename(&temp, path)
+        .with_context(|| format!("Could not update status snapshot {}", path.display()))?;
     Ok(())
 }
 
@@ -333,5 +555,4 @@ mod tests {
         assert_eq!(retry_delay(&config, 2), Duration::from_secs(20));
         assert_eq!(retry_delay(&config, 3), Duration::from_secs(25));
     }
-
 }

@@ -22,8 +22,12 @@ pub fn run() -> Result<()> {
         .redirects(0)
         .build();
     let release_url = "https://api.github.com/repos/no-peace/hoho-hub-rejoiner/releases/latest";
-    let release = agent.get(release_url)
-        .set("User-Agent", concat!("Hoho-Rejoiner/", env!("CARGO_PKG_VERSION")))
+    let release = agent
+        .get(release_url)
+        .set(
+            "User-Agent",
+            concat!("Hoho-Rejoiner/", env!("CARGO_PKG_VERSION")),
+        )
         .set("Accept", "application/vnd.github+json")
         .set("X-GitHub-Api-Version", "2022-11-28")
         .call()
@@ -34,10 +38,18 @@ pub fn run() -> Result<()> {
     let (remote_text, notes, url) = if let Some(release) = release {
         (release.tag_name, release.body, release.html_url)
     } else {
-        let version_url = "https://raw.githubusercontent.com/no-peace/hoho-hub-rejoiner/main/VERSION";
-        let Some(version) = agent.get(version_url)
-            .set("User-Agent", concat!("Hoho-Rejoiner/", env!("CARGO_PKG_VERSION")))
-            .call().ok().and_then(|response| response.into_string().ok()) else {
+        let version_url =
+            "https://raw.githubusercontent.com/no-peace/hoho-hub-rejoiner/main/VERSION";
+        let Some(version) = agent
+            .get(version_url)
+            .set(
+                "User-Agent",
+                concat!("Hoho-Rejoiner/", env!("CARGO_PKG_VERSION")),
+            )
+            .call()
+            .ok()
+            .and_then(|response| response.into_string().ok())
+        else {
             println!("Update check unavailable. Check your network and try again later.");
             return Ok(());
         };
@@ -59,9 +71,14 @@ pub fn run() -> Result<()> {
 
     println!("Update available: v{remote}");
     if !notes.trim().is_empty() {
-        println!("\nRelease notes:\n{}", notes.chars().take(900).collect::<String>());
+        println!(
+            "\nRelease notes:\n{}",
+            notes.chars().take(900).collect::<String>()
+        );
     }
-    if !url.is_empty() { println!("\nRelease: {url}"); }
+    if !url.is_empty() {
+        println!("\nRelease: {url}");
+    }
     println!("\nTo upgrade safely, run the current installer again:");
     println!("  bash install.sh");
     println!("The installer builds and verifies the replacement before swapping the installed executable.");

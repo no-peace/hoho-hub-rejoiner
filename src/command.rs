@@ -13,7 +13,9 @@ pub struct CommandOutput {
     pub timed_out: bool,
 }
 impl CommandOutput {
-    pub fn success(&self) -> bool { self.status.success() && !self.timed_out }
+    pub fn success(&self) -> bool {
+        self.status.success() && !self.timed_out
+    }
 }
 
 pub fn run(program: &str, args: &[&str], timeout: Duration) -> Result<CommandOutput> {
@@ -24,8 +26,14 @@ pub fn run(program: &str, args: &[&str], timeout: Duration) -> Result<CommandOut
         .spawn()
         .with_context(|| format!("Could not start command: {program}"))?;
 
-    let stdout = child.stdout.take().context("Could not capture command stdout")?;
-    let stderr = child.stderr.take().context("Could not capture command stderr")?;
+    let stdout = child
+        .stdout
+        .take()
+        .context("Could not capture command stdout")?;
+    let stderr = child
+        .stderr
+        .take()
+        .context("Could not capture command stderr")?;
     let stdout_reader = thread::spawn(move || {
         let mut bytes = Vec::new();
         let _ = std::io::BufReader::new(stdout).read_to_end(&mut bytes);
@@ -44,7 +52,12 @@ pub fn run(program: &str, args: &[&str], timeout: Duration) -> Result<CommandOut
             Ok(None) if started.elapsed() < timeout => thread::sleep(Duration::from_millis(25)),
             Ok(None) => {
                 let _ = child.kill();
-                break (child.wait().context("Could not collect timed-out command status")?, true);
+                break (
+                    child
+                        .wait()
+                        .context("Could not collect timed-out command status")?,
+                    true,
+                );
             }
             Err(error) => {
                 let _ = child.kill();

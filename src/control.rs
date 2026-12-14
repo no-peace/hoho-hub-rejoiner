@@ -4,15 +4,21 @@ mod unix_impl {
     use std::{
         fs::{self, File, OpenOptions},
         io::{Read, Write},
-        os::unix::{fs::{FileTypeExt, PermissionsExt}, net::{UnixListener, UnixStream}},
+        os::unix::{
+            fs::{FileTypeExt, PermissionsExt},
+            net::{UnixListener, UnixStream},
+        },
         path::PathBuf,
-        sync::{atomic::{AtomicBool, Ordering}, Arc},
+        sync::{
+            atomic::{AtomicBool, Ordering},
+            Arc,
+        },
         thread,
         time::Duration,
     };
-    
+
     use crate::paths::AppPaths;
-    
+
     pub struct ControlServer {
         socket_path: PathBuf,
         token_path: PathBuf,
@@ -25,16 +31,22 @@ mod unix_impl {
             let token_path = paths.runtime_dir.join("control.token");
             #[cfg(unix)]
             fs::set_permissions(&paths.runtime_dir, fs::Permissions::from_mode(0o700))?;
-    
+
             prepare_socket_path(&socket_path)?;
-            if token_path.exists() { fs::remove_file(&token_path)?; }
-    
+            if token_path.exists() {
+                fs::remove_file(&token_path)?;
+            }
+
             let token = create_token()?;
             // Binding the socket first makes concurrent starts mutually exclusive.
-            let listener = UnixListener::bind(&socket_path)
-                .context("Could not create the local control socket; another instance may be starting")?;
+            let listener = UnixListener::bind(&socket_path).context(
+                "Could not create the local control socket; another instance may be starting",
+            )?;
             let token_result = (|| -> Result<()> {
-                let mut token_file = OpenOptions::new().write(true).create_new(true).open(&token_path)?;
+                let mut token_file = OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&token_path)?;
                 token_file.write_all(token.as_bytes())?;
                 token_file.sync_all()?;
                 fs::set_permissions(&token_path, fs::Permissions::from_mode(0o600))?;
@@ -47,7 +59,7 @@ mod unix_impl {
                 let _ = fs::remove_file(&token_path);
                 return Err(error).context("Could not secure the local monitor control channel");
             }
-    
+
             let expected = token.into_bytes();
             let thread_running = Arc::clone(&running);
             let monitor_thread = thread::current();
@@ -75,8 +87,12 @@ mod unix_impl {
                     }
                 }
             });
-    
-            Ok(Self { socket_path, token_path, running })
+
+            Ok(Self {
+                socket_path,
+                token_path,
+                running,
+            })
         }
     }
     impl Drop for ControlServer {
@@ -86,8 +102,7 @@ mod unix_impl {
             let _ = fs::remove_file(&self.token_path);
         }
     }
-    
-    
+
     fn prepare_socket_path(path: &std::path::Path) -> Result<()> {
         let metadata = match fs::symlink_metadata(path) {
             Ok(metadata) => metadata,
@@ -95,7 +110,10 @@ mod unix_impl {
             Err(error) => return Err(error).context("Could not inspect the existing control path"),
         };
         if !metadata.file_type().is_socket() {
-            bail!("Control path exists but is not a socket; refusing to replace it: {}", path.display());
+            bail!(
+                "Control path exists but is not a socket; refusing to replace it: {}",
+                path.display()
+            );
         }
         match UnixStream::connect(path) {
             Ok(_) => bail!("Another Rejoiner monitor is already active. Use rejoiner stop or rejoiner restart."),
@@ -106,37 +124,55 @@ mod unix_impl {
             Err(error) => Err(error).context("Could not verify the existing monitor socket; refusing to remove it"),
         }
     }
-    
+
     pub fn is_monitor_active(paths: &AppPaths) -> bool {
         UnixStream::connect(paths.runtime_dir.join("control.sock")).is_ok()
     }
-    
+
     pub fn request_stop(paths: &AppPaths) -> Result<()> {
         let socket_path = paths.runtime_dir.join("control.sock");
         let token_path = paths.runtime_dir.join("control.token");
-        let token = fs::read(&token_path).context("No active monitor control token was found. Is Rejoiner running?")?;
-        if token.len() != 64 { bail!("The monitor control token is invalid; refusing to send a stop request."); }
-        let mut stream = UnixStream::connect(&socket_path)
-            .context("Could not connect to the monitor. It may have already stopped; check rejoiner status.")?;
+        let token = fs::read(&token_path)
+            .context("No active monitor control token was found. Is Rejoiner running?")?;
+        if token.len() != 64 {
+            bail!("The monitor control token is invalid; refusing to send a stop request.");
+        }
+        let mut stream = UnixStream::connect(&socket_path).context(
+            "Could not connect to the monitor. It may have already stopped; check rejoiner status.",
+        )?;
         stream.set_read_timeout(Some(Duration::from_secs(3)))?;
         stream.set_write_timeout(Some(Duration::from_secs(3)))?;
         stream.write_all(&token)?;
         let mut response = [0_u8; 2];
-        stream.read_exact(&mut response).context("The monitor did not acknowledge the stop request")?;
-        if &response != b"OK" { bail!("The monitor rejected the stop request."); }
+        stream
+            .read_exact(&mut response)
+            .context("The monitor did not acknowledge the stop request")?;
+        if &response != b"OK" {
+            bail!("The monitor rejected the stop request.");
+        }
         Ok(())
     }
-    
+
     fn create_token() -> Result<String> {
         let mut bytes = [0_u8; 32];
-        File::open("/dev/urandom")?.read_exact(&mut bytes).context("Could not generate a secure local control token")?;
+        File::open("/dev/urandom")?
+            .read_exact(&mut bytes)
+            .context("Could not generate a secure local control token")?;
         Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
     }
     fn constant_time_equal(expected: &[u8], supplied: &[u8]) -> bool {
-        if expected.len() != supplied.len() { return false; }
-        expected.iter().zip(supplied).fold(0_u8, |difference, (left, right)| difference | (left ^ right)) == 0
+        if expected.len() != supplied.len() {
+            return false;
+        }
+        expected
+            .iter()
+            .zip(supplied)
+            .fold(0_u8, |difference, (left, right)| {
+                difference | (left ^ right)
+            })
+            == 0
     }
-    
+
     #[cfg(test)]
     mod tests {
         use super::{constant_time_equal, prepare_socket_path};
@@ -149,11 +185,11 @@ mod unix_impl {
         fn token_comparison_rejects_different_values() {
             assert!(!constant_time_equal(b"secure-token", b"other-token"));
         }
-    
+
         fn socket_path(label: &str) -> PathBuf {
             std::env::temp_dir().join(format!("hoho-rejoiner-{label}-{}.sock", std::process::id()))
         }
-    
+
         #[test]
         fn active_socket_is_never_removed() {
             let path = socket_path("active");
@@ -164,7 +200,7 @@ mod unix_impl {
             drop(listener);
             fs::remove_file(path).unwrap();
         }
-    
+
         #[test]
         fn stale_socket_is_removed() {
             let path = socket_path("stale");
@@ -175,7 +211,7 @@ mod unix_impl {
             prepare_socket_path(&path).unwrap();
             assert!(!path.exists());
         }
-    
+
         #[test]
         fn unexpected_regular_file_is_preserved() {
             let path = socket_path("regular");
