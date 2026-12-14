@@ -15,7 +15,12 @@ impl AdbBackend {
     pub fn new(serial: impl Into<String>) -> Result<Self> {
         let serial = serial.into();
         validate_serial(&serial)?;
-        Ok(Self { adb_path: find_adb()?, serial })
+        let adb_path = find_adb()?;
+        let state = command::run(&adb_path.to_string_lossy(), &["-s", &serial, "get-state"], ADB_TIMEOUT)?;
+        if !state.success() || state.stdout.trim() != "device" {
+            bail!("ADB serial '{}' is not connected and ready. Run 'rejoiner adb list' and select a device in the 'device' state.", serial);
+        }
+        Ok(Self { adb_path, serial })
     }
     pub fn serial(&self) -> &str { &self.serial }
     fn run(&self, args: &[&str], timeout: Duration) -> Result<command::CommandOutput> {
@@ -89,10 +94,12 @@ impl DeviceBackend for AdbBackend {
 }
 
 pub fn parse_devices(output: &str) -> Vec<AdbDevice> {
-    output.lines().skip(1).filter_map(|line| {
+    let lines: Vec<&str> = output.lines().collect();
+    let start = lines.iter().position(|line| line.trim() == "List of devices attached").map(|index| index + 1).unwrap_or(0);
+    lines.iter().skip(start).filter_map(|line| {
         let mut columns = line.split_whitespace();
         let serial = columns.next()?; let state = columns.next()?;
-        if serial.is_empty() || state.is_empty() || line.starts_with('*') { return None; }
+        if serial.is_empty() || state.is_empty() || line.starts_with('*') || serial == "List" { return None; }
         Some(AdbDevice { serial: serial.to_owned(), state: state.to_owned(), details: columns.collect::<Vec<_>>().join(" ") })
     }).collect()
 }
@@ -102,7 +109,7 @@ fn validate_serial(value: &str) -> Result<()> {
 }
 fn validate_endpoint(value: &str) -> Result<()> {
     let Some((host, port)) = value.rsplit_once(':') else { bail!("ADB endpoint must use host:port format."); };
-    if host.is_empty() || host.contains('/') || host.contains('\\') || host.chars().any(char::is_whitespace) { bail!("ADB endpoint host is invalid."); }
+    if host.is_empty() || !host.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':' | '[' | ']')) { bail!("ADB endpoint host is invalid."); }
     let port = port.parse::<u16>().context("ADB endpoint port must be between 1 and 65535")?;
     if port == 0 { bail!("ADB endpoint port must be between 1 and 65535."); }
     Ok(())
@@ -122,14 +129,14 @@ fn find_adb() -> Result<PathBuf> {
         for variable in ["ProgramFiles", "ProgramFiles(x86)"] {
             if let Some(root) = std::env::var_os(variable) {
                 let install = PathBuf::from(root).join("Netease/MuMuPlayer");
-                let main_adb = install.join("nx_main/adb.exe");
-                if main_adb.is_file() { return Ok(main_adb); }
                 if let Ok(versions) = std::fs::read_dir(install.join("nx_device")) {
                     for version in versions.flatten() {
                         let candidate = version.path().join("shell/adb.exe");
                         if candidate.is_file() { return Ok(candidate); }
                     }
                 }
+                let main_adb = install.join("nx_main/adb.exe");
+                if main_adb.is_file() { return Ok(main_adb); }
             }
         }
     }
