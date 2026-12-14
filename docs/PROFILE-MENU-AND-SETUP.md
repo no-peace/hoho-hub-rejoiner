@@ -28,7 +28,7 @@ Only one destination representation is allowed per profile. Existing configurati
 6. Sends the selected profile's saved launch destination to Android using a package-scoped VIEW intent.
 7. Starts the foreground process monitor for that one profile.
 
-The launch request is not proof that Roblox joined a server. Android may accept the request while Roblox is already running; the app's deep-link handler determines whether it navigates to the requested experience. The CLI can observe process presence only, not the active Roblox server or in-game connection state.
+The launch request is not proof that Roblox joined a server. Android may accept the request while Roblox is already running; the app's deep-link handler determines whether it navigates to the requested experience. Rejoiner passes the initial launch state into the monitor so it can wait for process appearance instead of immediately issuing a duplicate recovery request. A cold initial launch is counted only after the process is observed; a request sent while the process was already running is not counted. The CLI can observe process presence only, not the active Roblox server or in-game connection state.
 
 Disabled profiles remain visible so the user can see what is saved. Selecting one displays the command needed to enable it; the picker does not silently change configuration.
 
