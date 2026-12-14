@@ -11,6 +11,9 @@ This project follows Semantic Versioning. While the major version is zero, compa
 - Added the initial versioned configuration model for multiple Roblox app targets.
 - Added configuration validation for Android package identifiers, Place IDs, Roblox links, polling intervals, and recovery limits.
 - Added a Termux/device diagnostic command with a timestamped JSON report covering Android build properties, device model, architecture, storage, required commands, and installed Roblox package identifiers.
+- Added a Termux installer that checks architecture/storage, installs build dependencies through pkg, builds a release executable, and installs it into PATH.
+- Added optional Bash/Zsh/Fish alias configuration with conflict checks, startup-file backups, and a managed block.
+- Added an uninstaller that removes the executable and optional aliases while preserving user data by default.
 - Added first-run setup for creating a target configuration.
 - Added human-readable and JSON status output with the latest monitor snapshot.
 - Added a foreground process monitor with repeated absence checks, launch verification waits, cooldowns, bounded failure counts, responsive Ctrl+C shutdown, and state-change dashboard updates.
