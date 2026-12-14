@@ -29,15 +29,15 @@ enum ConfigCommands {
 }
 #[derive(Debug, Subcommand)]
 enum TargetCommands {
-    /// List configured targets without displaying private values.
+    /// List saved game profiles without displaying private values.
     List,
-    /// Add a target using hidden prompts for private values.
+    /// Add a game profile through guided prompts with hidden private values.
     Add,
-    /// Remove a target by its name or package identifier.
+    /// Remove a saved profile by its name or unambiguous package identifier.
     Remove { name: String },
-    /// Enable a configured target.
+    /// Enable a saved game profile.
     Enable { name: String },
-    /// Disable a configured target.
+    /// Disable a saved game profile.
     Disable { name: String },
 }
 #[derive(Debug, Subcommand)]
@@ -46,7 +46,7 @@ enum Commands {
     Doctor { /// Explicitly request a root availability check from the root manager.
         #[arg(long)] check_root: bool
     },
-    /// Create or edit the target configuration.
+    /// Run guided setup for saved game profiles.
     Setup,
     /// Validate the saved configuration.
     Validate,
@@ -75,7 +75,7 @@ enum Commands {
     Update,
     /// Print the most recent monitor log entries.
     Logs { #[arg(long, default_value_t = 100)] lines: usize },
-    /// Manage configured Roblox targets.
+    /// Manage saved Roblox game profiles.
     Target { #[command(subcommand)] command: TargetCommands },
     /// Print application and configuration paths.
     Paths,
@@ -152,7 +152,7 @@ fn show_status(paths: &AppPaths, json: bool) -> Result<()> {
     }
     match config {
         Some(value) => {
-            ui::success(&format!("Configuration valid · {} target(s)", value.targets.len()));
+            ui::success(&format!("Configuration valid · {} profile(s)", value.targets.len()));
             for target in value.targets {
                 let runtime = snapshot_targets.and_then(|items| items.iter().find(|item|
                     item.get("package").and_then(serde_json::Value::as_str) == Some(target.package.as_str())
@@ -169,7 +169,7 @@ fn show_status(paths: &AppPaths, json: bool) -> Result<()> {
         }
         None => {
             ui::warning("No valid configuration found.");
-            println!("  Run rejoiner setup to configure Roblox targets.");
+            println!("  Run rejoiner setup to save game profiles.");
         }
     }
     println!();
@@ -187,7 +187,7 @@ fn test_target(paths: &AppPaths, query: &str) -> Result<()> {
     let target_index = find_target_index(&config, query)?;
     let target = &config.targets[target_index];
     if !target.enabled {
-        anyhow::bail!("Target '{}' is disabled. Enable it in your configuration first.", target.name);
+        anyhow::bail!("Profile '{}' is disabled. Enable it in your configuration first.", target.name);
     }
     if !platform::is_package_installed(&target.package) {
         anyhow::bail!("The configured Android package is not installed or cannot be queried.");
@@ -250,7 +250,7 @@ fn manage_target(paths: &AppPaths, command: TargetCommands) -> Result<()> {
             }
             config.validate()?;
             config.save(&paths.config_file)?;
-            ui::success(&format!("Removed target '{}'.", label));
+            ui::success(&format!("Removed profile '{}'.", label));
             Ok(())
         }
         TargetCommands::Enable { name } => set_target_enabled(paths, &name, true),
@@ -299,7 +299,7 @@ fn set_target_enabled(paths: &AppPaths, name: &str, enabled: bool) -> Result<()>
     let label = config.targets[index].name.clone();
     config.validate()?;
     config.save(&paths.config_file)?;
-    ui::success(&format!("Target '{}' {}.", label, if enabled { "enabled" } else { "disabled" }));
+    ui::success(&format!("Profile '{}' {}.", label, if enabled { "enabled" } else { "disabled" }));
     Ok(())
 }
 
@@ -323,7 +323,7 @@ fn show_config(paths: &AppPaths) -> Result<()> {
     println!("Maximum consecutive fails  {}", config.global.max_consecutive_failures);
     println!("Backoff multiplier         {:.2}", config.global.backoff_multiplier);
     println!("Discord notifications      {}", if config.global.webhook_url.is_empty() { "disabled" } else { "configured" });
-    println!("Targets                    {}", config.targets.len());
+    println!("Profiles                   {}", config.targets.len());
     for target in config.targets {
         println!("  - {} · {} · {}", target.name, target.package, if target.enabled { "enabled" } else { "disabled" });
     }
