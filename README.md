@@ -8,32 +8,21 @@ Hoho Rejoiner is designed for multiple Roblox Android app targets and is not lim
 
 ## Quick start
 
-Install the required Termux packages:
+Install Git and run the installer from Termux:
 
 ```sh
 pkg update
-pkg install git rust
+pkg install git
 git clone https://github.com/no-peace/hoho-hub-rejoiner.git
 cd hoho-hub-rejoiner
-cargo build --release
+bash install.sh
 ```
 
-The executable is created at `target/release/rejoiner`. Install it into Termux PATH:
+The installer checks the Termux environment, architecture, and free storage; offers to install Rust and native build tools using Termux packages; builds a release executable; and installs `rejoiner` into `$PREFIX/bin`. The command is then available from any directory.
 
-```sh
-install -Dm755 target/release/rejoiner "$PREFIX/bin/rejoiner"
-```
+During installation, you can optionally configure a shell alias. The installer checks PATH commands, shell built-ins/keywords, and known startup-file aliases/functions before adding it. It refuses detected conflicts, backs up the shell configuration, and changes only its own managed block. Alias setup is optional; `rejoiner` works without it.
 
-You can then run it from any directory:
-
-```sh
-rejoiner doctor
-rejoiner setup
-rejoiner validate
-rejoiner status
-```
-
-The guided installer and upgrade/uninstall commands are being developed separately.
+For development builds, set `HOHO_REJOINER_REF` to the branch or tag to install. The current development default is `rust-termux-rewrite`.
 
 ## Commands
 
