@@ -247,7 +247,10 @@ impl AppConfig {
                 );
             }
             if let Some(serial) = &target.adb_serial {
-                if serial.is_empty() || serial.len() > 256 || serial.chars().any(|c| c.is_whitespace() || c.is_control()) {
+                if serial.is_empty()
+                    || serial.len() > 256
+                    || serial.chars().any(|c| c.is_whitespace() || c.is_control())
+                {
                     bail!("{label}.adb_serial is invalid");
                 }
             }
