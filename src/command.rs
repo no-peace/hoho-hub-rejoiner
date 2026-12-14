@@ -84,14 +84,37 @@ mod tests {
 
     #[test]
     fn captures_command_output() {
+        #[cfg(windows)]
+        let result = {
+            let command = std::env::var("COMSPEC").unwrap_or_else(|_| "cmd.exe".into());
+            run(&command, &["/C", "echo rejoiner-test"], Duration::from_secs(2)).unwrap()
+        };
+
+        #[cfg(not(windows))]
         let result = run("echo", &["rejoiner-test"], Duration::from_secs(2)).unwrap();
+
         assert!(result.success());
         assert_eq!(result.stdout.trim(), "rejoiner-test");
     }
 
     #[test]
     fn terminates_commands_that_exceed_the_timeout() {
+        #[cfg(windows)]
+        let result = run(
+            "powershell.exe",
+            &[
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "Start-Sleep -Seconds 1",
+            ],
+            Duration::from_millis(50),
+        )
+        .unwrap();
+
+        #[cfg(not(windows))]
         let result = run("sleep", &["1"], Duration::from_millis(50)).unwrap();
+
         assert!(result.timed_out);
         assert!(!result.success());
     }
