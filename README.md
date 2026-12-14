@@ -167,7 +167,7 @@ The uninstaller attempts a graceful stop, removes the installed executable and t
 
 ## Development and verification
 
-See the [installation guide](docs/INSTALLATION.md), [configuration guide](docs/CONFIGURATION.md), [profile menu and setup behavior](docs/PROFILE-MENU-AND-SETUP.md), [profile menu and setup behavior](docs/PROFILE-MENU-AND-SETUP.md), [troubleshooting guide](docs/TROUBLESHOOTING.md), [development guide](docs/DEVELOPMENT.md), [implementation specification](docs/RUST-TERMUX-REWRITE.md), and [engineering plan](docs/PLAN.md).
+See the [installation guide](docs/INSTALLATION.md), [configuration guide](docs/CONFIGURATION.md), [profile menu and setup behavior](docs/PROFILE-MENU-AND-SETUP.md), [troubleshooting guide](docs/TROUBLESHOOTING.md), [development guide](docs/DEVELOPMENT.md), [implementation specification](docs/RUST-TERMUX-REWRITE.md), and [engineering plan](docs/PLAN.md).
 
 Manual checks (do not run CI):
 
