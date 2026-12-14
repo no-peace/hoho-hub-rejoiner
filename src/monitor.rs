@@ -11,7 +11,8 @@ struct TargetStatus {
 #[derive(Serialize)]
 struct Snapshot {
     application: &'static str, version: &'static str, running: bool, pid: u32,
-    updated_unix: u64, launches_started: u64, targets: Vec<TargetStatus>,
+    updated_unix: u64, started_unix: u64, uptime_seconds: u64,
+    launches_started: u64, targets: Vec<TargetStatus>,
 }
 struct Runtime {
     target: TargetConfig, state: TargetStatus, missed_checks: u32,
@@ -60,6 +61,8 @@ pub fn run(config: AppConfig, paths: &AppPaths) -> Result<()> {
     let _ = webhook.notify("Monitor started", &format!("Monitoring {enabled_count} configured Roblox target(s). Detection is process-level only."), "monitor-started");
     let _ = append_event(paths, &format!("Monitor started; enabled targets: {enabled_count}"));
 
+    let started_at = Instant::now();
+    let started_unix = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
     let mut last_status = Instant::now();
     let mut last_dashboard = String::new();
     while running.load(Ordering::SeqCst) {
@@ -174,7 +177,7 @@ pub fn run(config: AppConfig, paths: &AppPaths) -> Result<()> {
                 render_status(&dashboard);
                 last_dashboard = dashboard;
             }
-            write_snapshot(&paths.data_dir.join("status.json"), &targets, true)?;
+            write_snapshot(&paths.data_dir.join("status.json"), &targets, true, started_unix, started_at.elapsed().as_secs())?;
             last_status = Instant::now();
         }
         let interval = if targets.iter().any(|item| item.state.state == "suspect") {
@@ -182,7 +185,7 @@ pub fn run(config: AppConfig, paths: &AppPaths) -> Result<()> {
         } else { config.global.healthy_poll_seconds };
         thread::park_timeout(Duration::from_secs_f64(interval.clamp(0.2, 3600.0)));
     }
-    write_snapshot(&paths.data_dir.join("status.json"), &targets, false)?;
+    write_snapshot(&paths.data_dir.join("status.json"), &targets, false, started_unix, started_at.elapsed().as_secs())?;
     println!();
     let total_launches: u64 = targets.iter().map(|item| item.state.launches_started).sum();
     let _ = webhook.notify("Monitor stopped", &format!("Session ended. Confirmed cold starts: {total_launches}."), "monitor-stopped");
@@ -240,12 +243,13 @@ fn render_status(dashboard: &str) {
     println!("{dashboard}");
     let _ = io::stdout().flush();
 }
-fn write_snapshot(path: &PathBuf, targets: &[Runtime], running: bool) -> Result<()> {
+fn write_snapshot(path: &PathBuf, targets: &[Runtime], running: bool, started_unix: u64, uptime_seconds: u64) -> Result<()> {
     let total = targets.iter().map(|item| item.state.launches_started).sum();
     let snapshot = Snapshot {
         application: "Hoho Rejoiner", version: env!("CARGO_PKG_VERSION"),
         running, pid: std::process::id(),
         updated_unix: SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs(),
+        started_unix, uptime_seconds,
         launches_started: total, targets: targets.iter().map(|item| item.state.clone()).collect(),
     };
     let temp = path.with_extension(format!("{}.tmp", std::process::id()));
