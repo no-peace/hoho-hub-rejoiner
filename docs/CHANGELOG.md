@@ -18,7 +18,7 @@ All notable changes to Hoho Rejoiner are documented here. The 0.x series is unde
 ### Limitations
 - Monitoring is process-level and does not detect disconnect/kick UI while the app process remains alive.
 - Android launch acceptance is not confirmation of a successful server join.
-- A companion accessibility bridge and real-device validation are not complete.
+- The APK AccessibilityService is implemented separately; a CLI-to-APK state bridge is not integrated, and real-device validation remains outstanding.
 - No CI or GitHub Actions are run.
 
 ## Android APK 0.6.0 — source implementation
