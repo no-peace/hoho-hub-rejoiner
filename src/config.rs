@@ -235,7 +235,13 @@ fn valid_roblox_link(value: &str) -> bool {
         return false;
     }
     if let Some(payload) = value.strip_prefix("roblox://") {
-        let query = payload.strip_prefix("experiences/start?").unwrap_or(payload);
+        let query = if let Some(query) = payload.strip_prefix("experiences/start?") {
+            query
+        } else if payload.starts_with("placeId=") {
+            payload
+        } else {
+            return false;
+        };
         let allowed = ["placeId", "accessCode", "gameInstanceId", "linkCode", "userId", "launchData"];
         let mut place_id = None;
         for part in query.split('&') {
@@ -385,6 +391,7 @@ mod tests {
         assert!(!valid_roblox_link("https://roblox.com.example.net/share?code=abc"));
         assert!(!valid_roblox_link("https://www.roblox.com"));
         assert!(!valid_roblox_link("roblox://placeId=123&unexpected=value"));
+        assert!(!valid_roblox_link("roblox://unexpected/path?placeId=123"));
         assert!(!valid_roblox_link("roblox://placeId=123&placeId=456"));
     }
     #[test]
