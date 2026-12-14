@@ -359,10 +359,11 @@ fn manage_target(paths: &AppPaths, command: TargetCommands) -> Result<()> {
                     "public Place ID"
                 };
                 println!(
-                    "{:<22} {:<36} {:<30} {}",
+                    "{:<22} {:<36} {:<30} {:<28} {}",
                     target.name,
                     target.package,
                     destination,
+                    target.adb_serial.as_deref().unwrap_or("local"),
                     if target.enabled {
                         "enabled"
                     } else {
@@ -461,6 +462,17 @@ fn set_target_enabled(paths: &AppPaths, name: &str, enabled: bool) -> Result<()>
     Ok(())
 }
 
+fn set_target_device(paths: &AppPaths, name: &str, serial: &str) -> Result<()> {
+    if serial.is_empty() || serial.len() > 256 || serial.chars().any(|c| c.is_whitespace() || c.is_control()) { anyhow::bail!("ADB serial is invalid."); }
+    let mut config = AppConfig::load(&paths.config_file)?;
+    let index = find_target_index(&config, name)?;
+    config.targets[index].adb_serial = Some(serial.to_owned());
+    let label = config.targets[index].name.clone();
+    config.validate()?;
+    config.save(&paths.config_file)?;
+    ui::success(&format!("Profile '{}' now uses ADB device {}.", label, serial));
+    Ok(())
+}
 fn validate_config(paths: &AppPaths) -> Result<()> {
     let config = AppConfig::load(&paths.config_file)?;
     config.validate()?;
