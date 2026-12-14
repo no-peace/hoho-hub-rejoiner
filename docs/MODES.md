@@ -19,7 +19,7 @@ Hoho Rejoiner targets Android devices through two independent components: the An
 - The binary installs to `$PREFIX/bin/rejoiner`, so `rejoiner start` works from any directory.
 - Optional aliases are user-configured. The installer checks common command and startup-file conflicts, backs up edited files, and modifies only its managed block.
 - `rejoiner start` opens a numbered profile picker and runs the selected saved game profile in the foreground.
-- The picker lists public Place ID profiles, private/share-link profiles, and private-server credential profiles without printing secret URLs or access codes. Disabled profiles remain visible but cannot be selected until enabled.
+- The picker lists public Place ID profiles (including the numeric ID), private/share-link profiles, and private-server credential profiles without printing secret URLs or access codes. After selection, Rejoiner sends the saved destination to Android before starting process monitoring. Disabled profiles remain visible but cannot be selected until enabled.
 - `rejoiner start --target NAME` selects one profile directly; `rejoiner start --all` monitors all enabled profiles.
 - `rejoiner restart` requests a graceful stop and starts a new foreground monitor.
 - `rejoiner config show` displays effective settings with private values redacted.
