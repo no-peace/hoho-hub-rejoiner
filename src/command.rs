@@ -87,7 +87,12 @@ mod tests {
         #[cfg(windows)]
         let result = {
             let command = std::env::var("COMSPEC").unwrap_or_else(|_| "cmd.exe".into());
-            run(&command, &["/C", "echo rejoiner-test"], Duration::from_secs(2)).unwrap()
+            run(
+                &command,
+                &["/C", "echo rejoiner-test"],
+                Duration::from_secs(2),
+            )
+            .unwrap()
         };
 
         #[cfg(not(windows))]
