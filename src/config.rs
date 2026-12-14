@@ -87,6 +87,9 @@ impl AppConfig {
             if !target.place_id.is_empty() && !target.place_id.bytes().all(|b| b.is_ascii_digit()) { bail!("{label}.place_id must contain digits only"); }
             if target.place_id.len() > 20 { bail!("{label}.place_id is too long"); }
             if target.access_code.len() > 256 || target.access_code.chars().any(char::is_control) { bail!("{label}.access_code is invalid"); }
+            if !target.private_link.is_empty() && (!target.access_code.is_empty() || !target.job_id.is_empty()) {
+                bail!("{label} must use either a private/share link or Place ID plus access code/Job ID, not both");
+            }
             if !target.job_id.is_empty() && (target.job_id.len() > 128 || target.place_id.is_empty() || !target.job_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')) {
                 bail!("{label}.job_id requires a Place ID and may contain only letters, digits, '-' or '_'");
             }
@@ -187,8 +190,12 @@ pub fn run_setup(paths: &AppPaths) -> Result<()> {
         };
         let place_id = prompt("Experience Place ID (leave blank when using a link): ")?;
         let private_link = rpassword::prompt_password("Private server/share link (hidden, optional): ")?;
-        let access_code = rpassword::prompt_password("Private server access code (hidden, optional): ")?;
-        let job_id = prompt("Specific Job ID (optional): ")?;
+        let (access_code, job_id) = if private_link.is_empty() {
+            (
+                rpassword::prompt_password("Private server access code (hidden, optional): ")?,
+                prompt("Specific Job ID (optional): ")?,
+            )
+        } else { (String::new(), String::new()) };
         targets.push(TargetConfig {
             name, package, place_id, private_link, access_code, job_id,
             ..TargetConfig::default()
