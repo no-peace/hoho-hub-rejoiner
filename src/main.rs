@@ -183,9 +183,8 @@ fn test_target(paths: &AppPaths, query: &str) -> Result<()> {
         anyhow::bail!("Manual launch tests must be run inside Termux on Android.");
     }
     let config = AppConfig::load(&paths.config_file)?;
-    let target = config.targets.iter().find(|item|
-        item.name.eq_ignore_ascii_case(query) || item.package.eq_ignore_ascii_case(query)
-    ).ok_or_else(|| anyhow::anyhow!("No configured target matches '{}'.", query))?;
+    let target_index = find_target_index(&config, query)?;
+    let target = &config.targets[target_index];
     if !target.enabled {
         anyhow::bail!("Target '{}' is disabled. Enable it in your configuration first.", target.name);
     }
@@ -236,9 +235,7 @@ fn manage_target(paths: &AppPaths, command: TargetCommands) -> Result<()> {
         }
         TargetCommands::Remove { name } => {
             let mut config = AppConfig::load(&paths.config_file)?;
-            let Some(index) = config.targets.iter().position(|target|
-                target.name.eq_ignore_ascii_case(&name) || target.package.eq_ignore_ascii_case(&name)
-            ) else { anyhow::bail!("No configured target matches '{}'.", name); };
+            let index = find_target_index(&config, &name)?;
             let label = config.targets[index].name.clone();
             if prompt_confirmation(&format!("Type REMOVE to delete target '{}': ", label))? != "REMOVE" {
                 ui::info("Target removal cancelled.");
@@ -260,6 +257,21 @@ fn manage_target(paths: &AppPaths, command: TargetCommands) -> Result<()> {
     }
 }
 
+fn find_target_index(config: &AppConfig, query: &str) -> Result<usize> {
+    if let Some(index) = config.targets.iter().position(|target| target.name.eq_ignore_ascii_case(query)) {
+        return Ok(index);
+    }
+    let mut matches = config.targets.iter().enumerate()
+        .filter(|(_, target)| target.package.eq_ignore_ascii_case(query));
+    let Some((index, _)) = matches.next() else {
+        anyhow::bail!("No saved profile matches '{}'. Run 'rejoiner target list' to see profile names.", query);
+    };
+    if matches.next().is_some() {
+        anyhow::bail!("More than one saved profile uses package '{}'. Use a unique profile name instead.", query);
+    }
+    Ok(index)
+}
+
 fn prompt_confirmation(label: &str) -> Result<String> {
     use std::io::Write;
     print!("{label}");
@@ -271,11 +283,9 @@ fn prompt_confirmation(label: &str) -> Result<String> {
 
 fn set_target_enabled(paths: &AppPaths, name: &str, enabled: bool) -> Result<()> {
     let mut config = AppConfig::load(&paths.config_file)?;
-    let target = config.targets.iter_mut().find(|target|
-        target.name.eq_ignore_ascii_case(name) || target.package.eq_ignore_ascii_case(name)
-    ).ok_or_else(|| anyhow::anyhow!("No configured target matches '{}'.", name))?;
-    target.enabled = enabled;
-    let label = target.name.clone();
+    let index = find_target_index(&config, name)?;
+    config.targets[index].enabled = enabled;
+    let label = config.targets[index].name.clone();
     config.validate()?;
     config.save(&paths.config_file)?;
     ui::success(&format!("Target '{}' {}.", label, if enabled { "enabled" } else { "disabled" }));
@@ -317,9 +327,7 @@ fn start_monitor(paths: &AppPaths, requested_target: Option<&str>, all: bool) ->
     config.validate()?;
 
     let selected = if let Some(query) = requested_target {
-        let target = config.targets.iter().find(|target|
-            target.name.eq_ignore_ascii_case(query) || target.package.eq_ignore_ascii_case(query)
-        ).ok_or_else(|| anyhow::anyhow!("No saved profile matches '{}'. Run 'rejoiner target list' to see profile names.", query))?;
+        let target = &config.targets[find_target_index(&config, query)?];
         if !target.enabled {
             anyhow::bail!("Profile '{}' is disabled. Enable it with: rejoiner target enable \\"{}\\"", target.name, target.name);
         }
