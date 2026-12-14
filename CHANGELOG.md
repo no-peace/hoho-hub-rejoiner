@@ -10,9 +10,9 @@ This project follows Semantic Versioning. The 0.x series is under active develop
 - Established the Rust command-line application and the `rejoiner` executable.
 - Added versioned multi-target configuration and a guided setup wizard with hidden entry for private values.
 - Added strict validation for Android package identifiers, duplicate targets, Place IDs, supported Roblox links, Discord webhook URLs, polling intervals, and recovery limits.
-- Added Termux/device diagnostics and timestamped, redacted JSON reports.
+- Added Termux/device diagnostics, installed-package discovery, optional explicit root checks, and timestamped redacted JSON reports.
 - Added foreground process monitoring, repeated absence checks, launch verification, cooldowns, exponential backoff, and bounded failure handling.
-- Added authenticated cross-session shutdown using a private Unix socket and per-run token.
+- Added authenticated cross-session shutdown and single-instance enforcement using a private Unix socket and per-run token.
 - Added launch accounting that increments only after an accepted cold-launch request is followed by process detection.
 - Added bounded Discord webhook notifications with rate limiting, duplicate suppression, redirect blocking, and secret-safe error handling.
 - Added safe configuration import, per-target add/remove/enable/disable/list commands, redacted configuration inspection, restart, manual target launch test, operational log viewer, and read-only update check.
