@@ -120,6 +120,15 @@ pub fn stop(vm_index: u32) -> Result<()> {
 /// Extract live ADB endpoints from MuMu's info output. Ports are always read
 /// from the current inventory; no VM-index-to-port assumptions are made.
 pub fn parse_adb_endpoints(output: &str) -> Vec<String> {
+    if let Ok(value) = serde_json::from_str::<serde_json::Value>(output) {
+        let mut parsed = Vec::new();
+        collect_json_endpoints(&value, &mut parsed);
+        if !parsed.is_empty() {
+            parsed.sort();
+            parsed.dedup();
+            return parsed;
+        }
+    }
     let mut endpoints = Vec::new();
     let mut hosts = Vec::new();
     let mut ports = Vec::new();
@@ -150,6 +159,25 @@ pub fn parse_adb_endpoints(output: &str) -> Vec<String> {
     endpoints.dedup();
     endpoints
 }
+fn collect_json_endpoints(value: &serde_json::Value, endpoints: &mut Vec<String>) {
+    match value {
+        serde_json::Value::Object(object) => {
+            let mut host = None;
+            let mut port = None;
+            for (key, value) in object {
+                let normalized: String = key.chars().filter(|character| character.is_ascii_alphanumeric()).flat_map(char::to_lowercase).collect();
+                if normalized == "adbhost" { host = value.as_str(); }
+                if normalized == "adbport" { port = value.as_u64().map(|number| number.to_string()).or_else(|| value.as_str().map(str::to_owned)); }
+            }
+            if let (Some(host), Some(port)) = (host, port) {
+                if port.parse::<u16>().is_ok_and(|number| number > 0) && !host.is_empty() { endpoints.push(format!("{host}:{port}")); }
+            }
+            for child in object.values() { collect_json_endpoints(child, endpoints); }
+        }
+        serde_json::Value::Array(items) => for child in items { collect_json_endpoints(child, endpoints); },
+        _ => {}
+    }
+}
 /// Query MuMu's current inventory and return its reported ADB host:port values.
 pub fn adb_endpoints() -> Result<Vec<String>> {
     #[cfg(windows)]
@@ -176,6 +204,11 @@ mod adb_inventory_tests {
     #[test]
     fn parses_table_rows_with_multiple_instances() {
         let output = "| ADB host | 127.0.0.1 | 127.0.0.1 |\n| ADB port | 16384 | 16416 |";
+        assert_eq!(parse_adb_endpoints(output), vec!["127.0.0.1:16384", "127.0.0.1:16416"]);
+    }
+    #[test]
+    fn parses_json_inventory_objects() {
+        let output = r#"{"instances":[{"vm_index":0,"adb_host":"127.0.0.1","adb_port":16384},{"vm_index":1,"adb_host":"127.0.0.1","adb_port":16416}]}"#;
         assert_eq!(parse_adb_endpoints(output), vec!["127.0.0.1:16384", "127.0.0.1:16416"]);
     }
     #[test]
