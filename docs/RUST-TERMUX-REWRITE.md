@@ -74,7 +74,7 @@ The CLI does not request root access during normal operation. `rejoiner doctor -
 - Launch requests use a package-scoped Android VIEW intent.
 - Every external process has a bounded timeout.
 - Recovery is sequential, with loading timeout, cooldown, exponential backoff, and a maximum failure threshold.
-- The monitor runs in the foreground by default.
+- The monitor runs in the foreground by default. A private Unix control socket enforces one active monitor and safely removes stale sockets.
 - Ctrl+C and the authenticated local control socket both request graceful shutdown.
 - The Launches counter increments only after an accepted launch request for a confirmed-absent app is followed by observation of its process.
 
