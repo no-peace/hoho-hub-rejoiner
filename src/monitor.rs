@@ -181,6 +181,11 @@ pub fn run(config: AppConfig, paths: &AppPaths) -> Result<()> {
 
 fn append_event(paths: &AppPaths, message: &str) -> Result<()> {
     let path = paths.log_dir.join("rejoiner.log");
+    if fs::metadata(&path).map(|metadata| metadata.len() > 1_048_576).unwrap_or(false) {
+        let backup = paths.log_dir.join("rejoiner.log.1");
+        if backup.exists() { fs::remove_file(&backup)?; }
+        fs::rename(&path, &backup)?;
+    }
     let timestamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
     let mut file = fs::OpenOptions::new().create(true).append(true).open(&path)?;
     writeln!(file, "[{timestamp}] {message}")?;
