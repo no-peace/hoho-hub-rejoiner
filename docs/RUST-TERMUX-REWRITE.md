@@ -30,12 +30,11 @@ The binary and all documented commands use the name `rejoiner`:
 - `rejoiner` — polished help/overview and first-run guidance.
 - `rejoiner setup` — interactive setup and configuration editor.
 - `rejoiner start` — foreground monitoring by default.
-- `rejoiner stop` — stop a separately running background instance.
-- `rejoiner restart` — restart a background instance safely.
+- `rejoiner stop` — request a graceful stop of the active monitor from a second Termux session; foreground monitoring remains the default.
+- `rejoiner restart` — restart only when a safely controllable instance is active; never silently daemonize.
 - `rejoiner status` — detailed current status and a clear explanation of how to stop.
 - `rejoiner status --json` — stable machine-readable status.
-- `rejoiner doctor` — environment and capability checks.
-- `rejoiner diagnose` — collect a device/Termux report to a file.
+- `rejoiner doctor` — inspect Termux/device readiness, show PASS/WARN/FAIL results, and save a timestamped redacted report automatically. No separate diagnose command is required.
 - `rejoiner config validate` — validate the complete configuration.
 - `rejoiner config show` — show redacted effective configuration.
 - `rejoiner test` — validate a target and optionally perform an explicitly confirmed launch test.
@@ -43,9 +42,9 @@ The binary and all documented commands use the name `rejoiner`:
 - `rejoiner version` — version and build information.
 - `rejoiner update` — safe update path when implemented.
 
-The foreground command owns the terminal. Ctrl+C is the default, visible, and recommended stop method. The live status must say that `rejoiner stop` must be run from a **second Termux session** while the foreground monitor occupies the first session. Do not make the foreground monitor daemonize implicitly.
+The foreground command owns the terminal. Ctrl+C is the default, visible, and recommended stop method. The dashboard must also explain that the user can open a **second Termux session** and run `rejoiner stop` to request a graceful stop without returning to the first session. Implement this with a private, authenticated local control socket and single-instance lock; validate socket ownership and recover stale sockets safely. Never signal an arbitrary PID based only on a stale PID file. Do not make the foreground monitor daemonize implicitly.
 
-Background mode is optional and explicit (for example, `rejoiner start --background`). Only background mode is controlled by `rejoiner stop`. It must use a verified PID plus an OS-level lock; never signal an arbitrary PID based only on a stale PID file.
+Background mode may be added later as an explicit opt-in, but it is not the default and must reuse the same authenticated control protocol.
 
 ### Shell command availability — user decision required
 
@@ -101,7 +100,7 @@ Check and report, where available:
 - Android child-process restrictions / phantom-process limitations where relevant, with instructions rather than unsafe automatic setting changes.
 
 ### Diagnostic report file
-`rejoiner diagnose` creates a timestamped report under the Rejoiner config/report directory and prints the exact saved path. Support text and JSON report formats.
+`rejoiner doctor` creates a timestamped report under the Rejoiner private report directory and prints the exact saved path. Support text and JSON report formats. The report is generated automatically as part of doctor; it is not a separate required command.
 
 The report should include the checks above, command availability, versions, capability results, and actionable recommendations. It must:
 - Never include webhook URLs, access codes, private-server links, tokens, passwords, or raw environment dumps.
@@ -245,7 +244,7 @@ The live dashboard should show:
 - Current backoff/cooldown.
 - Log/report file locations.
 
-The static `rejoiner status` command should show whether a foreground monitor is running, and if so tell the user to open a second Termux session to run `rejoiner stop` only if it is a background instance. For a foreground process, say to return to its session and press Ctrl+C. Avoid claiming that a CLI command can control a foreground process that does not expose a control channel.
+The static `rejoiner status` command should show whether monitoring is active and always explain both stop methods: Ctrl+C in the original session (default), or open a second Termux session and run `rejoiner stop`. The stop command must work for the foreground monitor through the authenticated local control socket.
 
 Persist status atomically and keep a small event history. Handle stale PID files and lock files safely. Logs must rotate/retain a bounded amount of data and redact secrets.
 

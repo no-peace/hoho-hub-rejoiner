@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased — Rust / Termux rewrite design
+
+- Defined the Rust replacement for the legacy Python Termux monitor.
+- Standardized the executable and commands as `rejoiner`; install to Termux PATH so commands work globally without `./`.
+- Added an explicit first-run question for optional shell completions/shortcuts; no silent shell startup-file edits.
+- Confirmed foreground monitoring and Ctrl+C as defaults; `rejoiner stop` must work from a second Termux session through a local control channel.
+- Defined `rejoiner doctor` as a Termux/device preflight that saves a timestamped, redacted report.
+- Specified a modern live terminal dashboard with a non-TTY/plain fallback and clear operational phases.
+- Removed Anti-AFK from the Rust product scope.
+- Expanded configurable Roblox targets, disconnect/kick/error detection, recovery actions, retry/backoff, notifications, and per-target overrides.
+- Documented that process presence cannot detect disconnect overlays; an optional AccessibilityService bridge must be proven on a real device before UI detection is advertised.
+- Defined the user-visible Launches counter as confirmed cold starts only; accepted intents to an already-running app do not count.
+- Added the requirement to update relevant docs alongside every code change.
+- No Rust implementation or device verification has been completed yet. No CI or GitHub Actions were run.
+
 ## 0.6.0 — Python/Termux hardening
 
 - Reworked configuration validation: strict types and ranges, package ID checks, duplicate detection, Roblox URL validation, and non-mutating validation.
@@ -13,12 +28,10 @@
 - Installer resolves one immutable Git commit, stages all files, bounds each download, and rolls back replaced files if an install step fails.
 - Installer now refreshes main.py as well as core modules.
 - Discord webhook notifications handle 429 Retry-After, retry transient server errors, bound deduplication memory, suppress mentions, and log failures locally.
-- Anti-AFK remains disabled by default and now checks foreground package and display dimensions before tapping.
 - Package scanning no longer guesses based on generic executor names.
 - Added Python regression tests for local/manual execution.
 - Replaced the Blox Fruits-specific example label and Place ID with a generic Roblox configuration.
 - Updated README, modes guide, configuration example, and audit documentation.
-- APK sources were intentionally not changed.
 
 ## 0.5.2
 
@@ -39,7 +52,6 @@
 
 - Configuration validation, webhooks, test command, and backoff.
 
-
 ## Android UX and capability work (unreleased)
 
 - Replaced the custom Android `su` process code with libsu 6.0.0.
@@ -48,10 +60,9 @@
 - Root is optional and disabled by default.
 - Added Start monitoring / Stop monitoring controls and improved first-run setup labels.
 - Added strict APK configuration validation for Android package IDs, Place IDs, Roblox links, and Discord webhook URLs.
-- Move accessibility-tree traversal off the AccessibilityService callback, cap traversal work, and tolerate stale nodes.
-- Disabled app backup and cleartext traffic; removed broad package visibility and added narrow queries for common root-manager/cloaking packages.
+- Moved accessibility-tree traversal off the AccessibilityService callback, capped traversal work, and tolerated stale nodes.
+- Disabled app backup and cleartext traffic; reduced broad package visibility.
 - Made Python capability reporting platform-aware and prevent Android process-monitor commands from running on unsupported desktop OSes.
 - Updated platform and installation documentation, including free app prerequisites and optional tools.
 - Not built or device-tested; this is source-level work only.
-
 - Python non-root recovery no longer injects HOME; optional anti-AFK taps are gated behind verified root access.

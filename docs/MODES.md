@@ -1,89 +1,58 @@
 # Runtime modes and platform support
 
-Hoho Hub Rejoiner currently targets **Android devices**. The two Android implementations have different capabilities and setup requirements.
+HoHo Rejoiner targets Android devices. The Android APK and Rust Termux CLI are separate products.
 
 ## Platform support
 
-| Platform | APK | Python/Termux |
+| Platform | Android APK | Rust / Termux CLI |
 |---|---|---|
-| Android 7.0+ | Supported, best-effort | Supported in Termux |
+| Android 7.0+ | Supported, best-effort | Target platform; exact capability depends on Termux/device |
 | Android emulator / cloud phone | Device/image dependent | Device/image dependent |
-| Windows | Can build APK using Android Studio; cannot run APK natively | Not a supported runtime |
-| macOS | Can build APK using Android Studio; cannot run APK natively | Not a supported runtime |
-| Desktop Linux | Can build APK using Android Studio; cannot run APK natively | Not a supported runtime |
-| ChromeOS | Android runtime support varies by device | Not validated |
-
-The Python implementation uses Android package/process commands (`pidof`, `ps`, `am`, and `getprop`). It is not a general-purpose Windows/macOS/Linux Roblox monitor. The current code deliberately refuses to start its monitor on unsupported desktop operating systems rather than reporting misleading capability results.
+| Windows / macOS / desktop Linux | Can build APK using Android Studio; cannot run APK natively | Not a supported runtime |
+| ChromeOS | Android runtime support varies | Not validated |
 
 ## 1. Android APK
 
-Recommended when:
-- You want a graphical setup instead of a terminal wizard.
-- You want to inspect visible reconnect/error UI.
-- You want to use non-root accessibility recovery.
+The APK provides Android-native UI and an AccessibilityService. It can inspect text and controls exposed by Roblox, subject to Android accessibility limitations.
 
-Setup:
-1. Install the Roblox Android app.
-2. Install/build Hoho Rejoiner APK.
-3. Save a Place ID or Roblox HTTPS share/private-server link.
-4. Enable Hoho Rejoiner's Accessibility service in Android settings.
-5. Tap **Start monitoring** in the app.
-6. Optionally use **Check device access again** and enable root force-stop only if a working root manager grants access.
+Root is optional. RootBeer provides heuristic device-level indicators; libsu verifies whether the app has a granted root shell. Shizuku is not integrated.
 
-Root is optional. RootBeer provides heuristic device-level indicators; libsu verifies whether the app has a granted root shell. Both libraries are bundled by Gradle and are not separate user-installed apps. Shizuku is not integrated. Do not install a root solution solely for this app.
+The service cannot see every game-rendered surface, custom-rendered dialog, or system window. See [android/README.md](../android/README.md).
 
-Detection:
-- Reads text and content descriptions exposed in the active accessibility tree.
-- Looks for a limited set of disconnect/error phrases.
-- Tree traversal is capped to reduce work on very large views.
-- Accessibility cannot see every game-rendered UI or system-owned dialog.
+## 2. Rust / Termux CLI
 
-Recovery:
-- Tries visible Reconnect / Retry / Try Again controls.
-- Otherwise requests the configured Roblox link.
-- Optional root mode attempts `am force-stop` through libsu, then requests the link.
-- Root shell checks and commands run away from the UI thread.
-- Android accepting an activity launch is not proof of a successful server join.
+The Rust CLI replaces the legacy Python Termux script.
 
-## 2. Android / Termux Python
+### Commands and shell
 
-Best for:
-- Monitoring several configured Android package IDs from one Termux process.
-- Lightweight process-level monitoring.
-- Devices where the user is comfortable with terminal commands.
+- The binary is installed to `$PREFIX/bin/rejoiner`, so `rejoiner start` works from any directory. No `./` prefix or mandatory alias is required.
+- Setup asks whether the user wants optional shell completions/shortcuts. Shell startup files are never edited without consent.
+- `rejoiner start` runs in the foreground with a live status dashboard by default.
+- Ctrl+C is the normal stop method.
+- `rejoiner stop` also works from a second Termux session through a private local control channel; the dashboard explains how to use it.
+- `rejoiner status` shows current and last-known state, including stop instructions.
+- `rejoiner doctor` checks Termux/device setup and automatically saves a timestamped redacted report.
 
-Free prerequisites:
-- Termux from F-Droid or official Termux GitHub releases.
-- Python 3.10+ installed inside Termux.
-- Optional Termux:Boot from the same distribution source if automatic start after reboot is desired.
+### Device checks and optional apps
 
-Detection:
-- Checks whether the configured Android process exists.
-- Process-alive does not mean connected. A disconnect screen can remain visible while the Roblox process is alive.
-- Root is only reported when `su -c id` successfully returns UID 0. The presence of an `su` file alone is not proof of usable root access.
+Doctor checks Termux version/environment, package manager health, Android release/API, ABI, required commands, storage paths, package visibility, root capability, Roblox installation, and available background/wake-lock support. It does not silently install packages or change Android settings.
 
-Recovery:
-- Root: attempts `am force-stop`, then requests the configured Roblox link.
-- Non-root: Python does not send HOME or attempt input injection. It requests the configured Roblox link; the existing Roblox process may remain alive.
-- The app can still request a Roblox link launch without root, but cannot promise a clean restart.
+Termux:API is optional and requires both its Android add-on app and the `termux-api` package inside Termux. Termux:Boot is optional and only relevant to start-after-reboot behavior. Neither is required for foreground monitoring.
 
-Scheduling:
-- Multiple package entries are monitored sequentially.
-- Recovery is serialized. The legacy `max_concurrent_rejoins` setting does not create concurrent workers.
+### Detection and recovery
 
-## 3. Running both
+- Process detection reports whether Roblox is running; it does not prove that Roblox is connected to an experience.
+- Detecting a disconnect/kick screen while the process remains alive requires an optional Android AccessibilityService bridge, or another separately verified UI capture mechanism. A Rust CLI alone cannot call Android AccessibilityService APIs.
+- UIAutomator hierarchy dumps are ADB-oriented and must not be assumed to work for an ordinary Termux app UID.
+- Screenshot/OCR requires an explicitly consented companion capture implementation or verified privileged access; it is not enabled by default.
+- Recovery is configurable per Roblox package and detected state. Root force-stop is optional; non-root mode must not pretend it can force-stop Roblox.
+- Anti-AFK is not part of the Rust product.
+- The user-visible Launches counter increments only after a confirmed cold start: Roblox was absent before Rejoiner initiated the launch and a new process was observed afterwards. Accepted launch requests and cold starts are separate metrics.
 
-Both modes can target the same Roblox process and may send duplicate launch requests. Do not run both against the same package simultaneously.
+### Background constraints
 
-## Recommendation
+Foreground operation is the default. Android may kill Termux due to process limits or OEM battery management. Wake locks and battery guidance can improve reliability but cannot guarantee uninterrupted operation.
 
-| Situation | Suggested mode |
-|---|---|
-| Beginner who wants a graphical setup | APK |
-| Visible reconnect/error dialogs matter | APK |
-| Several configured Android app packages | Python/Termux |
-| Rooted Android device | Either; root is optional |
-| Non-root Android device | APK for UI-level recovery; Python only for process monitoring/link launch |
-| Windows/macOS/Linux desktop | Android Studio can build the APK; no desktop runtime is currently supported |
+## 3. Documentation
 
-See [Android setup and app prerequisites](../android/README.md) and the [main README](../README.md).
+See [Rust rewrite specification](RUST-TERMUX-REWRITE.md), [screen-detection research](audit/2026-12-14-roblox-screen-detection-research.md), [main README](../README.md), and [Android setup](../android/README.md).
