@@ -74,12 +74,15 @@ Private links, access codes, and the Discord webhook URL are entered without ter
 |---|---|
 | `rejoiner` | Show current status and setup guidance |
 | `rejoiner setup` | Create or replace the configuration |
+| `rejoiner config show` | Show settings with private values redacted |
+| `rejoiner config validate` | Validate the saved configuration |
 | `rejoiner validate` | Validate the saved configuration |
 | `rejoiner doctor` | Check Termux/device readiness and save a diagnostic report |
 | `rejoiner status` | Show monitor and configured-target status |
 | `rejoiner status --json` | Print machine-readable status |
 | `rejoiner paths` | Show configuration, data, log, report, and runtime paths |
 | `rejoiner start` | Start foreground monitoring; Ctrl+C stops it |
+| `rejoiner restart` | Gracefully stop the active monitor and start it again in the foreground |
 | `rejoiner stop` | Request graceful shutdown from another Termux session |
 | `rejoiner target list` | List configured targets without exposing private values |
 | `rejoiner target add` | Add a target through guided, secret-safe prompts |
@@ -90,6 +93,7 @@ Private links, access codes, and the Discord webhook URL are entered without ter
 | `rejoiner logs` | Show the latest operational log entries |
 | `rejoiner logs --lines 250` | Show a chosen number of recent log entries |
 | `rejoiner update` | Check the latest published version and show upgrade instructions |
+| `rejoiner version` | Show the installed version |
 | `rejoiner --version` | Show the installed version |
 
 A manual `test` launch is not counted by the monitor and does not prove that a server join succeeded.
@@ -143,7 +147,7 @@ The uninstaller attempts a graceful stop, removes the installed executable and t
 
 ## Development and verification
 
-See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md), [docs/RUST-TERMUX-REWRITE.md](docs/RUST-TERMUX-REWRITE.md), and [docs/PLAN.md](docs/PLAN.md).
+See the [installation guide](docs/INSTALLATION.md), [configuration guide](docs/CONFIGURATION.md), [troubleshooting guide](docs/TROUBLESHOOTING.md), [development guide](docs/DEVELOPMENT.md), [implementation specification](docs/RUST-TERMUX-REWRITE.md), and [engineering plan](docs/PLAN.md).
 
 Manual checks (do not run CI):
 
