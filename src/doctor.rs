@@ -88,6 +88,10 @@ pub fn run(paths: &AppPaths) -> Result<()> {
     let file = paths.report_dir.join(format!("device-report-{generated}.json"));
     fs::write(&file, serde_json::to_vec_pretty(&report)?)
         .with_context(|| format!("Could not save report to {}", file.display()))?;
+    #[cfg(unix)] {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o600))?;
+    }
     ui::success(&format!("Diagnostic report saved: {}", file.display()));
     if failures > 0 { ui::warning("This environment is not ready for normal operation."); }
     Ok(())
