@@ -23,9 +23,9 @@ This document tracks the Rust Termux CLI. The Android APK remains a separate com
 ## Remaining engineering work
 
 1. **Screen-level detection:** design and implement a consent-based Android AccessibilityService bridge. The CLI cannot access Android accessibility APIs directly. The bridge must be tested against actual Roblox disconnect, kick, loading, and normal gameplay screens before automatic UI recovery is enabled.
-2. **Diagnostics:** expand checks for battery optimization, wake-lock support, Android background restrictions, and command availability. Do not request root approval automatically.
-4. **Installer lifecycle:** validate clean installs, upgrades, interrupted builds, backup restoration, alias changes, and uninstall behavior on Termux.
-5. **Verification:** generate Cargo.lock and run formatting, check, clippy, tests, shell syntax checks, and manual device tests when a suitable toolchain/device is available.
+2. **Diagnostics:** expand checks for battery optimization and Android background restrictions. Do not request root approval automatically.
+3. **Installer lifecycle:** validate clean installs, upgrades, interrupted builds, backup restoration, alias changes, and uninstall behavior on Termux.
+4. **Verification:** generate Cargo.lock and run formatting, check, clippy, tests, shell syntax checks, and manual device tests when a suitable toolchain/device is available.
 
 ## Detection contract
 
