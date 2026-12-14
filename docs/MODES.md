@@ -1,55 +1,52 @@
 # Runtime modes and platform support
 
-Hoho Rejoiner targets Android devices. The Android APK and Rust Termux CLI are separate products.
+Hoho Rejoiner targets Android devices. The Android APK and Rust Termux CLI are separate components.
 
 ## Platform support
 
 | Platform | Android APK | Rust / Termux CLI |
 |---|---|---|
-| Android 7.0+ | Supported, best-effort | Target platform; exact capability depends on Termux/device |
-| Android emulator / cloud phone | Device/image dependent | Device/image dependent |
-| Windows / macOS / desktop Linux | Can build APK using Android Studio; cannot run APK natively | Not a supported runtime |
+| Android 7.0+ | Android-native component; device behavior varies | Target runtime; exact capability depends on Termux and device |
+| Android emulator / cloud phone | Image dependent | Image dependent |
+| Windows / macOS / desktop Linux | Can build the APK with Android Studio | Build and development only; not a supported runtime |
 | ChromeOS | Android runtime support varies | Not validated |
 
-## 1. Android APK
+## Rust / Termux CLI
 
-The APK provides Android-native UI and an AccessibilityService. It can inspect text and controls exposed by Roblox, subject to Android accessibility limitations.
+### Commands and shell behavior
 
-Root is optional. RootBeer provides heuristic device-level indicators; libsu verifies whether the app has a granted root shell. Shizuku is not integrated.
-
-The service cannot see every game-rendered surface, custom-rendered dialog, or system window. See [android/README.md](../android/README.md).
-
-## 2. Rust / Termux CLI
-
-### Commands and shell
-
-- The binary is installed to `$PREFIX/bin/rejoiner`, so `rejoiner start` works from any directory. No `./` prefix or mandatory alias is required.
-- The installer offers optional user-configurable shell aliases. It checks available commands and known startup-file aliases/functions, rejects detected conflicts, backs up edited files, and manages only its own marked block.
+- The binary installs to `$PREFIX/bin/rejoiner`, so `rejoiner start` works from any directory.
+- Optional aliases are user-configured. The installer checks common command and startup-file conflicts, backs up edited files, and modifies only its managed block.
 - `rejoiner start` runs in the foreground.
 - Ctrl+C is the normal stop method.
-- `rejoiner stop` also works from a second Termux session through a private local control channel.
-- `rejoiner status` shows the latest saved state and warns that a snapshot may be stale.
-- `rejoiner doctor` checks the current Termux/device environment and saves a timestamped JSON report.
-
-### Device checks and optional apps
-
-The current doctor checks Termux markers, Android build properties, device model, architecture, free storage, required command availability, and installed package identifiers containing Roblox. It does not request root approval or change Android settings. More detailed permission and background-execution checks remain planned.
-
-Termux:API is optional and requires both its Android add-on app and the `termux-api` package inside Termux. Termux:Boot is optional and only relevant to start-after-reboot behavior. Neither is required for foreground monitoring.
+- `rejoiner stop` works from another Termux session through an authenticated local control socket.
+- `rejoiner status` reports the latest saved monitor snapshot and warns when it may be stale.
+- `rejoiner doctor` checks Termux/device readiness and writes a timestamped diagnostic report.
+- `rejoiner test TARGET` sends one manual launch request. It does not affect the monitor counter.
+- `rejoiner logs` displays recent operational events.
+- `rejoiner update` checks the latest release/version and displays the safe installer-based upgrade path.
 
 ### Detection and recovery
 
-- Process detection reports whether the configured Android app is running; it does not prove that Roblox is connected to an experience.
-- The current monitor can request a cold launch when the configured app process is absent. It does not detect a disconnect/kick screen while the process remains alive.
-- Reliable disconnect/kick detection requires an optional Android AccessibilityService bridge or another separately verified UI capture mechanism. A Rust CLI alone cannot call Android AccessibilityService APIs.
-- UIAutomator hierarchy dumps are ADB-oriented and must not be assumed to work for an ordinary Termux app UID.
-- Screenshot/OCR requires an explicitly consented companion capture implementation or verified privileged access; it is not enabled by default.
-- The Launches counter increments only after an accepted cold-launch request is followed by detection of the app process. Already-running apps and unconfirmed launches do not count.
+- The CLI checks Android process presence using `pidof` with a `ps` fallback.
+- Repeated absence checks reduce false recovery triggers.
+- Before launching, the process is checked again.
+- Recovery is sequential and uses configurable loading timeout, cooldown, failure cap, and exponential backoff.
+- Android launch intents are package-scoped and bounded by a subprocess timeout.
+- The launch counter increments only after Android accepts a cold-launch request and the new process is observed.
+- Process presence does not prove that Roblox is connected to an experience.
+- The CLI cannot currently detect a disconnect or kick screen while the Roblox process remains alive.
+
+### Screen-level observation
+
+Reliable UI-level detection requires an Android AccessibilityService companion or another separately verified capture mechanism. A Termux Rust process cannot call Android AccessibilityService APIs directly. UIAutomator/OCR availability is not assumed. A bridge must be consent-based, authenticated, versioned, and validated against real Roblox UI states before it can trigger recovery.
+
+### Notifications
+
+Optional Discord notifications are sent only to a validated Discord webhook URL. Requests have bounded timeouts, redirect following is disabled, duplicate events are suppressed, and rate limits are respected within a limited retry budget. The webhook URL is not printed in logs or diagnostics.
 
 ### Background constraints
 
-Foreground operation is the default. Android may kill Termux due to process limits or OEM battery management. Wake locks and battery guidance can improve reliability but cannot guarantee uninterrupted operation.
+Foreground operation is the default. Android may stop Termux because of process limits or OEM battery management. Battery-unrestricted settings and wake locks may improve reliability but cannot guarantee uninterrupted operation.
 
-## 3. Documentation
-
-See [Rust implementation specification](RUST-TERMUX-REWRITE.md), [screen-detection research](audit/2026-12-14-roblox-screen-detection-research.md), [main README](../README.md), and [Android setup](../android/README.md).
+See [the implementation specification](RUST-TERMUX-REWRITE.md), [the roadmap](PLAN.md), and [the screen-detection research](audit/2026-12-14-roblox-screen-detection-research.md).
