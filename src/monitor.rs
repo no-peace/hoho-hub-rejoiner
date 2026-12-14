@@ -44,7 +44,7 @@ pub fn run(config: AppConfig, paths: &AppPaths) -> Result<()> {
     ui::header("Hoho Rejoiner · Monitor", env!("CARGO_PKG_VERSION"));
     println!("  Mode       Foreground");
     println!("  Targets    {}", targets.iter().filter(|item| item.target.enabled).count());
-    println!("  Stop       Press Ctrl+C");
+    println!("  Stop       Ctrl+C or rejoiner stop from a second Termux session");
     println!("  Detection  Android process state (not session/UI state)");
     println!();
 
