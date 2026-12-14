@@ -1,0 +1,144 @@
+use anyhow::{Context, Result};
+use serde::Serialize;
+use std::{fs, path::PathBuf, sync::{atomic::{AtomicBool, Ordering}, Arc}, thread, time::{Duration, Instant, SystemTime, UNIX_EPOCH}};
+use crate::{config::{AppConfig, TargetConfig}, paths::AppPaths, platform, ui};
+
+#[derive(Clone, Serialize)]
+struct TargetStatus {
+    name: String, package: String, enabled: bool, state: String,
+    launches_started: u64, consecutive_failures: u32, last_error: String,
+}
+#[derive(Serialize)]
+struct Snapshot {
+    application: &'static str, version: &'static str, running: bool, pid: u32,
+    updated_unix: u64, launches_started: u64, targets: Vec<TargetStatus>,
+}
+struct Runtime {
+    target: TargetConfig, state: TargetStatus, missed_checks: u32,
+    loading_until: Option<Instant>, cooldown_until: Option<Instant>,
+}
+
+pub fn run(config: AppConfig, paths: &AppPaths) -> Result<()> {
+    paths.ensure_directories()?;
+    let running = Arc::new(AtomicBool::new(true));
+    let signal_flag = Arc::clone(&running);
+    ctrlc::set_handler(move || { signal_flag.store(false, Ordering::SeqCst); })
+        .context("Could not install Ctrl+C handler")?;
+    let mut targets: Vec<Runtime> = config.targets.into_iter().map(|target| {
+        let enabled = target.enabled;
+        Runtime {
+            state: TargetStatus { name: target.name.clone(), package: target.package.clone(),
+                enabled, state: if enabled { "starting" } else { "disabled" }.into(),
+                launches_started: 0, consecutive_failures: 0, last_error: String::new() },
+            target, missed_checks: 0, loading_until: None, cooldown_until: None,
+        }
+    }).collect();
+
+    ui::header("Hoho Rejoiner · Monitor", env!("CARGO_PKG_VERSION"));
+    println!("  Mode       Foreground");
+    println!("  Targets    {}", targets.iter().filter(|item| item.target.enabled).count());
+    println!("  Stop       Press Ctrl+C");
+    println!("  Detection  Android process state (not session/UI state)");
+    println!();
+
+    let mut last_status = Instant::now();
+    while running.load(Ordering::SeqCst) {
+        let now = Instant::now();
+        for runtime in &mut targets {
+            if !runtime.target.enabled { continue; }
+            let alive = platform::is_process_running(&runtime.target.package);
+            if alive {
+                runtime.missed_checks = 0;
+                runtime.loading_until = None;
+                runtime.cooldown_until = None;
+                runtime.state.state = "running".into();
+                runtime.state.consecutive_failures = 0;
+                runtime.state.last_error.clear();
+                continue;
+            }
+            if let Some(deadline) = runtime.loading_until {
+                if now < deadline { runtime.state.state = "launching".into(); continue; }
+                runtime.loading_until = None;
+                runtime.state.consecutive_failures = runtime.state.consecutive_failures.saturating_add(1);
+                runtime.state.last_error = "Roblox process was not detected before the launch timeout".into();
+                runtime.state.state = "cooldown".into();
+                runtime.cooldown_until = Some(now + Duration::from_secs(config.global.recovery_cooldown_seconds));
+                continue;
+            }
+            if let Some(deadline) = runtime.cooldown_until {
+                if now < deadline { runtime.state.state = "cooldown".into(); continue; }
+                runtime.cooldown_until = None;
+                runtime.state.consecutive_failures = runtime.state.consecutive_failures.saturating_sub(1);
+            }
+            runtime.missed_checks = runtime.missed_checks.saturating_add(1);
+            runtime.state.state = "suspect".into();
+            if runtime.missed_checks < 3 { continue; }
+            if runtime.state.consecutive_failures >= config.global.max_consecutive_failures {
+                runtime.state.state = "paused".into();
+                runtime.state.last_error = "Recovery paused after reaching the consecutive failure limit".into();
+                continue;
+            }
+
+            // Re-check immediately before launch. Only a confirmed absent process
+            // can produce a counted cold-start request.
+            let was_running = platform::is_process_running(&runtime.target.package);
+            if was_running {
+                runtime.state.state = "running".into();
+                runtime.missed_checks = 0;
+                continue;
+            }
+            runtime.state.state = "launching".into();
+            match platform::launch_target(&runtime.target) {
+                Ok(()) => {
+                    if !was_running { runtime.state.launches_started = runtime.state.launches_started.saturating_add(1); }
+                    runtime.missed_checks = 0;
+                    runtime.loading_until = Some(Instant::now() + Duration::from_secs(config.global.loading_timeout_seconds));
+                    runtime.state.last_error.clear();
+                    ui::success(&format!("{} · Android accepted cold-launch request", runtime.target.name));
+                }
+                Err(error) => {
+                    runtime.state.consecutive_failures = runtime.state.consecutive_failures.saturating_add(1);
+                    runtime.state.last_error = format!("{error:#}");
+                    runtime.state.state = "cooldown".into();
+                    runtime.cooldown_until = Some(Instant::now() + Duration::from_secs(config.global.recovery_cooldown_seconds));
+                    ui::warning(&format!("{} · {}", runtime.target.name, runtime.state.last_error));
+                }
+            }
+        }
+
+        if last_status.elapsed() >= Duration::from_secs(1) {
+            print_status(&targets);
+            write_snapshot(&paths.data_dir.join("status.json"), &targets, true)?;
+            last_status = Instant::now();
+        }
+        let interval = if targets.iter().any(|item| item.state.state == "suspect") {
+            config.global.suspect_poll_seconds
+        } else { config.global.healthy_poll_seconds };
+        thread::sleep(Duration::from_secs_f64(interval.clamp(0.2, 3600.0)));
+    }
+    write_snapshot(&paths.data_dir.join("status.json"), &targets, false)?;
+    println!();
+    ui::success("Monitoring stopped.");
+    Ok(())
+}
+
+fn print_status(targets: &[Runtime]) {
+    for runtime in targets {
+        let state = &runtime.state;
+        println!("  {:<18} {:<10} launches: {}", state.name, state.state, state.launches_started);
+        if !state.last_error.is_empty() { ui::warning(&format!("{}: {}", state.name, state.last_error)); }
+    }
+}
+fn write_snapshot(path: &PathBuf, targets: &[Runtime], running: bool) -> Result<()> {
+    let total = targets.iter().map(|item| item.state.launches_started).sum();
+    let snapshot = Snapshot {
+        application: "Hoho Rejoiner", version: env!("CARGO_PKG_VERSION"),
+        running, pid: std::process::id(),
+        updated_unix: SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs(),
+        launches_started: total, targets: targets.iter().map(|item| item.state.clone()).collect(),
+    };
+    let temp = path.with_extension(format!("{}.tmp", std::process::id()));
+    fs::write(&temp, serde_json::to_vec_pretty(&snapshot)?)?;
+    fs::rename(&temp, path).with_context(|| format!("Could not update status snapshot {}", path.display()))?;
+    Ok(())
+}
