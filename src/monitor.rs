@@ -65,7 +65,12 @@ pub fn run(
     paths.ensure_directories()?;
     let mut webhook = WebhookClient::new(config.global.webhook_url.clone(), Duration::from_secs(4));
     let running = Arc::new(AtomicBool::new(true));
-    let _control_server = ControlServer::start(paths, Arc::clone(&running))?;
+    let _control_server = {
+        #[cfg(unix)]
+        { Some(ControlServer::start(paths, Arc::clone(&running))?) }
+        #[cfg(not(unix))]
+        { None::<ControlServer> }
+    };
     let signal_flag = Arc::clone(&running);
     let monitor_thread = thread::current();
     ctrlc::set_handler(move || {
@@ -77,10 +82,10 @@ pub fn run(
     // experience. Otherwise a second invocation could launch Roblox and only
     // then discover that another monitor already owns the session.
     let initial_launch = if let Some(target) = initial_target {
-        if !backend.is_package_installed(&target.package) {
+        if !backend.is_package_installed(&target.package)? {
             anyhow::bail!("Roblox package '{}' is not installed or cannot be queried. Run 'rejoiner doctor' to inspect detected packages.", target.package);
         }
-        let was_running = backend.is_process_running(&target.package);
+        let was_running = backend.is_process_running(&target.package)?;
         ui::info(&format!("Opening saved experience '{}'...", target.name));
         backend.launch(&target)?;
         ui::success("Android accepted the selected experience launch request. This does not prove that a server join succeeded.");
@@ -134,7 +139,7 @@ pub fn run(
         .collect();
 
     for runtime in &mut targets {
-        if runtime.target.enabled && !backend.is_package_installed(&runtime.target.package) {
+        if runtime.target.enabled && !backend.is_package_installed(&runtime.target.package)? {
             runtime.state.state = "unavailable".into();
             runtime.state.last_error =
                 "Configured Android package is not installed or cannot be queried".into();
@@ -287,7 +292,7 @@ pub fn run(
 
             // Re-check immediately before launch. Only a confirmed absent process
             // can produce a counted cold-start request.
-            let was_running = backend.is_process_running(&runtime.target.package);
+            let was_running = backend.is_process_running(&runtime.target.package)?;
             if was_running {
                 runtime.state.state = "running".into();
                 runtime.missed_checks = 0;
