@@ -17,7 +17,11 @@ confirm() {
 
 [[ -n "${PREFIX:-}" && "$PREFIX" == *com.termux* ]] || fail "Run this uninstaller inside Termux."
 if command -v pgrep >/dev/null 2>&1 && pgrep -f "$APP_BIN start" >/dev/null 2>&1; then
-    fail "A Rejoiner monitor may still be active. Stop it with Ctrl+C in its foreground session, then retry."
+    [[ -x "$APP_BIN" ]] || fail "A monitor may still be active, but the installed command is missing; stop it with Ctrl+C first."
+    info "Requesting a graceful stop from the active monitor..."
+    "$APP_BIN" stop || fail "Could not verify a graceful stop. Stop the monitor with Ctrl+C and retry."
+    sleep 1
+    pgrep -f "$APP_BIN start" >/dev/null 2>&1 && fail "The monitor has not exited yet. Wait and retry."
 fi
 
 printf '\nHoho Rejoiner uninstaller\n'
