@@ -128,6 +128,18 @@ fn prompt(label: &str) -> Result<String> {
     let mut value = String::new(); io::stdin().read_line(&mut value)?;
     Ok(value.trim().to_owned())
 }
+fn prompt_default(label: &str, default: &str) -> Result<String> {
+    let value = prompt(&format!("{label} [{default}]: "))?;
+    Ok(if value.is_empty() { default.to_owned() } else { value })
+}
+fn prompt_u64(label: &str, default: u64) -> Result<u64> {
+    let value = prompt_default(label, &default.to_string())?;
+    value.parse().with_context(|| format!("{label} must be a whole number"))
+}
+fn prompt_f64(label: &str, default: f64) -> Result<f64> {
+    let value = prompt_default(label, &default.to_string())?;
+    value.parse().with_context(|| format!("{label} must be a number"))
+}
 pub fn run_setup(paths: &AppPaths) -> Result<()> {
     paths.ensure_directories()?;
     ui::header("Hoho Rejoiner · Setup", env!("CARGO_PKG_VERSION"));
@@ -137,20 +149,53 @@ pub fn run_setup(paths: &AppPaths) -> Result<()> {
             ui::info("Existing configuration preserved."); return Ok(());
         }
     }
-    let name = prompt("Target name [Roblox]: ")?;
-    let package = prompt("Android package [com.roblox.client]: ")?;
-    let place_id = prompt("Experience Place ID (or leave blank to use a link): ")?;
-    let private_link = prompt("Private server/share link (or leave blank): ")?;
-    let target = TargetConfig {
-        name: if name.is_empty() { "Roblox".into() } else { name },
-        package: if package.is_empty() { "com.roblox.client".into() } else { package },
-        place_id, private_link, ..TargetConfig::default()
+
+    println!("Configure one or more Roblox Android app targets. Private values are entered without terminal echo.");
+    let mut targets = Vec::new();
+    loop {
+        let index = targets.len() + 1;
+        println!();
+        ui::info(&format!("Target {index}"));
+        let name = prompt_default("Friendly target name", if index == 1 { "Roblox" } else { "Roblox Alt" })?;
+        let package = prompt_default("Android package identifier", "com.roblox.client")?;
+        let place_id = prompt("Experience Place ID (leave blank when using a link): ")?;
+        let private_link = rpassword::prompt_password("Private server/share link (hidden, optional): ")?;
+        let access_code = rpassword::prompt_password("Private server access code (hidden, optional): ")?;
+        let job_id = prompt("Specific Job ID (optional): ")?;
+        targets.push(TargetConfig {
+            name, package, place_id, private_link, access_code, job_id,
+            ..TargetConfig::default()
+        });
+        if prompt("Add another target? [y/N]: ")?.to_ascii_lowercase() != "y" { break; }
+    }
+
+    println!();
+    ui::info("Global monitoring settings");
+    let strictness = prompt_default("Detection strictness (aggressive/balanced/conservative)", "balanced")?;
+    let healthy_poll_seconds = prompt_f64("Normal polling interval in seconds", 1.5)?;
+    let suspect_poll_seconds = prompt_f64("Suspect polling interval in seconds", 0.6)?;
+    let loading_timeout_seconds = prompt_u64("Launch verification timeout in seconds", 90)?;
+    let recovery_cooldown_seconds = prompt_u64("Initial recovery cooldown in seconds", 12)?;
+    let max_backoff_seconds = prompt_u64("Maximum retry backoff in seconds", 3600)?;
+    let max_consecutive_failures = prompt_u64("Maximum consecutive failures before pausing", 5)?;
+    let backoff_multiplier = prompt_f64("Exponential backoff multiplier", 1.6)?;
+    let config = AppConfig {
+        global: GlobalConfig {
+            strictness, healthy_poll_seconds, suspect_poll_seconds, loading_timeout_seconds,
+            recovery_cooldown_seconds, max_backoff_seconds,
+            max_consecutive_failures: u32::try_from(max_consecutive_failures)
+                .context("Maximum consecutive failures is too large")?,
+            backoff_multiplier, ..GlobalConfig::default()
+        },
+        targets, ..AppConfig::default()
     };
-    let config = AppConfig { targets: vec![target], ..AppConfig::default() };
-    config.validate()?; config.save(&paths.config_file)?;
+    config.validate()?;
+    config.save(&paths.config_file)?;
     ui::success(&format!("Configuration saved to {}", paths.config_file.display()));
+    ui::info(&format!("{} target(s) configured. Run rejoiner validate before starting.", config.targets.len()));
     Ok(())
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;
