@@ -15,7 +15,7 @@ This document tracks the Rust Termux CLI. The Android APK remains a separate com
 - [x] Discord webhook notifications with bounded retries, rate limiting, and duplicate suppression.
 - [x] Safe configuration import from supported existing checkout locations.
 - [x] Target list/add/remove/enable/disable commands with secret-safe prompts and confirmation for removal.
-- [x] Manual launch test, log viewer, and read-only update check.
+- [x] Manual launch test, log viewer, read-only update check, restart command, and redacted configuration display.
 - [x] Termux installer/uninstaller with rollback-aware binary replacement and optional aliases.
 - [x] Owner-only configuration, status, report, and log storage.
 - [x] Rust unit tests for configuration, command execution, launch URI handling, launch accounting, notifications, and semantic-version ordering.
