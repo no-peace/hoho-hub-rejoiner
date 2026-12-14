@@ -24,7 +24,9 @@ pub fn launch_target(target: &TargetConfig) -> Result<()> {
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
     if !output.status.success() || format!("{stdout}{stderr}").to_ascii_lowercase().contains("error:") {
-        bail!("Android did not accept the launch request: {}", concise(&format!("{stdout} {stderr}")));
+        // Android may echo the full intent URI, including private-server access codes.
+        // Never copy command output into logs or the status file.
+        bail!("Android rejected the launch request (exit status {}).", output.status.code().unwrap_or(-1));
     }
     Ok(())
 }
@@ -51,11 +53,6 @@ fn valid_package(value: &str) -> bool {
         && part.as_bytes()[0].is_ascii_alphanumeric()
         && part.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_'))
 }
-fn concise(value: &str) -> String {
-    let cleaned = value.split_whitespace().collect::<Vec<_>>().join(" ");
-    if cleaned.len() > 220 { format!("{}…", &cleaned[..220]) } else { cleaned }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
