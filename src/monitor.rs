@@ -171,7 +171,7 @@ fn status_text(targets: &[Runtime]) -> String {
         if !state.last_error.is_empty() { lines.push(format!("    ! {}", state.last_error)); }
     }
     lines.push("────────────────────────────────────────────────────".into());
-    lines.push("Ctrl+C to stop".into());
+    lines.push("Ctrl+C to stop · or run rejoiner stop from another Termux session".into());
     lines.join("\n")
 }
 fn render_status(dashboard: &str) {
