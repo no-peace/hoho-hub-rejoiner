@@ -136,12 +136,12 @@ Before automatic UI recovery is enabled, the bridge must:
 - Be tested against real Roblox UI on supported Android versions and OEMs.
 
 Other remaining work:
-- Verify profile selection and initial deep-link dispatch when Roblox is closed and already running.
+- Verify profile selection and initial deep-link dispatch when Roblox is closed and already running; ensure a second start cannot dispatch a launch before the monitor lock is acquired.
 - Verify current public game URLs and private/share links from real Roblox clients, including invite-link variants.
-- Add automated tests for ambiguous package selection and duplicate-package rejection in `--all` mode.
+- [x] Add automated tests for ambiguous package selection and duplicate-package rejection in `--all` mode.
 - Add a profile rename/edit command without requiring manual JSON changes.
 - Consider optional root force-stop only after a verified screen-level recovery trigger exists. It must require explicit opt-in and must never request root permission automatically.
-- Add target-specific add/remove/enable/disable commands.
+- [x] Add profile-specific add/remove/enable/disable commands.
 - Expand permission and background restriction diagnostics.
 - Generate Cargo.lock and complete local formatting/build/lint/test checks.
 - Validate installer upgrade/rollback and uninstall flows on Termux.
