@@ -33,11 +33,12 @@ Implemented commands:
 - `rejoiner start` — foreground monitor.
 - `rejoiner stop` — authenticated stop request from another session.
 - `rejoiner test TARGET` — one manual launch request.
+- `rejoiner target list/add/remove/enable/disable` — safe per-target management.
 - `rejoiner logs [--lines N]` — recent operational log entries.
 - `rejoiner update` — read-only update check and safe upgrade instructions.
 - `rejoiner --version` — installed version.
 
-Target add/remove/enable/disable subcommands are not implemented yet. Setup currently replaces the full configuration only after an explicit `REPLACE` confirmation.
+Per-target list/add/remove/enable/disable commands are implemented. Adding uses hidden prompts for private values; removal requires an explicit `REMOVE` confirmation. Setup can still replace the full configuration only after an explicit `REPLACE` confirmation. When the new configuration file is absent, supported settings can be imported from a previous checkout without modifying the source file.
 
 ## 3. Configuration
 
