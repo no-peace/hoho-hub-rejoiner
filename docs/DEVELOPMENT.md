@@ -33,9 +33,9 @@ Run checks manually during development:
 
 ```sh
 cargo fmt --check
-cargo check --locked
-cargo clippy --locked --all-targets -- -D warnings
-cargo test --locked
+cargo check
+cargo clippy --all-targets -- -D warnings
+cargo test
 bash -n install.sh
 bash -n uninstall.sh
 ```
