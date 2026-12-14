@@ -1,0 +1,329 @@
+mod command;
+mod config;
+mod control;
+mod doctor;
+mod paths;
+mod platform;
+mod monitor;
+mod ui;
+mod webhook;
+mod update;
+use anyhow::Result;
+use clap::{Parser, Subcommand};
+use crate::{config::AppConfig, paths::AppPaths};
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+#[derive(Debug, Parser)]
+#[command(name = "rejoiner", version = VERSION, about = "Roblox experience recovery for Android and Termux")]
+#[command(styles = ui::clap_styles())]
+struct Cli {
+    #[command(subcommand)] command: Option<Commands>,
+    /// Disable terminal colors.
+    #[arg(long, global = true)] no_color: bool,
+}
+#[derive(Debug, Subcommand)]
+enum ConfigCommands {
+    /// Show effective settings while redacting all private values.
+    Show,
+    /// Validate the saved configuration.
+    Validate,
+}
+#[derive(Debug, Subcommand)]
+enum TargetCommands {
+    /// List configured targets without displaying private values.
+    List,
+    /// Add a target using hidden prompts for private values.
+    Add,
+    /// Remove a target by its name or package identifier.
+    Remove { name: String },
+    /// Enable a configured target.
+    Enable { name: String },
+    /// Disable a configured target.
+    Disable { name: String },
+}
+#[derive(Debug, Subcommand)]
+enum Commands {
+    /// Check Termux, Android, permissions, and required commands.
+    Doctor { /// Explicitly request a root availability check from the root manager.
+        #[arg(long)] check_root: bool
+    },
+    /// Create or edit the target configuration.
+    Setup,
+    /// Validate the saved configuration.
+    Validate,
+    /// Inspect or validate configuration without exposing secrets.
+    Config { #[command(subcommand)] command: ConfigCommands },
+    /// Show the current monitor state and configured targets.
+    Status { /// Print stable machine-readable JSON.
+        #[arg(long)] json: bool
+    },
+    /// Start foreground monitoring. Press Ctrl+C to stop.
+    Start,
+    /// Stop the active monitor and start it again in the foreground.
+    Restart,
+    /// Request a graceful stop from another Termux session.
+    Stop,
+    /// Send one manual launch request for a configured target (does not count as a monitor launch).
+    Test { target: String },
+    /// Check the latest published version and show safe upgrade instructions.
+    Update,
+    /// Print the most recent monitor log entries.
+    Logs { #[arg(long, default_value_t = 100)] lines: usize },
+    /// Manage configured Roblox targets.
+    Target { #[command(subcommand)] command: TargetCommands },
+    /// Print application and configuration paths.
+    Paths,
+    /// Print the installed product version.
+    Version,
+}
+fn main() {
+    if let Err(error) = run() { ui::error(&format!("{error:#}")); std::process::exit(1); }
+}
+fn run() -> Result<()> {
+    let cli = Cli::parse();
+    ui::set_color_enabled(!cli.no_color);
+    let paths = AppPaths::discover()?;
+    match cli.command.unwrap_or(Commands::Status { json: false }) {
+        Commands::Doctor { check_root } => doctor::run(&paths, check_root),
+        Commands::Setup => config::run_setup(&paths),
+        Commands::Validate => validate_config(&paths),
+        Commands::Config { command } => match command {
+            ConfigCommands::Validate => validate_config(&paths),
+            ConfigCommands::Show => show_config(&paths),
+        },
+        Commands::Status { json } => show_status(&paths, json),
+        Commands::Start => start_monitor(&paths),
+        Commands::Restart => restart_monitor(&paths),
+        Commands::Stop => {
+            control::request_stop(&paths)?;
+            ui::success("Stop request accepted. The monitor is shutting down.");
+            Ok(())
+        },
+        Commands::Test { target } => test_target(&paths, &target),
+        Commands::Logs { lines } => show_logs(&paths, lines),
+        Commands::Update => update::run(),
+        Commands::Target { command } => manage_target(&paths, command),
+        Commands::Version => { println!("Hoho Rejoiner v{}", VERSION); Ok(()) },
+        Commands::Paths => {
+            println!("Config   : {}", paths.config_file.display());
+            println!("Data     : {}", paths.data_dir.display());
+            println!("Logs     : {}", paths.log_dir.join("rejoiner.log").display());
+            println!("Reports  : {}", paths.report_dir.display());
+            println!("Runtime  : {}", paths.runtime_dir.display());
+            Ok(())
+        }
+    }
+}
+fn show_status(paths: &AppPaths, json: bool) -> Result<()> {
+    let config = AppConfig::load(&paths.config_file).ok();
+    let monitor_snapshot = std::fs::read(paths.data_dir.join("status.json")).ok()
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok());
+    let monitor_active = control::is_monitor_active(paths);
+    let monitor_state = if monitor_active {
+        "running"
+    } else {
+        monitor_snapshot.as_ref().and_then(|value| value.get("running"))
+            .and_then(serde_json::Value::as_bool).map(|running| if running { "stopped (last snapshot was running)" } else { "stopped" })
+            .unwrap_or("no monitor snapshot")
+    };
+    let snapshot_targets = monitor_snapshot.as_ref().and_then(|value| value.get("targets"))
+        .and_then(serde_json::Value::as_array);
+    let snapshot = serde_json::json!({
+        "application": "Hoho Rejoiner", "version": VERSION, "monitor": monitor_state,
+        "monitor_active": monitor_active, "last_monitor_snapshot": monitor_snapshot.clone(),
+        "configuration": if config.is_some() { "valid" } else { "not_configured_or_invalid" },
+        "targets": config.as_ref().map(|value| value.targets.iter().map(|target| serde_json::json!({
+            "name": target.name, "package": target.package, "enabled": target.enabled
+        })).collect::<Vec<_>>()).unwrap_or_default()
+    });
+    if json { println!("{}", serde_json::to_string_pretty(&snapshot)?); return Ok(()); }
+    ui::header("Hoho Rejoiner", VERSION);
+    println!("  Monitor        {monitor_state}");
+    if monitor_active {
+        if let Some(uptime) = monitor_snapshot.as_ref().and_then(|value| value.get("uptime_seconds")).and_then(serde_json::Value::as_u64) {
+            println!("  Uptime         {}", format_uptime(uptime));
+        }
+    }
+    match config {
+        Some(value) => {
+            ui::success(&format!("Configuration valid · {} target(s)", value.targets.len()));
+            for target in value.targets {
+                let runtime = snapshot_targets.and_then(|items| items.iter().find(|item|
+                    item.get("package").and_then(serde_json::Value::as_str) == Some(target.package.as_str())
+                ));
+                let state = runtime.and_then(|item| item.get("state")).and_then(serde_json::Value::as_str).unwrap_or("not observed");
+                let launches = runtime.and_then(|item| item.get("launches_started")).and_then(serde_json::Value::as_u64).unwrap_or(0);
+                println!("  {:<22} {} · {} · {} · launches: {}", target.name, target.package,
+                    if target.enabled { "enabled" } else { "disabled" }, state, launches);
+                if let Some(error) = runtime.and_then(|item| item.get("last_error")).and_then(serde_json::Value::as_str).filter(|value| !value.is_empty()) {
+                    println!("    ! {error}");
+                }
+            }
+        }
+        None => {
+            ui::warning("No valid configuration found.");
+            println!("  Run rejoiner setup to configure Roblox targets.");
+        }
+    }
+    println!();
+    println!("  Start          rejoiner start");
+    println!("  Diagnostics    rejoiner doctor");
+    println!("  Stop           Ctrl+C or rejoiner stop in a second Termux session");
+    Ok(())
+}
+
+fn test_target(paths: &AppPaths, query: &str) -> Result<()> {
+    if !platform::is_termux() {
+        anyhow::bail!("Manual launch tests must be run inside Termux on Android.");
+    }
+    let config = AppConfig::load(&paths.config_file)?;
+    let target = config.targets.iter().find(|item|
+        item.name.eq_ignore_ascii_case(query) || item.package.eq_ignore_ascii_case(query)
+    ).ok_or_else(|| anyhow::anyhow!("No configured target matches '{}'.", query))?;
+    if !target.enabled {
+        anyhow::bail!("Target '{}' is disabled. Enable it in your configuration first.", target.name);
+    }
+    if !platform::is_package_installed(&target.package) {
+        anyhow::bail!("The configured Android package is not installed or cannot be queried.");
+    }
+    platform::launch_target(target)?;
+    ui::success(&format!("Android accepted the launch request for '{}'. This does not confirm a server join and is not counted by the monitor.", target.name));
+    Ok(())
+}
+
+fn show_logs(paths: &AppPaths, requested_lines: usize) -> Result<()> {
+    let path = paths.log_dir.join("rejoiner.log");
+    let backup = paths.log_dir.join("rejoiner.log.1");
+    if !path.exists() && !backup.exists() {
+        ui::info("No monitor log has been written yet.");
+        return Ok(());
+    }
+    let mut content = String::new();
+    if backup.exists() { content.push_str(&std::fs::read_to_string(&backup)?); }
+    if path.exists() { content.push_str(&std::fs::read_to_string(&path)?); }
+    let lines: Vec<&str> = content.lines().collect();
+    let count = requested_lines.clamp(1, 5000);
+    for line in lines.iter().rev().take(count).collect::<Vec<_>>().into_iter().rev() {
+        println!("{line}");
+    }
+    Ok(())
+}
+
+fn manage_target(paths: &AppPaths, command: TargetCommands) -> Result<()> {
+    match command {
+        TargetCommands::Add => config::run_add_target(paths),
+        TargetCommands::List => {
+            let config = AppConfig::load(&paths.config_file)?;
+            println!("{:<22} {:<36} {}", "NAME", "PACKAGE", "STATE");
+            for target in config.targets {
+                println!("{:<22} {:<36} {}", target.name, target.package,
+                    if target.enabled { "enabled" } else { "disabled" });
+            }
+            Ok(())
+        }
+        TargetCommands::Remove { name } => {
+            let mut config = AppConfig::load(&paths.config_file)?;
+            let Some(index) = config.targets.iter().position(|target|
+                target.name.eq_ignore_ascii_case(&name) || target.package.eq_ignore_ascii_case(&name)
+            ) else { anyhow::bail!("No configured target matches '{}'.", name); };
+            let label = config.targets[index].name.clone();
+            if prompt_confirmation(&format!("Type REMOVE to delete target '{}': ", label))? != "REMOVE" {
+                ui::info("Target removal cancelled.");
+                return Ok(());
+            }
+            config.targets.remove(index);
+            if config.targets.is_empty() {
+                std::fs::remove_file(&paths.config_file)?;
+                ui::success("Removed the final target and cleared the configuration. Run rejoiner setup to add targets again.");
+                return Ok(());
+            }
+            config.validate()?;
+            config.save(&paths.config_file)?;
+            ui::success(&format!("Removed target '{}'.", label));
+            Ok(())
+        }
+        TargetCommands::Enable { name } => set_target_enabled(paths, &name, true),
+        TargetCommands::Disable { name } => set_target_enabled(paths, &name, false)
+    }
+}
+
+fn prompt_confirmation(label: &str) -> Result<String> {
+    use std::io::Write;
+    print!("{label}");
+    std::io::stdout().flush()?;
+    let mut value = String::new();
+    std::io::stdin().read_line(&mut value)?;
+    Ok(value.trim().to_owned())
+}
+
+fn set_target_enabled(paths: &AppPaths, name: &str, enabled: bool) -> Result<()> {
+    let mut config = AppConfig::load(&paths.config_file)?;
+    let target = config.targets.iter_mut().find(|target|
+        target.name.eq_ignore_ascii_case(name) || target.package.eq_ignore_ascii_case(name)
+    ).ok_or_else(|| anyhow::anyhow!("No configured target matches '{}'.", name))?;
+    target.enabled = enabled;
+    let label = target.name.clone();
+    config.validate()?;
+    config.save(&paths.config_file)?;
+    ui::success(&format!("Target '{}' {}.", label, if enabled { "enabled" } else { "disabled" }));
+    Ok(())
+}
+
+fn validate_config(paths: &AppPaths) -> Result<()> {
+    let config = AppConfig::load(&paths.config_file)?;
+    config.validate()?;
+    ui::success(&format!("Configuration is valid ({} target(s)).", config.targets.len()));
+    Ok(())
+}
+
+fn show_config(paths: &AppPaths) -> Result<()> {
+    let config = AppConfig::load(&paths.config_file)?;
+    println!("Hoho Rejoiner configuration (private values redacted)");
+    println!("Schema version             {}", config.schema_version);
+    println!("Detection strictness       {}", config.global.strictness);
+    println!("Healthy polling            {:.2}s", config.global.healthy_poll_seconds);
+    println!("Suspect polling            {:.2}s", config.global.suspect_poll_seconds);
+    println!("Launch verification        {}s", config.global.loading_timeout_seconds);
+    println!("Recovery cooldown          {}s", config.global.recovery_cooldown_seconds);
+    println!("Maximum backoff            {}s", config.global.max_backoff_seconds);
+    println!("Maximum consecutive fails  {}", config.global.max_consecutive_failures);
+    println!("Backoff multiplier         {:.2}", config.global.backoff_multiplier);
+    println!("Discord notifications      {}", if config.global.webhook_url.is_empty() { "disabled" } else { "configured" });
+    println!("Targets                    {}", config.targets.len());
+    for target in config.targets {
+        println!("  - {} · {} · {}", target.name, target.package, if target.enabled { "enabled" } else { "disabled" });
+    }
+    Ok(())
+}
+
+fn start_monitor(paths: &AppPaths) -> Result<()> {
+    if !platform::is_termux() {
+        anyhow::bail!("Hoho Rejoiner must be started inside Termux on Android. Run rejoiner doctor for diagnostics.");
+    }
+    let config = AppConfig::load(&paths.config_file)?;
+    config.validate()?;
+    monitor::run(config, paths)
+}
+
+fn restart_monitor(paths: &AppPaths) -> Result<()> {
+    if !platform::is_termux() {
+        anyhow::bail!("Hoho Rejoiner must be restarted inside Termux on Android.");
+    }
+    if control::is_monitor_active(paths) {
+        control::request_stop(paths)?;
+        for _ in 0..250 {
+            if !control::is_monitor_active(paths) { break; }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        if control::is_monitor_active(paths) {
+            anyhow::bail!("The active monitor did not stop within 25 seconds. Use Ctrl+C in its session and retry.");
+        }
+    }
+    start_monitor(paths)
+}
+
+fn format_uptime(seconds: u64) -> String {
+    let hours = seconds / 3600;
+    let minutes = (seconds % 3600) / 60;
+    let remaining = seconds % 60;
+    format!("{hours:02}h {minutes:02}m {remaining:02}s")
+}

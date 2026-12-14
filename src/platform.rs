@@ -1,0 +1,130 @@
+pub fn is_termux() -> bool {
+    std::env::var("TERMUX_VERSION").is_ok()
+        || std::env::var("PREFIX").map(|value| value.contains("com.termux")).unwrap_or(false)
+        || std::path::Path::new("/data/data/com.termux").exists()
+}
+
+use anyhow::{bail, Context, Result};
+use std::time::Duration;
+use crate::{command, config::TargetConfig};
+
+pub fn installed_roblox_packages() -> Vec<String> {
+    let Ok(output) = command::run("pm", &["list", "packages"], Duration::from_secs(12)) else {
+        return Vec::new();
+    };
+    if !output.success() { return Vec::new(); }
+    let mut packages: Vec<String> = output.stdout.lines()
+        .filter_map(|line| line.strip_prefix("package:"))
+        .map(str::trim)
+        .filter(|name| name.to_ascii_lowercase().contains("roblox"))
+        .map(str::to_owned)
+        .collect();
+    packages.sort();
+    packages.dedup();
+    packages
+}
+
+pub fn is_package_installed(package: &str) -> bool {
+    if !valid_package(package) { return false; }
+    command::run("pm", &["path", package], Duration::from_secs(5))
+        .map(|output| output.success() && output.stdout.contains("package:"))
+        .unwrap_or(false)
+}
+
+pub fn is_process_running(package: &str) -> bool {
+    running_packages(&[package.to_owned()]).contains(package)
+}
+
+pub fn running_packages(packages: &[String]) -> std::collections::HashSet<String> {
+    let mut running = std::collections::HashSet::new();
+    let mut fallback = Vec::new();
+    for package in packages {
+        if !valid_package(package) { continue; }
+        match command::run("pidof", &[package.as_str()], Duration::from_secs(3)) {
+            Ok(output) if output.success() && !output.stdout.trim().is_empty() => {
+                running.insert(package.clone());
+            }
+            _ => fallback.push(package.clone()),
+        }
+    }
+    if !fallback.is_empty() {
+        if let Ok(output) = command::run("ps", &["-A"], Duration::from_secs(4)) {
+            if output.success() {
+                for package in fallback {
+                    if output.stdout.lines().skip(1).any(|line| {
+                        line.split_whitespace().any(|column| process_column_matches(column, &package))
+                    }) {
+                        running.insert(package);
+                    }
+                }
+            }
+        }
+    }
+    running
+}
+
+fn process_column_matches(column: &str, package: &str) -> bool {
+    let process_name = column.rsplit('/').next().unwrap_or(column);
+    process_name == package
+        || process_name.strip_prefix(package).is_some_and(|suffix| suffix.starts_with(':'))
+}
+
+pub fn launch_target(target: &TargetConfig) -> Result<()> {
+    if !valid_package(&target.package) { bail!("Invalid Android package identifier"); }
+    let link = target_link(target)?;
+    let output = command::run("am", &[
+        "start", "-a", "android.intent.action.VIEW", "-d", &link, "-p", &target.package,
+    ], Duration::from_secs(15)).context("Could not execute Android Activity Manager (am)")?;
+    if !output.success() || format!("{}{}", output.stdout, output.stderr).to_ascii_lowercase().contains("error:") {
+        // Android may echo the full intent URI, including private-server access codes.
+        // Never copy command output into logs or the status file.
+        bail!("Android rejected the launch request (exit status {}).", output.status.code().unwrap_or(-1));
+    }
+    Ok(())
+}
+
+fn target_link(target: &TargetConfig) -> Result<String> {
+    if !target.private_link.is_empty() { return Ok(target.private_link.clone()); }
+    if target.place_id.is_empty() { bail!("Target has no Place ID or Roblox link"); }
+    let mut values = vec![format!("placeId={}", target.place_id)];
+    if !target.access_code.is_empty() { values.push(format!("accessCode={}", encode_component(&target.access_code))); }
+    if !target.job_id.is_empty() { values.push(format!("gameInstanceId={}", encode_component(&target.job_id))); }
+    Ok(format!("roblox://experiences/start?{}", values.join("&")))
+}
+fn encode_component(value: &str) -> String {
+    let mut encoded = String::new();
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-_.~".contains(&byte) { encoded.push(byte as char); }
+        else { encoded.push_str(&format!("%{byte:02X}")); }
+    }
+    encoded
+}
+fn valid_package(value: &str) -> bool {
+    let parts: Vec<&str> = value.split('.').collect();
+    parts.len() >= 2 && parts.iter().all(|part| !part.is_empty()
+        && part.as_bytes()[0].is_ascii_alphanumeric()
+        && part.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_'))
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn encodes_private_server_values() {
+        let target = TargetConfig { place_id: "123".into(), access_code: "a b&c".into(), ..TargetConfig::default() };
+        assert_eq!(target_link(&target).unwrap(), "roblox://experiences/start?placeId=123&accessCode=a%20b%26c");
+    }
+    #[test]
+    fn process_detection_accepts_android_secondary_processes_without_prefix_collisions() {
+        assert!(process_column_matches("com.roblox.client", "com.roblox.client"));
+        assert!(process_column_matches("com.roblox.client:network", "com.roblox.client"));
+        assert!(process_column_matches("u0_a123/com.roblox.client:game", "com.roblox.client"));
+        assert!(!process_column_matches("com.roblox.client2", "com.roblox.client"));
+        assert!(!process_column_matches("com.example.roblox", "com.roblox.client"));
+    }
+
+    #[test]
+    fn preserves_explicit_share_link() {
+        let target = TargetConfig { private_link: "https://www.roblox.com/share?code=abc".into(), ..TargetConfig::default() };
+        assert_eq!(target_link(&target).unwrap(), target.private_link);
+    }
+}
