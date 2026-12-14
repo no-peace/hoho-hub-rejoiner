@@ -40,6 +40,8 @@ enum MumuCommands {
     Start { vm_index: u32 },
     /// Shut down one MuMu instance by its VM index.
     Stop { vm_index: u32 },
+    /// Parse the current MuMu inventory and print its live ADB endpoints.
+    Endpoints,
 }
 #[derive(Debug, Subcommand)]
 enum AdbCommands {
@@ -167,6 +169,10 @@ fn run() -> Result<()> {
             MumuCommands::List => mumu::list(),
             MumuCommands::Start { vm_index } => mumu::start(vm_index),
             MumuCommands::Stop { vm_index } => mumu::stop(vm_index),
+            MumuCommands::Endpoints => {
+                for endpoint in mumu::adb_endpoints()? { println!("{endpoint}"); }
+                Ok(())
+            },
         },
         Commands::Target { command } => manage_target(&paths, command),
         Commands::Version => {
