@@ -116,7 +116,7 @@ pub fn launch_target(target: &TargetConfig) -> Result<()> {
     Ok(())
 }
 
-fn target_link(target: &TargetConfig) -> Result<String> {
+pub(crate) fn target_link(target: &TargetConfig) -> Result<String> {
     if !target.private_link.is_empty() {
         return Ok(target.private_link.clone());
     }
@@ -149,7 +149,7 @@ fn encode_component(value: &str) -> String {
     }
     encoded
 }
-fn valid_package(value: &str) -> bool {
+pub(crate) fn valid_package(value: &str) -> bool {
     let parts: Vec<&str> = value.split('.').collect();
     parts.len() >= 2
         && parts.iter().all(|part| {
