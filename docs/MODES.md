@@ -8,7 +8,8 @@ Hoho Rejoiner targets Android devices. The Android APK and Rust Termux CLI are s
 |---|---|---|
 | Android 7.0+ | Android-native component; device behavior varies | Target runtime; exact capability depends on Termux and device |
 | Android emulator / cloud phone | Image dependent | Image dependent |
-| Windows / macOS / desktop Linux | Can build the APK with Android Studio | Build and development only; not a supported runtime |
+| Windows | Can build the APK with Android Studio | Not supported by the Unix-socket control layer |
+| macOS / desktop Linux | Not the target runtime | May build for development only; not a supported runtime |
 | ChromeOS | Android runtime support varies | Not validated |
 
 ## Rust / Termux CLI
