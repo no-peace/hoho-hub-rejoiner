@@ -541,6 +541,19 @@ mod tests {
         assert!(value.validate().is_err());
     }
     #[test]
+    fn accepts_numeric_place_ids_and_public_game_urls() {
+        assert_eq!(parse_public_place_id("123456789").unwrap(), "123456789");
+        assert_eq!(
+            parse_public_place_id("https://www.roblox.com/games/987654321/Example-Game?privateServerLinkCode=abc").unwrap(),
+            "987654321"
+        );
+    }
+    #[test]
+    fn rejects_private_share_urls_as_public_game_urls() {
+        assert!(parse_public_place_id("https://www.roblox.com/share?code=abc").is_err());
+        assert!(parse_public_place_id("https://example.com/games/123/Bad").is_err());
+    }
+    #[test]
     fn accepts_supported_roblox_share_and_app_links() {
         assert!(valid_roblox_link("https://www.roblox.com/share?code=abc"));
         assert!(valid_roblox_link("roblox://placeId=123456&accessCode=abc"));
