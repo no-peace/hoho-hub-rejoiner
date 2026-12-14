@@ -131,7 +131,7 @@ alias_setup() {
                 $0 == end {skip=0; next}
                 !skip {print}
             ' "$candidate_file" > "$check_file"
-            if grep -Eq "^[[:space:]]*alias[[:space:]]+$alias_name([=[:space:]]|$)|^[[:space:]]*(function[[:space:]]+)?$alias_name[[:space:]]*(\(.*\))?[[:space:]]*\{" "$check_file"; then
+            if grep -Eq "^[[:space:]]*alias([[:space:]]+-[[:alnum:]]+)*[[:space:]]+$alias_name([=[:space:]]|$)|^[[:space:]]*(function[[:space:]]+)?$alias_name([[:space:]]*\([^)]*\))?([[:space:]]*\{|[[:space:]]*$)" "$check_file"; then
                 conflict="an existing alias or function in $candidate_file"
                 break
             fi
