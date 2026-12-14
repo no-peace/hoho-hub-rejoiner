@@ -215,24 +215,37 @@ fn prompt_target(index: usize, detected_packages: &[String]) -> Result<TargetCon
 
     let (place_id, private_link, access_code, job_id) = match mode {
         1 => {
-            let value = prompt("Place ID or public game URL: ")?;
-            (parse_public_place_id(&value)?, String::new(), String::new(), String::new())
+            let place_id = loop {
+                let value = prompt("Place ID or public game URL: ")?;
+                match parse_public_place_id(&value) {
+                    Ok(place_id) => break place_id,
+                    Err(error) => ui::warning(&format!("{error:#}")),
+                }
+            };
+            (place_id, String::new(), String::new(), String::new())
         }
         2 => {
-            let link = rpassword::prompt_password("Private/share link (input hidden): ")?;
-            if !valid_roblox_link(&link) {
-                bail!("That does not look like a supported Roblox HTTPS or roblox:// link. Run 'rejoiner setup' and try again.");
-            }
+            let link = loop {
+                let link = rpassword::prompt_password("Private/share link (input hidden): ")?;
+                if valid_roblox_link(&link) { break link; }
+                ui::warning("That does not look like a supported Roblox HTTPS or roblox:// link. Try again.");
+            };
             (String::new(), link, String::new(), String::new())
         }
         3 => {
-            let value = prompt("Experience Place ID or public game URL: ")?;
-            let place_id = parse_public_place_id(&value)?;
-            let access_code = rpassword::prompt_password("Private server access code (input hidden): ")?;
+            let place_id = loop {
+                let value = prompt("Experience Place ID or public game URL: ")?;
+                match parse_public_place_id(&value) {
+                    Ok(place_id) => break place_id,
+                    Err(error) => ui::warning(&format!("{error:#}")),
+                }
+            };
+            let access_code = loop {
+                let value = rpassword::prompt_password("Private server access code (input hidden): ")?;
+                if !value.is_empty() { break value; }
+                ui::warning("The access code cannot be empty.");
+            };
             let job_id = prompt("Specific Job ID (optional; press Enter to skip): ")?;
-            if access_code.is_empty() {
-                bail!("A private server access code is required for this profile type.");
-            }
             (place_id, String::new(), access_code, job_id)
         }
         _ => unreachable!(),
@@ -270,7 +283,10 @@ fn parse_public_place_id(input: &str) -> Result<String> {
 
 fn prompt(label: &str) -> Result<String> {
     print!("{label}"); io::stdout().flush()?;
-    let mut value = String::new(); io::stdin().read_line(&mut value)?;
+    let mut value = String::new();
+    if io::stdin().read_line(&mut value)? == 0 {
+        bail!("Input ended before setup was completed.");
+    }
     Ok(value.trim().to_owned())
 }
 fn prompt_default(label: &str, default: &str) -> Result<String> {
@@ -316,6 +332,18 @@ pub fn run_setup(paths: &AppPaths) -> Result<()> {
     println!("This guided setup saves game profiles for the start menu.");
     println!("You can add more profiles later with 'rejoiner target add'.");
     println!("Private links, access codes, and webhook URLs are never echoed while typing.");
+
+    if !paths.config_file.exists() {
+        if let Some(source) = find_legacy_config() {
+            let raw = fs::read_to_string(&source)
+                .with_context(|| format!("Could not read existing configuration at {}", source.display()))?;
+            let migrated = migrate_legacy_config(&raw)
+                .with_context(|| format!("Could not import existing configuration from {}", source.display()))?;
+            migrated.save(&paths.config_file)?;
+            ui::success(&format!("Imported existing settings from {}. The source file was left unchanged.", source.display()));
+            return Ok(());
+        }
+    }
 
     let mut config = if paths.config_file.exists() {
         let existing = AppConfig::load(&paths.config_file)?;
