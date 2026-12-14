@@ -84,3 +84,42 @@ Check that the intended MuMu instance is running, Roblox is installed and open i
 ### Multi-instance behavior
 
 Multi-instance management is not implemented yet. Do not assume that `rejoiner start --all` means multiple MuMu instances; it currently concerns configured profiles in one Android runtime. Follow the staged isolation tests in the device-testing document before relying on multi-instance control.
+
+## MuMu Player multi-instance ADB troubleshooting
+
+### MuMu lists two instances but ADB shows only one
+
+Inspect all instances using MuMu's management CLI:
+
+```powershell
+& "C:\\Program Files\\Netease\\MuMuPlayer\\nx_main\\mumu-cli.exe" info --vmindex all
+```
+
+Read each instance's `adb_host_ip` and `adb_port` from the output, then connect with the device-specific ADB client:
+
+```powershell
+& $ADB connect 127.0.0.1:16384
+& $ADB connect 127.0.0.1:16416
+& $ADB devices -l
+```
+
+The port numbers above are values observed in one session, not universal constants. Query MuMu's current inventory instead of hard-coding them. Always target the intended endpoint explicitly with `adb -s HOST:PORT`. MuMu's Copy Info option may duplicate Android properties across instances; do not use IMEI/model/device properties as unique instance identifiers.
+
+### `adb root` prints nothing
+
+An empty root-command response is inconclusive. Verify the selected endpoint immediately afterward:
+
+```powershell
+& $ADB -s 127.0.0.1:16384 root
+& $ADB -s 127.0.0.1:16384 shell id
+```
+
+Root is confirmed only if the identity output reports `uid=0(root)`. Repeat separately for every instance. Do not infer that one instance's root state applies to another.
+
+### `pidof com.roblox.client` returns no output
+
+This means no PID was returned at that moment. Confirm Roblox is installed in that specific instance and open Roblox there, then retry the PID check against that instance's explicit ADB endpoint. An empty PID result alone does not prove ADB is broken. Do not run force-stop/launch isolation tests until Roblox is open in both instances and each has a confirmed PID.
+
+### Multi-instance behavior
+
+MuMu multi-instance management is not implemented in the current Rejoiner CLI. The current `rejoiner setup` creates game profiles for one Android/Termux runtime; it does not assign profiles to MuMu instances. `rejoiner start --all` is not multi-instance MuMu control.
