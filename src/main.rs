@@ -53,6 +53,9 @@ fn run() -> Result<()> {
         }
         Commands::Status { json } => show_status(&paths, json),
         Commands::Start => {
+            if !platform::is_termux() {
+                anyhow::bail!("Hoho Rejoiner must be started inside Termux on Android. Run rejoiner doctor for diagnostics.");
+            }
             let config = AppConfig::load(&paths.config_file)?;
             config.validate()?;
             monitor::run(config, &paths)
