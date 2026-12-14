@@ -24,16 +24,7 @@ impl ControlServer {
         #[cfg(unix)]
         fs::set_permissions(&paths.runtime_dir, fs::Permissions::from_mode(0o700))?;
 
-        if socket_path.exists() {
-            let metadata = fs::symlink_metadata(&socket_path)?;
-            if !metadata.file_type().is_socket() {
-                bail!("Control path exists but is not a socket; refusing to replace it: {}", socket_path.display());
-            }
-            if UnixStream::connect(&socket_path).is_ok() {
-                bail!("Another Rejoiner monitor is already active.");
-            }
-            fs::remove_file(&socket_path).context("Could not remove stale control socket")?;
-        }
+        prepare_socket_path(&socket_path)?;
         if token_path.exists() { fs::remove_file(&token_path)?; }
 
         let token = create_token()?;
@@ -94,6 +85,26 @@ impl Drop for ControlServer {
     }
 }
 
+
+fn prepare_socket_path(path: &std::path::Path) -> Result<()> {
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error).context("Could not inspect the existing control path"),
+    };
+    if !metadata.file_type().is_socket() {
+        bail!("Control path exists but is not a socket; refusing to replace it: {}", path.display());
+    }
+    match UnixStream::connect(path) {
+        Ok(_) => bail!("Another Rejoiner monitor is already active. Use rejoiner stop or rejoiner restart."),
+        Err(error) if matches!(error.kind(), std::io::ErrorKind::ConnectionRefused | std::io::ErrorKind::NotFound) => {
+            fs::remove_file(path).context("Could not remove stale control socket")?;
+            Ok(())
+        }
+        Err(error) => Err(error).context("Could not verify the existing monitor socket; refusing to remove it"),
+    }
+}
+
 pub fn request_stop(paths: &AppPaths) -> Result<()> {
     let socket_path = paths.runtime_dir.join("control.sock");
     let token_path = paths.runtime_dir.join("control.token");
@@ -120,7 +131,8 @@ fn constant_time_equal(expected: &[u8], supplied: &[u8]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::constant_time_equal;
+    use super::{constant_time_equal, prepare_socket_path};
+    use std::{fs, os::unix::net::UnixListener, path::PathBuf};
     #[test]
     fn token_comparison_accepts_identical_values() {
         assert!(constant_time_equal(b"secure-token", b"secure-token"));
@@ -128,5 +140,41 @@ mod tests {
     #[test]
     fn token_comparison_rejects_different_values() {
         assert!(!constant_time_equal(b"secure-token", b"other-token"));
+    }
+
+    fn socket_path(label: &str) -> PathBuf {
+        std::env::temp_dir().join(format!("hoho-rejoiner-{label}-{}.sock", std::process::id()))
+    }
+
+    #[test]
+    fn active_socket_is_never_removed() {
+        let path = socket_path("active");
+        let _ = fs::remove_file(&path);
+        let listener = UnixListener::bind(&path).unwrap();
+        assert!(prepare_socket_path(&path).is_err());
+        assert!(path.exists());
+        drop(listener);
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn stale_socket_is_removed() {
+        let path = socket_path("stale");
+        let _ = fs::remove_file(&path);
+        let listener = UnixListener::bind(&path).unwrap();
+        drop(listener);
+        assert!(path.exists());
+        prepare_socket_path(&path).unwrap();
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn unexpected_regular_file_is_preserved() {
+        let path = socket_path("regular");
+        let _ = fs::remove_file(&path);
+        fs::write(&path, b"do not remove").unwrap();
+        assert!(prepare_socket_path(&path).is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"do not remove");
+        fs::remove_file(path).unwrap();
     }
 }
