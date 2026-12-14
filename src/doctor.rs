@@ -35,14 +35,16 @@ pub fn run(paths: &AppPaths) -> Result<()> {
     checks.push(Check { name: "Android system", status: if android { "PASS" } else { "WARN" },
         detail: format!("Android {}; SDK {}", android_version, android_sdk) });
 
-    for command in ["pkg", "pm", "am", "pidof", "git", "cargo", "rustc"] {
+    for command in ["pkg", "pm", "am", "pidof", "ps", "getprop", "git", "cargo", "rustc", "termux-wake-lock"] {
         let found = find_on_path(command);
-        let required = ["pkg", "pm", "am", "pidof"].contains(&command);
+        let required = ["pkg", "pm", "am"].contains(&command);
         let status = if found { "PASS" } else if required { "WARN" } else { "INFO" };
         checks.push(Check { name: match command {
             "pkg" => "Termux package manager", "pm" => "Android package manager",
             "am" => "Android activity manager", "pidof" => "Process lookup",
-            "git" => "Git", "cargo" => "Rust build tool", _ => "Rust compiler",
+            "ps" => "Process-list fallback", "getprop" => "Android property reader",
+            "git" => "Git", "cargo" => "Rust build tool", "termux-wake-lock" => "Optional wake lock",
+            _ => "Rust compiler",
         }, status, detail: if found { format!("{command} is available on PATH") } else { format!("{command} was not found on PATH") } });
     }
 
@@ -52,6 +54,14 @@ pub fn run(paths: &AppPaths) -> Result<()> {
     checks.push(Check { name: "Available storage", status: match free_storage_mb {
         Some(value) if value >= 500 => "PASS", Some(_) => "WARN", None => "WARN",
     }, detail: free_storage_mb.map(|value| format!("{value} MB available")).unwrap_or_else(|| "Could not determine free storage".into()) });
+
+    let configuration_check = match crate::config::AppConfig::load(&paths.config_file) {
+        Ok(config) => Check { name: "Application configuration", status: "PASS",
+            detail: format!("Valid configuration with {} target(s)", config.targets.len()) },
+        Err(_) => Check { name: "Application configuration", status: "WARN",
+            detail: "Configuration is missing or invalid; run rejoiner setup and rejoiner config validate".into() },
+    };
+    checks.push(configuration_check);
 
     let roblox_packages = installed_roblox_packages();
     checks.push(Check { name: "Roblox app packages", status: if roblox_packages.is_empty() { "WARN" } else { "PASS" },
