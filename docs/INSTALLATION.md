@@ -29,7 +29,7 @@ The default source ref is `main`. To install a different branch or tag:
 HOHO_REJOINER_REF=branch-name bash install.sh
 ```
 
-The installer uses Termux's packaged Rust toolchain. It does not invoke the upstream `rustup` installer.
+The installer uses Termux's packaged Rust toolchain. It does not invoke the upstream `rustup` installer. After installing the executable, it runs the device doctor to initialize application directories and save a diagnostic report.
 
 ## First run
 
