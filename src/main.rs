@@ -203,19 +203,8 @@ fn manage_target(paths: &AppPaths, command: TargetCommands) -> Result<()> {
             ui::success(&format!("Removed target '{}'.", label));
             Ok(())
         }
-        TargetCommands::Enable { name } | TargetCommands::Disable { name } => {
-            let enabled = matches!(command, TargetCommands::Enable { .. });
-            let mut config = AppConfig::load(&paths.config_file)?;
-            let target = config.targets.iter_mut().find(|target|
-                target.name.eq_ignore_ascii_case(&name) || target.package.eq_ignore_ascii_case(&name)
-            ).ok_or_else(|| anyhow::anyhow!("No configured target matches '{}'.", name))?;
-            target.enabled = enabled;
-            let label = target.name.clone();
-            config.validate()?;
-            config.save(&paths.config_file)?;
-            ui::success(&format!("Target '{}' {}.", label, if enabled { "enabled" } else { "disabled" }));
-            Ok(())
-        }
+        TargetCommands::Enable { name } => set_target_enabled(paths, &name, true),
+        TargetCommands::Disable { name } => set_target_enabled(paths, &name, false)
     }
 }
 
@@ -226,4 +215,17 @@ fn prompt_confirmation(label: &str) -> Result<String> {
     let mut value = String::new();
     std::io::stdin().read_line(&mut value)?;
     Ok(value.trim().to_owned())
+}
+
+fn set_target_enabled(paths: &AppPaths, name: &str, enabled: bool) -> Result<()> {
+    let mut config = AppConfig::load(&paths.config_file)?;
+    let target = config.targets.iter_mut().find(|target|
+        target.name.eq_ignore_ascii_case(name) || target.package.eq_ignore_ascii_case(name)
+    ).ok_or_else(|| anyhow::anyhow!("No configured target matches '{}'.", name))?;
+    target.enabled = enabled;
+    let label = target.name.clone();
+    config.validate()?;
+    config.save(&paths.config_file)?;
+    ui::success(&format!("Target '{}' {}.", label, if enabled { "enabled" } else { "disabled" }));
+    Ok(())
 }
