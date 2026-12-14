@@ -63,3 +63,23 @@ pub fn run(program: &str, args: &[&str], timeout: Duration) -> Result<CommandOut
         timed_out,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::run;
+    use std::time::Duration;
+
+    #[test]
+    fn captures_command_output() {
+        let result = run("echo", &["rejoiner-test"], Duration::from_secs(2)).unwrap();
+        assert!(result.success());
+        assert_eq!(result.stdout.trim(), "rejoiner-test");
+    }
+
+    #[test]
+    fn terminates_commands_that_exceed_the_timeout() {
+        let result = run("sleep", &["1"], Duration::from_millis(50)).unwrap();
+        assert!(result.timed_out);
+        assert!(!result.success());
+    }
+}
