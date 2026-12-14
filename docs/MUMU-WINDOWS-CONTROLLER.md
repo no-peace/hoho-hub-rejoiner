@@ -1,0 +1,78 @@
+# MuMu Windows controller
+
+**Status:** Initial Rust host-management scaffold committed; automatic Roblox monitoring through MuMu is not implemented yet.
+
+## Separation of responsibilities
+
+The existing Android/Termux build continues to run the current monitor directly on Android. The Windows build is being extended into a host controller that can manage MuMu instances through MuMu's local management CLI and ADB.
+
+The Android profile configuration and Windows instance assignments are different concerns. A game profile describes a Roblox destination and package. A Windows assignment will associate that profile with one MuMu VM index. Do not treat `rejoiner start --all` as multi-instance support.
+
+## Initial Rust commands
+
+The Windows build now has these management commands:
+
+```powershell
+rejoiner mumu list
+rejoiner mumu start 0
+rejoiner mumu stop 0
+```
+
+- `mumu list` invokes `mumu-cli.exe info --vmindex all`.
+- `mumu start N` invokes `mumu-cli.exe control --vmindex N launch`.
+- `mumu stop N` invokes `mumu-cli.exe control --vmindex N shutdown`.
+
+The wrapper searches common MuMu installation locations and supports an explicit executable path through `HOHO_MUMU_CLI`. It does not calculate ADB ports from VM indexes. The next implementation stage must parse the live MuMu inventory and use the ADB host/port reported for each instance.
+
+These commands are a first host-management layer, not a complete controller. A successful CLI exit means only that MuMu accepted the management command; it does not prove Android boot completion, ADB readiness, Roblox launch, or a successful game join.
+
+## Planned `rejoiner start` flow on Windows
+
+The intended workflow is:
+
+1. Load the Windows controller configuration.
+2. Let the user choose a saved Roblox game profile, or use `--target`.
+3. Resolve the profile's explicitly assigned MuMu VM.
+4. Query MuMu's current inventory.
+5. If the selected VM is stopped, request its launch.
+6. Poll the MuMu inventory until Android is reported started and the player state is ready, with a bounded timeout.
+7. Refresh the instance's current ADB host and port from the inventory.
+8. Connect using MuMu's installed ADB executable and verify the exact serial.
+9. Optionally request ADB root only when the user has enabled that setting; verify with `shell id` rather than trusting the root command's output.
+10. Launch the configured Roblox destination through that exact ADB serial.
+11. Monitor Roblox process presence independently for that instance and keep all force-stop/launch operations scoped to its ADB serial.
+
+A process being present does not prove Roblox is connected to a server. An accepted launch intent does not prove a successful join.
+
+## Configuration direction
+
+The Windows controller will have its own configuration under the Windows per-user application-data directory. It will contain:
+
+- MuMu CLI and ADB executable overrides when automatic discovery is insufficient.
+- A list of profile-to-VM assignments.
+- Whether an assigned instance should be started automatically.
+- Bounded boot and ADB readiness timeouts.
+- An explicit ADB-root preference per instance.
+
+Secrets such as private-server links, access codes, and Discord webhook URLs must not be copied into instance metadata or logs. The controller should reuse the existing validated game profile data where practical rather than duplicating credentials.
+
+## Current test evidence
+
+On the user's Windows 11 machine with MuMu Player 15.0:
+
+- `mumu-cli.exe info --vmindex all` listed VM indexes 0 and 1.
+- The observed ADB endpoints were `127.0.0.1:16384` and `127.0.0.1:16416`.
+- Both endpoints accepted independent ADB commands and both were verified as root after an explicit ADB root request.
+- With Roblox open in both instances, `pidof com.roblox.client` returned PID 2802 on VM 0 and PID 2419 on VM 1.
+- A force-stop targeted at VM 0 closed Roblox there, but the user reported Roblox also kicked the other session because both instances were signed into the same Roblox account. This means the ADB command was scoped to VM 0, but account-session behavior prevented a clean isolation conclusion. A separate-account test is still pending.
+
+The ADB ports above are observations, not constants. Re-query MuMu after every start/restart.
+
+## Verification still required
+
+- Run the new Rust `rejoiner mumu list` command on the user's Windows machine.
+- Confirm `rejoiner mumu start 0` starts only VM 0, and `rejoiner mumu stop 0` stops only VM 0.
+- Inspect real inventory output after a cold boot and after an emulator restart.
+- Verify ADB readiness polling and refreshed serials.
+- Repeat Roblox stop/launch isolation with different Roblox accounts.
+- Build and manually test the Windows binary locally. No CI or GitHub Actions should be run.
