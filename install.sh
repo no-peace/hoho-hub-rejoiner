@@ -64,7 +64,9 @@ if ! command -v rustc >/dev/null 2>&1 || ! command -v cargo >/dev/null 2>&1 || !
     pkg install -y rust git clang make
 fi
 command -v cargo >/dev/null 2>&1 || fail "Cargo is still unavailable after package installation."
+command -v rustc >/dev/null 2>&1 || fail "The Rust compiler is still unavailable after package installation."
 command -v git >/dev/null 2>&1 || fail "Git is still unavailable after package installation."
+command -v clang >/dev/null 2>&1 || fail "Clang is still unavailable after package installation."
 
 info "Fetching a clean source snapshot..."
 git clone --depth 1 --branch "$REF" "$REPO_URL" "$STAGE/source" >/dev/null
