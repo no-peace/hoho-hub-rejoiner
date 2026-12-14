@@ -188,6 +188,10 @@ fn write_snapshot(path: &PathBuf, targets: &[Runtime], running: bool) -> Result<
     };
     let temp = path.with_extension(format!("{}.tmp", std::process::id()));
     fs::write(&temp, serde_json::to_vec_pretty(&snapshot)?)?;
+    #[cfg(unix)] {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&temp, fs::Permissions::from_mode(0o600))?;
+    }
     fs::rename(&temp, path).with_context(|| format!("Could not update status snapshot {}", path.display()))?;
     Ok(())
 }
