@@ -220,9 +220,16 @@ fn manage_target(paths: &AppPaths, command: TargetCommands) -> Result<()> {
         TargetCommands::Add => config::run_add_target(paths),
         TargetCommands::List => {
             let config = AppConfig::load(&paths.config_file)?;
-            println!("{:<22} {:<36} {}", "NAME", "PACKAGE", "STATE");
+            println!("{:<22} {:<36} {:<30} {}", "PROFILE", "PACKAGE", "DESTINATION", "STATE");
             for target in config.targets {
-                println!("{:<22} {:<36} {}", target.name, target.package,
+                let destination = if !target.private_link.is_empty() {
+                    "private/share link (hidden)"
+                } else if !target.access_code.is_empty() || !target.job_id.is_empty() {
+                    "private server credentials"
+                } else {
+                    "public Place ID"
+                };
+                println!("{:<22} {:<36} {:<30} {}", target.name, target.package, destination,
                     if target.enabled { "enabled" } else { "disabled" });
             }
             Ok(())
