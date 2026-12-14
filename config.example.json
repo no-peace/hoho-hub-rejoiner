@@ -1,28 +1,22 @@
 {
+  "schema_version": 1,
   "global": {
-    "webhook_url": "",
     "strictness": "balanced",
-    "healthy_poll_sec": 1.5,
-    "suspect_poll_sec": 0.6,
-    "loading_timeout_sec": 90,
-    "rejoin_cooldown_sec": 12,
-    "max_backoff_sec": 3600,
-    "max_concurrent_rejoins": 1,
-    "max_consecutive_fails": 5,
-    "fail_backoff_multiplier": 1.6,
-    "anti_afk": false,
-    "webhook_summary_sec": 1800,
-    "webhook_min_interval_sec": 4.0,
-    "github_repo": "no-peace/hoho-hub-rejoiner",
-    "check_update_on_start": true
+    "healthy_poll_seconds": 1.5,
+    "suspect_poll_seconds": 0.6,
+    "loading_timeout_seconds": 90,
+    "recovery_cooldown_seconds": 12,
+    "max_backoff_seconds": 3600,
+    "max_consecutive_failures": 5,
+    "backoff_multiplier": 1.6,
+    "webhook_url": ""
   },
-  "packages": [
+  "targets": [
     {
-      "name": "Roblox-Main",
+      "name": "Roblox Main",
       "package": "com.roblox.client",
       "enabled": true,
-      "target_type": "place",
-      "place_id": "",
+      "place_id": "1234567890",
       "access_code": "",
       "job_id": "",
       "private_link": ""
