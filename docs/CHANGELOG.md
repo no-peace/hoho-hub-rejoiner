@@ -4,7 +4,7 @@
 
 - Defined the Rust replacement for the legacy Python Termux monitor.
 - Standardized the executable and commands as `rejoiner`; install to Termux PATH so commands work globally without `./`.
-- Added an explicit first-run question for optional shell completions/shortcuts; no silent shell startup-file edits.
+- Added opt-in, user-configurable aliases with collision checks against PATH commands, built-ins, reserved words, and discoverable aliases/functions; conflicts are rejected and existing shell content is preserved.
 - Confirmed foreground monitoring and Ctrl+C as defaults; `rejoiner stop` must work from a second Termux session through a local control channel.
 - Defined `rejoiner doctor` as a Termux/device preflight that saves a timestamped, redacted report.
 - Specified a modern live terminal dashboard with a non-TTY/plain fallback and clear operational phases.
