@@ -78,7 +78,7 @@ The CLI does not request root access during normal operation. `rejoiner doctor -
 - Recovery is sequential, with loading timeout, cooldown, exponential backoff, and a maximum failure threshold.
 - The monitor runs in the foreground by default. A private Unix control socket enforces one active monitor and safely removes stale sockets.
 - Ctrl+C and the authenticated local control socket both request graceful shutdown.
-- The Launches counter increments only after an accepted monitor recovery launch request for a confirmed-absent app is followed by observation of its process. The user-selected initial launch issued by `rejoiner start` is not counted as a monitor recovery launch.
+- The Launches counter increments only after Android accepts a cold-launch request for a confirmed-absent app and the process is subsequently observed. This includes a user-selected initial launch from `rejoiner start` and later monitor recovery launches. A launch request sent while the process was already running is not counted.
 
 An accepted launch request is not evidence of a successful Roblox join.
 
