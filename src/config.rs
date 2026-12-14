@@ -235,4 +235,29 @@ mod tests {
         let mut value = sample(); value.targets[0].package = "com.bad;touch".into();
         assert!(value.validate().is_err());
     }
+    #[test]
+    fn accepts_supported_roblox_share_and_app_links() {
+        assert!(valid_roblox_link("https://www.roblox.com/share?code=abc"));
+        assert!(valid_roblox_link("roblox://placeId=123456&accessCode=abc"));
+        assert!(valid_roblox_link("roblox://experiences/start?placeId=123456"));
+    }
+    #[test]
+    fn rejects_non_roblox_and_unknown_app_link_parameters() {
+        assert!(!valid_roblox_link("https://roblox.com.example.net/share?code=abc"));
+        assert!(!valid_roblox_link("roblox://placeId=123&unexpected=value"));
+        assert!(!valid_roblox_link("roblox://placeId=123&placeId=456"));
+    }
+    #[test]
+    fn rejects_all_disabled_targets() {
+        let mut value = sample();
+        value.targets[0].enabled = false;
+        assert!(value.validate().unwrap_err().to_string().contains("Enable at least one target"));
+    }
+    #[test]
+    fn rejects_non_discord_webhook_host() {
+        let mut value = sample();
+        value.global.webhook_url = "https://discord.com.attacker.example/api/webhooks/1/token".into();
+        assert!(value.validate().is_err());
+    }
+
 }
