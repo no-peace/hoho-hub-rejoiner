@@ -292,26 +292,22 @@ fn show_status(paths: &AppPaths, json: bool) -> Result<()> {
 }
 
 fn test_target(paths: &AppPaths, query: &str) -> Result<()> {
-    if !platform::is_termux() {
-        anyhow::bail!("Manual launch tests must be run inside Termux on Android.");
-    }
     let config = AppConfig::load(&paths.config_file)?;
     let target_index = find_target_index(&config, query)?;
     let target = &config.targets[target_index];
-    if !target.enabled {
-        anyhow::bail!(
-            "Profile '{}' is disabled. Enable it in your configuration first.",
-            target.name
-        );
-    }
-    if !platform::is_package_installed(&target.package) {
-        anyhow::bail!("The configured Android package is not installed or cannot be queried.");
-    }
-    platform::launch_target(target)?;
+    if !target.enabled { anyhow::bail!("Profile '{}' is disabled. Enable it in your configuration first.", target.name); }
+    let backend: Box<dyn DeviceBackend> = if let Some(serial) = &target.adb_serial {
+        Box::new(adb::AdbBackend::new(serial.clone())?)
+    } else if platform::is_termux() {
+        Box::new(LocalBackend)
+    } else {
+        anyhow::bail!("No local Android runtime is available. Assign an ADB serial with rejoiner target device PROFILE SERIAL.");
+    };
+    if !backend.is_package_installed(&target.package)? { anyhow::bail!("The configured Android package is not installed on the selected device."); }
+    backend.launch(target)?;
     ui::success(&format!("Android accepted the launch request for '{}'. This does not confirm a server join and is not counted by the monitor.", target.name));
     Ok(())
 }
-
 fn show_logs(paths: &AppPaths, requested_lines: usize) -> Result<()> {
     let path = paths.log_dir.join("rejoiner.log");
     let backup = paths.log_dir.join("rejoiner.log.1");
@@ -541,39 +537,29 @@ fn show_config(paths: &AppPaths) -> Result<()> {
 }
 
 fn start_monitor(paths: &AppPaths, requested_target: Option<&str>, all: bool) -> Result<()> {
-    if !platform::is_termux() {
-        anyhow::bail!("Hoho Rejoiner must be started inside Termux on Android. Run rejoiner doctor for diagnostics.");
-    }
     let mut config = AppConfig::load(&paths.config_file)?;
     config.validate()?;
-
     let selected = if let Some(query) = requested_target {
         let target = &config.targets[find_target_index(&config, query)?];
-        if !target.enabled {
-            anyhow::bail!(
-                "Profile '{}' is disabled. Enable it with: rejoiner target enable \"{}\"",
-                target.name,
-                target.name
-            );
-        }
+        if !target.enabled { anyhow::bail!("Profile '{}' is disabled. Enable it with target enable.", target.name); }
         Some(target.clone())
     } else if all {
         validate_all_profiles(&config)?;
+        if config.targets.iter().any(|target| target.adb_serial.is_some()) { anyhow::bail!("start --all currently supports local Termux mode only. Start an ADB-assigned profile individually with --target."); }
         None
     } else {
-        match select_profile(&config)? {
-            Some(target) => Some(target),
-            None => return Ok(()),
-        }
+        match select_profile(&config)? { Some(target) => Some(target), None => return Ok(()) }
     };
-
-    if let Some(target) = &selected {
-        config.targets = vec![target.clone()];
-    }
-
-    monitor::run(config, paths, selected)
+    let backend: Box<dyn DeviceBackend> = if let Some(serial) = selected.as_ref().and_then(|target| target.adb_serial.clone()) {
+        Box::new(adb::AdbBackend::new(serial)?)
+    } else if platform::is_termux() {
+        Box::new(LocalBackend)
+    } else {
+        anyhow::bail!("Host monitoring requires an ADB serial on the selected profile. Run rejoiner adb list, then rejoiner target device PROFILE SERIAL.");
+    };
+    if let Some(target) = &selected { config.targets = vec![target.clone()]; }
+    monitor::run(config, paths, selected, backend.as_ref())
 }
-
 fn select_profile(config: &AppConfig) -> Result<Option<crate::config::TargetConfig>> {
     use std::io::{IsTerminal, Write};
     if !std::io::stdin().is_terminal() {
