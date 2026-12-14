@@ -6,7 +6,7 @@ Hoho Rejoiner is a configurable Android/Termux command-line utility that monitor
 **Command:** `rejoiner`  
 **Runtime:** Android + Termux
 
-Root access is not required or requested. Recovery uses package-scoped Android launch intents; root-based force-stop is not currently implemented.
+Root access is not required during normal operation. `rejoiner doctor --check-root` is the only opt-in root availability check; root-based force-stop is not currently implemented.
 
 ## What it does
 
@@ -80,6 +80,7 @@ Private links, access codes, and the Discord webhook URL are entered without ter
 | `rejoiner config validate` | Validate the saved configuration |
 | `rejoiner validate` | Validate the saved configuration |
 | `rejoiner doctor` | Check Termux/device readiness and save a diagnostic report |
+| `rejoiner doctor --check-root` | Explicitly request a root availability check |
 | `rejoiner status` | Show monitor and configured-target status |
 | `rejoiner status --json` | Print machine-readable status |
 | `rejoiner paths` | Show configuration, data, log, report, and runtime paths |
