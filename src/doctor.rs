@@ -52,7 +52,7 @@ pub fn run(paths: &AppPaths, check_root: bool) -> Result<()> {
     checks.push(Check { name: "Termux PREFIX", status: if termux && prefix != "(not set)" { "PASS" } else { "WARN" }, detail: prefix.clone() });
     let free_storage_mb = free_storage_mb();
     checks.push(Check { name: "Available storage", status: match free_storage_mb {
-        Some(value) if value >= 500 => "PASS", Some(_) => "WARN", None => "WARN",
+        Some(value) if value >= 700 => "PASS", Some(_) => "WARN", None => "WARN",
     }, detail: free_storage_mb.map(|value| format!("{value} MB available")).unwrap_or_else(|| "Could not determine free storage".into()) });
 
     let configuration_check = match crate::config::AppConfig::load(&paths.config_file) {
@@ -86,7 +86,7 @@ pub fn run(paths: &AppPaths, check_root: bool) -> Result<()> {
 
     if !termux { notes.push("Run this command inside the Termux application on Android.".into()); }
     if android && !find_on_path("pm") { notes.push("Android package discovery and process checks may be unavailable in this environment.".into()); }
-    if free_storage_mb.is_some_and(|value| value < 500) { notes.push("Less than 500 MB is available. Free storage before compiling or upgrading.".into()); }
+    if free_storage_mb.is_some_and(|value| value < 700) { notes.push("Less than 700 MB is available. Free storage before compiling or upgrading.".into()); }
     if !find_on_path("termux-wake-lock") { notes.push("Optional: install the Termux:API add-on and termux-api package if you need wake-lock support.".into()); }
     if !check_root { notes.push("Root access is optional. Use rejoiner doctor --check-root only if you explicitly want to request a root availability check.".into()); }
     notes.push("Screen-level disconnect detection is not inferred from process status.".into());
