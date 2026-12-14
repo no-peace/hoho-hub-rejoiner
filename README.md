@@ -86,9 +86,9 @@ Local verification commands:
 
 ```sh
 cargo fmt --check
-cargo check --locked
-cargo clippy --locked --all-targets -- -D warnings
-cargo test --locked
+cargo check
+cargo clippy --all-targets -- -D warnings
+cargo test
 ```
 
 Device-specific behavior must also be verified on Termux. No CI workflow is used.
