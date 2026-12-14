@@ -31,6 +31,17 @@ check_managed_block() {
     [[ "$starts" == "$ends" && "$starts" -le 1 ]] || fail "Malformed Rejoiner alias block in $file; refusing to edit it."
 }
 
+CONTROL_SOCKET="${XDG_RUNTIME_DIR:-$HOME/.cache}/hoho-rejoiner/control.sock"
+if [[ -S "$CONTROL_SOCKET" ]]; then
+    [[ -x "$APP_BIN" ]] || fail "A monitor control socket exists, but the installed command is missing; stop it with Ctrl+C first."
+    info "Requesting a graceful stop from the active monitor..."
+    "$APP_BIN" stop || fail "Could not verify a graceful stop. Stop the monitor with Ctrl+C and retry."
+    for _ in {1..8}; do
+        [[ ! -S "$CONTROL_SOCKET" ]] && break
+        sleep 1
+    done
+    [[ ! -S "$CONTROL_SOCKET" ]] || fail "The monitor has not exited yet. Wait and retry."
+fi
 if command -v pgrep >/dev/null 2>&1 && pgrep -f "$APP_BIN start" >/dev/null 2>&1; then
     [[ -x "$APP_BIN" ]] || fail "A monitor may still be active, but the installed command is missing; stop it with Ctrl+C first."
     info "Requesting a graceful stop from the active monitor..."
