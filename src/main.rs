@@ -70,8 +70,14 @@ fn run() -> Result<()> {
 }
 fn show_status(paths: &AppPaths, json: bool) -> Result<()> {
     let config = AppConfig::load(&paths.config_file).ok();
+    let monitor_snapshot = std::fs::read(paths.data_dir.join("status.json")).ok()
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok());
+    let monitor_state = monitor_snapshot.as_ref().and_then(|value| value.get("running"))
+        .and_then(serde_json::Value::as_bool).map(|running| if running { "running (last snapshot)" } else { "stopped" })
+        .unwrap_or("no monitor snapshot");
     let snapshot = serde_json::json!({
-        "application": "Hoho Rejoiner", "version": VERSION, "monitor": "stopped",
+        "application": "Hoho Rejoiner", "version": VERSION, "monitor": monitor_state,
+        "last_monitor_snapshot": monitor_snapshot,
         "configuration": if config.is_some() { "valid" } else { "not_configured_or_invalid" },
         "targets": config.as_ref().map(|value| value.targets.iter().map(|target| serde_json::json!({
             "name": target.name, "package": target.package, "enabled": target.enabled
@@ -79,7 +85,7 @@ fn show_status(paths: &AppPaths, json: bool) -> Result<()> {
     });
     if json { println!("{}", serde_json::to_string_pretty(&snapshot)?); return Ok(()); }
     ui::header("Hoho Rejoiner", VERSION);
-    println!("  Monitor        Stopped");
+    println!("  Monitor        {monitor_state}");
     match config {
         Some(value) => {
             ui::success(&format!("Configuration valid · {} target(s)", value.targets.len()));
