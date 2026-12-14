@@ -316,14 +316,14 @@ fn start_monitor(paths: &AppPaths, requested_target: Option<&str>, all: bool) ->
     let mut config = AppConfig::load(&paths.config_file)?;
     config.validate()?;
 
-    if let Some(query) = requested_target {
+    let selected = if let Some(query) = requested_target {
         let target = config.targets.iter().find(|target|
             target.name.eq_ignore_ascii_case(query) || target.package.eq_ignore_ascii_case(query)
         ).ok_or_else(|| anyhow::anyhow!("No saved profile matches '{}'. Run 'rejoiner target list' to see profile names.", query))?;
         if !target.enabled {
-            anyhow::bail!("Profile '{}' is disabled. Enable it with 'rejoiner target enable \"{}\"", target.name, target.name);
+            anyhow::bail!("Profile '{}' is disabled. Enable it with: rejoiner target enable \\"{}\\"", target.name, target.name);
         }
-        config.targets = vec![target.clone()];
+        Some(target.clone())
     } else if all {
         let mut packages = std::collections::HashSet::new();
         for target in config.targets.iter().filter(|target| target.enabled) {
@@ -331,8 +331,18 @@ fn start_monitor(paths: &AppPaths, requested_target: Option<&str>, all: bool) ->
                 anyhow::bail!("'rejoiner start --all' cannot monitor multiple profiles that use the same Roblox app package. Choose one profile with 'rejoiner start' or 'rejoiner start --target NAME'.");
             }
         }
+        None
     } else {
-        let target = select_profile(&config)?;
+        Some(select_profile(&config)?)
+    };
+
+    if let Some(target) = selected {
+        if !platform::is_package_installed(&target.package) {
+            anyhow::bail!("Roblox package '{}' is not installed or cannot be queried. Run 'rejoiner doctor' to inspect detected packages.", target.package);
+        }
+        ui::info(&format!("Opening saved experience '{}'...", target.name));
+        platform::launch_target(&target)?;
+        ui::success("Android accepted the selected experience launch request. This does not prove that a server join succeeded.");
         config.targets = vec![target];
     }
 
