@@ -305,6 +305,7 @@ pub fn run_setup(paths: &AppPaths) -> Result<()> {
     }
 
     println!("Configure one or more Roblox Android app targets. Private values are entered without terminal echo.");
+    let detected_packages = platform::installed_roblox_packages();
     let mut targets = Vec::new();
     loop {
         let index = targets.len() + 1;
