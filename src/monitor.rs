@@ -15,7 +15,7 @@ struct Snapshot {
 }
 struct Runtime {
     target: TargetConfig, state: TargetStatus, missed_checks: u32,
-    loading_until: Option<Instant>, cooldown_until: Option<Instant>,
+    loading_until: Option<Instant>, cooldown_until: Option<Instant>,\n    pending_launch_accepted: bool, pending_launch_was_cold: bool,
 }
 
 pub fn run(config: AppConfig, paths: &AppPaths) -> Result<()> {
@@ -30,7 +30,7 @@ pub fn run(config: AppConfig, paths: &AppPaths) -> Result<()> {
             state: TargetStatus { name: target.name.clone(), package: target.package.clone(),
                 enabled, state: if enabled { "starting" } else { "disabled" }.into(),
                 launches_started: 0, consecutive_failures: 0, last_error: String::new() },
-            target, missed_checks: 0, loading_until: None, cooldown_until: None,
+            target, missed_checks: 0, loading_until: None, cooldown_until: None,\n            pending_launch_accepted: false, pending_launch_was_cold: false,
         }
     }).collect();
 
@@ -48,6 +48,16 @@ pub fn run(config: AppConfig, paths: &AppPaths) -> Result<()> {
             if !runtime.target.enabled { continue; }
             let alive = platform::is_process_running(&runtime.target.package);
             if alive {
+                if runtime.pending_launch_accepted {
+                    runtime.state.launches_started = counted_launch_total(
+                        runtime.state.launches_started,
+                        runtime.pending_launch_was_cold,
+                        true,
+                        true,
+                    );
+                    runtime.pending_launch_accepted = false;
+                    runtime.pending_launch_was_cold = false;
+                }
                 runtime.missed_checks = 0;
                 runtime.loading_until = None;
                 runtime.cooldown_until = None;
@@ -59,6 +69,8 @@ pub fn run(config: AppConfig, paths: &AppPaths) -> Result<()> {
             if let Some(deadline) = runtime.loading_until {
                 if now < deadline { runtime.state.state = "launching".into(); continue; }
                 runtime.loading_until = None;
+                runtime.pending_launch_accepted = false;
+                runtime.pending_launch_was_cold = false;
                 runtime.state.consecutive_failures = runtime.state.consecutive_failures.saturating_add(1);
                 runtime.state.last_error = "Roblox process was not detected before the launch timeout".into();
                 runtime.state.state = "cooldown".into();
@@ -90,9 +102,8 @@ pub fn run(config: AppConfig, paths: &AppPaths) -> Result<()> {
             runtime.state.state = "launching".into();
             match platform::launch_target(&runtime.target) {
                 Ok(()) => {
-                    runtime.state.launches_started = counted_launch_total(
-                        runtime.state.launches_started, was_running, true
-                    );
+                    runtime.pending_launch_accepted = true;
+                    runtime.pending_launch_was_cold = !was_running;
                     runtime.missed_checks = 0;
                     runtime.loading_until = Some(Instant::now() + Duration::from_secs(config.global.loading_timeout_seconds));
                     runtime.state.last_error.clear();
@@ -124,8 +135,10 @@ pub fn run(config: AppConfig, paths: &AppPaths) -> Result<()> {
     Ok(())
 }
 
-fn counted_launch_total(current: u64, was_running: bool, request_accepted: bool) -> u64 {
-    if !was_running && request_accepted { current.saturating_add(1) } else { current }
+fn counted_launch_total(current: u64, was_closed_before_request: bool, request_accepted: bool, process_confirmed: bool) -> u64 {
+    if was_closed_before_request && request_accepted && process_confirmed {
+        current.saturating_add(1)
+    } else { current }
 }
 
 fn print_status(targets: &[Runtime]) {
@@ -155,14 +168,14 @@ mod tests {
 
     #[test]
     fn accepted_cold_launch_increments_counter() {
-        assert_eq!(counted_launch_total(4, false, true), 5);
+        assert_eq!(counted_launch_total(4, true, true, true), 5);
     }
     #[test]
     fn already_running_target_does_not_increment_counter() {
-        assert_eq!(counted_launch_total(4, true, true), 4);
+        assert_eq!(counted_launch_total(4, false, true, true), 4);
     }
     #[test]
     fn rejected_launch_does_not_increment_counter() {
-        assert_eq!(counted_launch_total(4, false, false), 4);
+        assert_eq!(counted_launch_total(4, true, false, true), 4);
     }
 }
