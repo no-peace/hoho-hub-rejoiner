@@ -19,6 +19,7 @@ This project follows Semantic Versioning. While the major version is zero, compa
 - Added first-run setup for creating a target configuration.
 - Added human-readable and JSON status output with the latest monitor snapshot.
 - Added a foreground process monitor with repeated absence checks, launch verification waits, cooldowns, bounded failure counts, responsive Ctrl+C shutdown, and state-change dashboard updates.
+- Added authenticated cross-session stop using a permission-restricted local Unix socket and a random per-run token.
 - Added a restrained live dashboard that refreshes only when target state changes.
 - Added Android process inspection and package-scoped Roblox launch intents.
 - Added launch accounting that increments only after Android accepts a launch request for a target confirmed absent immediately before launch.
