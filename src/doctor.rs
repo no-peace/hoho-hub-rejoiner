@@ -18,7 +18,7 @@ struct Report {
     platform: String, architecture: &'static str, device: DeviceInfo,
     checks: Vec<Check>, notes: Vec<String>,
 }
-pub fn run(paths: &AppPaths) -> Result<()> {
+pub fn run(paths: &AppPaths, check_root: bool) -> Result<()> {
     paths.ensure_directories()?;
     ui::header("Hoho Rejoiner · Device Doctor", env!("CARGO_PKG_VERSION"));
     let mut checks = Vec::new();
@@ -63,6 +63,19 @@ pub fn run(paths: &AppPaths) -> Result<()> {
     };
     checks.push(configuration_check);
 
+    if check_root {
+        let root_check = match command::run("su", &["-c", "id"], Duration::from_secs(8)) {
+            Ok(output) if output.success() && output.stdout.contains("uid=0") =>
+                Check { name: "Root availability", status: "PASS", detail: "Root manager granted an identity with uid=0".into() },
+            Ok(_) => Check { name: "Root availability", status: "WARN", detail: "Root was not granted or the su command did not return uid=0".into() },
+            Err(_) => Check { name: "Root availability", status: "WARN", detail: "No usable su command was available or the root check timed out".into() },
+        };
+        checks.push(root_check);
+    } else {
+        checks.push(Check { name: "Root availability", status: "INFO",
+            detail: "Not checked. Root access is not required for normal operation.".into() });
+    }
+
     let roblox_packages = platform::installed_roblox_packages();
     checks.push(Check { name: "Roblox app packages", status: if roblox_packages.is_empty() { "WARN" } else { "PASS" },
         detail: if roblox_packages.is_empty() { "No installed package with 'roblox' in its identifier was detected".into() }
@@ -72,7 +85,7 @@ pub fn run(paths: &AppPaths) -> Result<()> {
     if android && !find_on_path("pm") { notes.push("Android package discovery and process checks may be unavailable in this environment.".into()); }
     if free_storage_mb.is_some_and(|value| value < 500) { notes.push("Less than 500 MB is available. Free storage before compiling or upgrading.".into()); }
     if !find_on_path("termux-wake-lock") { notes.push("Optional: install the Termux:API add-on and termux-api package if you need wake-lock support.".into()); }
-    notes.push("Root access is optional. The diagnostic does not request root approval.".into());
+    if !check_root { notes.push("Root access is optional. Use rejoiner doctor --check-root only if you explicitly want to request a root availability check.".into()); }
     notes.push("Screen-level disconnect detection is not inferred from process status.".into());
 
     let device = DeviceInfo {
