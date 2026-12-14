@@ -178,8 +178,13 @@ pub fn run_setup(paths: &AppPaths) -> Result<()> {
         let index = targets.len() + 1;
         println!();
         ui::info(&format!("Target {index}"));
-        let name = prompt_default("Friendly target name", if index == 1 { "Roblox" } else { "Roblox Alt" })?;
-        let package = prompt_default("Android package identifier", "com.roblox.client")?;
+        let default_name = if index == 1 { "Roblox".to_owned() } else { format!("Roblox {index}") };
+        let name = prompt_default("Friendly target name", &default_name)?;
+        let package = if index == 1 {
+            prompt_default("Android package identifier", "com.roblox.client")?
+        } else {
+            prompt("Android package identifier (use a different installed Roblox app): ")?
+        };
         let place_id = prompt("Experience Place ID (leave blank when using a link): ")?;
         let private_link = rpassword::prompt_password("Private server/share link (hidden, optional): ")?;
         let access_code = rpassword::prompt_password("Private server access code (hidden, optional): ")?;
