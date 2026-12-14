@@ -11,7 +11,8 @@ Root is optional. The APK can use an explicitly enabled, verified root shell for
 
 ## What it does
 
-- Configures multiple Roblox Android app targets.
+- Saves multiple named Roblox game profiles, including public Place IDs, private/share links, and private-server access-code profiles.
+- Opens an interactive profile picker when `rejoiner start` is run, so you choose which saved experience to launch and monitor.
 - Validates package identifiers, Place IDs, supported Roblox links, and retry settings.
 - Detects whether each configured Android app process is present.
 - Requests a package-scoped Roblox launch when the process remains absent after the configured checks.
@@ -77,20 +78,19 @@ rejoiner setup
 rejoiner validate
 ```
 
-The setup wizard supports multiple targets. When the new configuration file is missing, the application also checks the standard previous checkout locations for an existing configuration and imports supported settings into the new schema. The source file is left unchanged. Set `HOHO_REJOINER_IMPORT_CONFIG` to import from a custom path. For each target, provide:
-- A unique friendly name.
-- The Android package identifier installed on your device.
-- A Place ID, or a supported Roblox HTTPS share/private-server link.
-- Optional access code and Job ID when using a Place ID.
+The setup wizard creates named game profiles. It detects installed Roblox packages and suggests one automatically. For each profile, choose one destination type:
+- **Public experience:** enter a numeric Place ID or paste a public Roblox game URL such as `https://www.roblox.com/games/123456789/Game-Name`. Rejoiner extracts and stores the Place ID.
+- **Private server link:** paste a supported Roblox share/private-server URL. The value is stored but never shown in the profile menu or ordinary listings.
+- **Private server access code:** enter a Place ID or public game URL, then provide the private access code and optional Job ID.
 
-Private links, access codes, and the Discord webhook URL are entered without terminal echo. Keep the configuration file private.
+Existing configurations are preserved by default: setup offers to add another profile, replace everything only after an explicit confirmation, or cancel. Recommended monitoring settings are used automatically; advanced tuning and Discord notifications are optional. Private links, access codes, and webhook URLs are entered without terminal echo. The supported previous-configuration import behavior remains available when the active config is missing.
 
 ## Commands
 
 | Command | Description |
 |---|---|
 | `rejoiner` | Show current status and setup guidance |
-| `rejoiner setup` | Create or replace the configuration |
+| `rejoiner setup` | Add a profile, explicitly replace the configuration, or cancel |
 | `rejoiner config show` | Show settings with private values redacted |
 | `rejoiner config validate` | Validate the saved configuration |
 | `rejoiner validate` | Validate the saved configuration |
@@ -99,10 +99,12 @@ Private links, access codes, and the Discord webhook URL are entered without ter
 | `rejoiner status` | Show monitor and configured-target status |
 | `rejoiner status --json` | Print machine-readable status |
 | `rejoiner paths` | Show configuration, data, log, report, and runtime paths |
-| `rejoiner start` | Start foreground monitoring; Ctrl+C stops it |
+| `rejoiner start` | Open the profile picker, then monitor the selected profile; Ctrl+C stops it |
+| `rejoiner start --target NAME` | Start one profile directly by name or package identifier |
+| `rejoiner start --all` | Monitor every enabled profile without opening the picker |
 | `rejoiner restart` | Gracefully stop the active monitor and start it again in the foreground |
 | `rejoiner stop` | Request graceful shutdown from another Termux session |
-| `rejoiner target list` | List configured targets without exposing private values |
+| `rejoiner target list` | List saved profiles and destination types without exposing private values |
 | `rejoiner target add` | Add a target through guided, secret-safe prompts |
 | `rejoiner target remove NAME` | Remove a target after explicit confirmation |
 | `rejoiner target enable NAME` | Enable a configured target |
@@ -126,7 +128,7 @@ $HOME/.config/hoho-rejoiner/config.json
 
 A complete example is available in [config.example.json](config.example.json). The file can contain private server access details and a Discord webhook URL. Do not commit your real configuration or share it publicly.
 
-Use `rejoiner target add/list/remove/enable/disable` to manage targets without replacing the entire configuration. Target removal requires typing `REMOVE` to confirm. The main settings control:
+Use `rejoiner target add/list/remove/enable/disable` to manage profiles without replacing the entire configuration. `rejoiner start` lists every saved profile, including disabled entries; disabled profiles must be enabled before they can be selected. Public Place IDs are safe to display, but private URLs and access codes are always redacted. Target removal requires typing `REMOVE` to confirm. The main settings control:
 - Detection strictness: aggressive, balanced, or conservative.
 - Normal and suspect polling intervals.
 - Launch verification timeout.
