@@ -22,7 +22,7 @@ This document tracks both supported Android components. The Android APK and Rust
 - [x] Manual launch test, log viewer, read-only update check, restart command, and redacted configuration display.
 - [x] Termux installer/uninstaller with rollback-aware binary replacement and optional aliases.
 - [x] Owner-only configuration, status, report, and log storage.
-- [x] Rust unit tests for configuration, command execution, launch URI handling, launch accounting, notifications, and semantic-version ordering.
+- [x] Rust unit tests for configuration, public URL normalization, same-package profiles, ambiguous profile selection, `--all` duplicate-package rejection, command execution, launch URI handling, launch accounting, notifications, and semantic-version ordering.
 
 ## Android APK implementation
 
