@@ -33,7 +33,7 @@ Hoho Rejoiner targets Android devices. The Android APK and Rust Termux CLI are s
 
 ### Detection and recovery
 
-- Root access is not required or requested by the CLI. Root-based force-stop is not implemented.
+- Root access is not required during normal operation. `rejoiner doctor --check-root` is the explicit opt-in availability check; root-based force-stop is not implemented.
 
 - The CLI checks Android process presence using `pidof` with a `ps` fallback.
 - Repeated absence checks reduce false recovery triggers.
