@@ -56,8 +56,15 @@ enum Commands {
     Status { /// Print stable machine-readable JSON.
         #[arg(long)] json: bool
     },
-    /// Start foreground monitoring. Press Ctrl+C to stop.
-    Start,
+    /// Choose a saved game profile and start monitoring it. Use --all to monitor every enabled profile.
+    Start {
+        /// Start one profile directly by its friendly name or Android package.
+        #[arg(long, conflicts_with = "all")]
+        target: Option<String>,
+        /// Skip the profile picker and monitor every enabled profile.
+        #[arg(long)]
+        all: bool,
+    },
     /// Stop the active monitor and start it again in the foreground.
     Restart,
     /// Request a graceful stop from another Termux session.
@@ -91,7 +98,7 @@ fn run() -> Result<()> {
             ConfigCommands::Show => show_config(&paths),
         },
         Commands::Status { json } => show_status(&paths, json),
-        Commands::Start => start_monitor(&paths),
+        Commands::Start { target, all } => start_monitor(&paths, target.as_deref(), all),
         Commands::Restart => restart_monitor(&paths),
         Commands::Stop => {
             control::request_stop(&paths)?;
@@ -295,13 +302,78 @@ fn show_config(paths: &AppPaths) -> Result<()> {
     Ok(())
 }
 
-fn start_monitor(paths: &AppPaths) -> Result<()> {
+fn start_monitor(paths: &AppPaths, requested_target: Option<&str>, all: bool) -> Result<()> {
     if !platform::is_termux() {
         anyhow::bail!("Hoho Rejoiner must be started inside Termux on Android. Run rejoiner doctor for diagnostics.");
     }
-    let config = AppConfig::load(&paths.config_file)?;
+    let mut config = AppConfig::load(&paths.config_file)?;
     config.validate()?;
+
+    if let Some(query) = requested_target {
+        let target = config.targets.iter().find(|target|
+            target.name.eq_ignore_ascii_case(query) || target.package.eq_ignore_ascii_case(query)
+        ).ok_or_else(|| anyhow::anyhow!("No saved profile matches '{}'. Run 'rejoiner target list' to see profile names.", query))?;
+        if !target.enabled {
+            anyhow::bail!("Profile '{}' is disabled. Enable it with 'rejoiner target enable \"{}\"", target.name, target.name);
+        }
+        config.targets = vec![target.clone()];
+    } else if !all {
+        let target = select_profile(&config)?;
+        config.targets = vec![target];
+    }
+
     monitor::run(config, paths)
+}
+
+fn select_profile(config: &AppConfig) -> Result<crate::config::TargetConfig> {
+    use std::io::IsTerminal;
+    if !std::io::stdin().is_terminal() {
+        anyhow::bail!("The profile menu needs an interactive terminal. Use 'rejoiner start --target NAME' or 'rejoiner start --all'.");
+    }
+
+    println!();
+    ui::header("Choose a game profile", env!("CARGO_PKG_VERSION"));
+    println!("  Select the Roblox experience you want Rejoiner to launch and monitor.");
+    println!("  Private links and access codes are never displayed here.");
+    println!();
+
+    for (index, target) in config.targets.iter().enumerate() {
+        let kind = if !target.private_link.is_empty() {
+            "Private/share link · hidden"
+        } else if !target.access_code.is_empty() || !target.job_id.is_empty() {
+            "Private server · saved credentials"
+        } else {
+            "Public experience · Place ID"
+        };
+        let state = if target.enabled { "enabled" } else { "disabled" };
+        println!("  {:>2}. {:<24} {} · {}", index + 1, target.name, kind, state);
+    }
+    println!("   0. Cancel");
+    println!();
+
+    loop {
+        print!("Choose a profile [0-{}]: ", config.targets.len());
+        std::io::stdout().flush()?;
+        let mut input = String::new();
+        if std::io::stdin().read_line(&mut input)? == 0 {
+            anyhow::bail!("No selection received; start cancelled.");
+        }
+        let choice = input.trim().parse::<usize>();
+        match choice {
+            Ok(0) => anyhow::bail!("Start cancelled."),
+            Ok(index) if (1..=config.targets.len()).contains(&index) => {
+                let target = &config.targets[index - 1];
+                if !target.enabled {
+                    ui::warning(&format!("'{}' is disabled. Enable it with: rejoiner target enable \"{}\"", target.name, target.name));
+                    continue;
+                }
+                println!();
+                ui::success(&format!("Selected '{}' · {}", target.name, target.package));
+                return Ok(target.clone());
+            }
+            _ => ui::warning("Enter one of the listed profile numbers, or 0 to cancel."),
+        }
+    }
 }
 
 fn restart_monitor(paths: &AppPaths) -> Result<()> {
@@ -318,7 +390,7 @@ fn restart_monitor(paths: &AppPaths) -> Result<()> {
             anyhow::bail!("The active monitor did not stop within 25 seconds. Use Ctrl+C in its session and retry.");
         }
     }
-    start_monitor(paths)
+    start_monitor(paths, None, false)
 }
 
 fn format_uptime(seconds: u64) -> String {
