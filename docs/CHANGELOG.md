@@ -9,6 +9,8 @@ This project follows Semantic Versioning. The 0.x series is under active develop
 ### Added
 - Initial Rust command-line application named `rejoiner`.
 - Versioned configuration model supporting multiple Roblox Android app targets.
+- Multi-target setup wizard with hidden secret entry and configurable polling/retry settings.
+- Complete versioned configuration example.
 - Validation for package identifiers, duplicate targets, Place IDs, Roblox links, polling intervals, and recovery limits.
 - Interactive first-run target setup with protection against accidental configuration replacement.
 - Termux and Android environment diagnostics covering device properties, architecture, storage, command availability, and installed Roblox package identifiers.
