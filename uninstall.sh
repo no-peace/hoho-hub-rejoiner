@@ -1,6 +1,8 @@
 #!/data/data/com.termux/files/usr/bin/bash
 set -Eeuo pipefail
 
+PREFIX="${PREFIX:-}"
+[[ -n "$PREFIX" && "$PREFIX" == *com.termux* ]] || { printf 'Run this uninstaller inside Termux.\n' >&2; exit 1; }
 APP_BIN="$PREFIX/bin/rejoiner"
 META_DIR="$PREFIX/share/hoho-rejoiner"
 STAMP="$(date +%Y%m%d-%H%M%S)"
