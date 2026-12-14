@@ -41,7 +41,7 @@ pub fn run(config: AppConfig, paths: &AppPaths, initial_launch: Option<InitialLa
     let mut targets: Vec<Runtime> = config.targets.into_iter().map(|target| {
         let enabled = target.enabled;
         let initial = initial_launch.as_ref()
-            .filter(|launch| launch.package == target.package);
+            .filter(|launch| launch.package.as_str() == target.package.as_str());
         let launch_pending = initial.is_some();
         Runtime {
             state: TargetStatus { name: target.name.clone(), package: target.package.clone(),
