@@ -15,8 +15,8 @@ This project follows Semantic Versioning. The 0.x series is under active develop
 - Added authenticated cross-session shutdown using a private Unix socket and per-run token.
 - Added launch accounting that increments only after an accepted cold-launch request is followed by process detection.
 - Added bounded Discord webhook notifications with rate limiting, duplicate suppression, redirect blocking, and secret-safe error handling.
-- Added safe configuration import, per-target add/remove/enable/disable/list commands, a manual target launch test, operational log viewer, and read-only update check.
-- Added owner-only application directories and restricted configuration, status, report, and log files.
+- Added safe configuration import, per-target add/remove/enable/disable/list commands, redacted configuration inspection, restart, manual target launch test, operational log viewer, and read-only update check.
+- Added owner-only application directories, restricted configuration/status/report/log files, and bounded operational log rotation.
 - Added a Termux installer/uninstaller with optional collision-checked shell aliases, backups, verified binary replacement, and user-data preservation.
 
 ### Limitations
