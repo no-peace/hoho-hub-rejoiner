@@ -74,8 +74,12 @@ pub fn valid_webhook_url(value: &str) -> bool {
     if value.len() > 2048 || value.chars().any(|c| c.is_whitespace() || c.is_control()) { return false; }
     let Some(rest) = value.strip_prefix("https://") else { return false; };
     let Some((authority, path)) = rest.split_once('/') else { return false; };
-    if authority.is_empty() || authority.contains('@') || authority.contains(':') { return false; }
-    let host = authority.to_ascii_lowercase();
+    if authority.is_empty() || authority.contains('@') { return false; }
+    let host = if let Some((host, port)) = authority.rsplit_once(':') {
+        if port != "443" || host.contains(':') { return false; }
+        host
+    } else { authority };
+    let host = host.to_ascii_lowercase();
     if !["discord.com", "discordapp.com", "canary.discord.com", "ptb.discord.com"].contains(&host.as_str()) {
         return false;
     }
@@ -83,7 +87,7 @@ pub fn valid_webhook_url(value: &str) -> bool {
     segments.len() == 4 && segments[0] == "api" && segments[1] == "webhooks"
         && !segments[2].is_empty() && !segments[3].is_empty()
         && segments[2].bytes().all(|b| b.is_ascii_digit())
-        && segments[3].bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+        && segments[3].bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-' || b == b'.')
 }
 
 #[cfg(test)]
