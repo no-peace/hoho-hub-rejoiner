@@ -65,7 +65,7 @@ Configuration writes are validated, staged, synced, and atomically renamed. The 
 
 ## 4. Runtime behavior
 
-The CLI does not request root access. Recovery uses non-root package-scoped Android launch intents; root force-stop is not currently implemented.
+The CLI does not request root access during normal operation. `rejoiner doctor --check-root` explicitly opts into a root availability check. Recovery uses non-root package-scoped Android launch intents; root force-stop is not currently implemented.
 
 - Process inspection uses `pidof` and falls back to `ps -A`.
 - Package installation is checked through Android's package manager.
