@@ -9,6 +9,8 @@ This project follows Semantic Versioning. While the major version is zero, compa
 ### Added
 - Established the rejoiner command-line application and Rust project structure.
 - Added the initial versioned configuration model for multiple Roblox app targets.
+- Expanded the setup wizard to support multiple targets, hidden private-link/access-code/webhook input, and global polling/retry settings.
+- Added a complete versioned configuration example.
 - Added configuration validation for Android package identifiers, Place IDs, Roblox links, polling intervals, and recovery limits.
 - Added a Termux/device diagnostic command with a timestamped JSON report covering Android build properties, device model, architecture, storage, required commands, and installed Roblox package identifiers.
 - Added a Termux installer that checks architecture/storage, installs build dependencies through pkg, builds a release executable, and installs it into PATH.
