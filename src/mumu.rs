@@ -116,3 +116,62 @@ pub fn stop(vm_index: u32) -> Result<()> {
         bail!("MuMu host management is available only in the Windows build of Rejoiner.");
     }
 }
+
+/// Extract live ADB endpoints from MuMu's info output. Ports are always read
+/// from the current inventory; no VM-index-to-port assumptions are made.
+pub fn parse_adb_endpoints(output: &str) -> Vec<String> {
+    let mut endpoints = Vec::new();
+    let mut host: Option<String> = None;
+    let mut port: Option<String> = None;
+    for line in output.lines() {
+        let lower = line.to_ascii_lowercase();
+        if let Some((_, value)) = line.split_once(':') {
+            let key = lower.split(':').next().unwrap_or("").trim().trim_matches(['"', '\\'', '{']);
+            let value = value.trim().trim_matches(['"', '\\'', ',', '}']).trim();
+            if key.contains("adb") && key.contains("host") { host = Some(value.to_owned()); }
+            if key.contains("adb") && key.contains("port") { port = Some(value.to_owned()); }
+        }
+        for token in line.split_whitespace() {
+            let candidate = token.trim_matches(['"', '\\'', ',', ';', '(', ')', '[', ']']);
+            if let Some((candidate_host, candidate_port)) = candidate.rsplit_once(':') {
+                if candidate_port.parse::<u16>().is_ok_and(|value| value > 0) && !candidate_host.is_empty() {
+                    endpoints.push(format!("{candidate_host}:{candidate_port}"));
+                }
+            }
+        }
+        if let (Some(found_host), Some(found_port)) = (host.as_ref(), port.as_ref()) {
+            if found_port.parse::<u16>().is_ok_and(|value| value > 0) { endpoints.push(format!("{found_host}:{found_port}")); }
+            host = None; port = None;
+        }
+    }
+    endpoints.sort(); endpoints.dedup(); endpoints
+}
+
+/// Query MuMu's current inventory and return its reported ADB host:port values.
+pub fn adb_endpoints() -> Result<Vec<String>> {
+    #[cfg(windows)]
+    {
+        let cli = find_cli()?;
+        let output = command::run(&cli.to_string_lossy(), &["info", "--vmindex", "all"], COMMAND_TIMEOUT)?;
+        if !output.success() { bail!("Could not read MuMu's live instance inventory."); }
+        let endpoints = parse_adb_endpoints(&output.stdout);
+        if endpoints.is_empty() { bail!("MuMu inventory did not contain a recognizable ADB host:port. Run rejoiner mumu list and inspect the installed MuMu CLI output."); }
+        return Ok(endpoints);
+    }
+    #[cfg(not(windows))]
+    { bail!("MuMu ADB inventory is available only in the Windows build of Rejoiner."); }
+}
+
+#[cfg(test)]
+mod adb_inventory_tests {
+    use super::parse_adb_endpoints;
+    #[test]
+    fn parses_dynamic_host_and_port_fields() {
+        let output = "vm_index: 0\nadb_host: 127.0.0.1\nadb_port: 16384\nvm_index: 1\nadb_host: 127.0.0.1\nadb_port: 16416\n";
+        assert_eq!(parse_adb_endpoints(output), vec!["127.0.0.1:16384", "127.0.0.1:16416"]);
+    }
+    #[test]
+    fn parses_inline_endpoints_without_fixed_port_assumptions() {
+        assert_eq!(parse_adb_endpoints("ADB endpoint = 10.0.0.8:62001"), vec!["10.0.0.8:62001"]);
+    }
+}
