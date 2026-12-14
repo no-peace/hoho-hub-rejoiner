@@ -60,3 +60,27 @@ Keep the monitor in the foreground when possible. Review the device's battery op
 ## Safe data handling
 
 Do not upload your full configuration file or share private server links/access codes. When reporting an issue, include the relevant log lines and the diagnostic report only after checking that no personal information is present.
+
+## MuMu Player / ADB troubleshooting (development testing)
+
+The current Termux CLI does not control Windows-hosted MuMu instances through ADB. The manual ADB tests were performed from Windows PowerShell using MuMu's device-specific ADB executable. The exact path can vary by MuMu installation; the tested path and commands are recorded in [Device Testing Record and MuMu ADB Integration](DEVICE-TESTING-AND-MUMU-ADB.md).
+
+### ADB shows no connected emulator
+
+Make sure the MuMu instance is actually running and fully booted, then run `adb devices` using the ADB executable belonging to that MuMu installation. An earlier empty process result in this investigation was caused by testing while the emulator instance was powered off; it was not evidence that MuMu hides Roblox processes.
+
+### ADB shell is not root
+
+A newly started/restarted instance was observed to begin with the Android `shell` identity. MuMu's `adb root` then restarted adbd as root, and a subsequent `adb shell id` confirmed `uid=0(root)`. Root status must be checked per instance and after restarts. Do not assume it persists.
+
+### Termux asks for root authorization
+
+Termux `su`/`sudo` authorization and Windows-host ADB root are different privilege paths. The current investigation did not confirm that Termux itself received root. Root is optional for the existing CLI; do not grant it merely to run normal Rejoiner commands.
+
+### Roblox process is missing
+
+Check that the intended MuMu instance is running, Roblox is installed and open in that instance, and the ADB command targets the correct serial. Use `adb -s SERIAL shell pidof com.roblox.client`. Never omit the serial when managing multiple instances, because an unscoped command may target an unintended device.
+
+### Multi-instance behavior
+
+Multi-instance management is not implemented yet. Do not assume that `rejoiner start --all` means multiple MuMu instances; it currently concerns configured profiles in one Android runtime. Follow the staged isolation tests in the device-testing document before relying on multi-instance control.
