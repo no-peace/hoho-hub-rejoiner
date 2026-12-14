@@ -3,6 +3,7 @@ mod config;
 mod control;
 mod doctor;
 mod monitor;
+mod mumu;
 mod paths;
 mod platform;
 mod ui;
@@ -28,6 +29,15 @@ enum ConfigCommands {
     Show,
     /// Validate the saved configuration.
     Validate,
+}
+#[derive(Debug, Subcommand)]
+enum MumuCommands {
+    /// Discover MuMu instances and display their current state and ADB endpoints.
+    List,
+    /// Start one MuMu instance by its VM index.
+    Start { vm_index: u32 },
+    /// Shut down one MuMu instance by its VM index.
+    Stop { vm_index: u32 },
 }
 #[derive(Debug, Subcommand)]
 enum TargetCommands {
@@ -87,6 +97,11 @@ enum Commands {
         #[arg(long, default_value_t = 100)]
         lines: usize,
     },
+    /// Manage MuMu Player instances on the Windows host.
+    Mumu {
+        #[command(subcommand)]
+        command: MumuCommands,
+    },
     /// Manage saved Roblox game profiles.
     Target {
         #[command(subcommand)]
@@ -126,6 +141,11 @@ fn run() -> Result<()> {
         Commands::Test { target } => test_target(&paths, &target),
         Commands::Logs { lines } => show_logs(&paths, lines),
         Commands::Update => update::run(),
+        Commands::Mumu { command } => match command {
+            MumuCommands::List => mumu::list(),
+            MumuCommands::Start { vm_index } => mumu::start(vm_index),
+            MumuCommands::Stop { vm_index } => mumu::stop(vm_index),
+        },
         Commands::Target { command } => manage_target(&paths, command),
         Commands::Version => {
             println!("Hoho Rejoiner v{}", VERSION);
