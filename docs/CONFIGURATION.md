@@ -26,11 +26,11 @@ Each saved game profile contains:
 | `job_id` | Optional specific server instance ID |
 | `private_link` | Supported Roblox HTTPS share/private-server link or supported Roblox URI; treated as a private/share destination and never printed in the menu |
 
-Use one destination per profile: a public Place ID, a Place ID with private-server access code/optional Job ID, or a private/share link. The validator rejects conflicting destinations.
+Use one destination per profile: a public Place ID, a Place ID with private-server access code/optional Job ID, or a private/share link. Multiple profiles may use the same Android package; profile names must remain unique. The validator rejects conflicting destinations.
 
 The setup wizard also accepts public Roblox game URLs (`/games/<place-id>/...`) and extracts the numeric Place ID. A private/share URL is stored as a private value. The start menu displays the profile name and destination type, not the private URL or access code.
 
-Manage targets without replacing the full file:
+Manage profiles without replacing the full file:
 
 ```sh
 rejoiner target list
@@ -40,7 +40,7 @@ rejoiner target disable "Roblox Main"
 rejoiner target remove "Roblox Main"
 ```
 
-Adding a profile uses the same guided destination choices as first-time setup and hidden prompts for private values. Removing a target requires typing `REMOVE` to confirm. Names and package identifiers are matched case-insensitively.
+Adding a profile uses the same guided destination choices as first-time setup and hidden prompts for private values. See [profile menu and setup behavior](PROFILE-MENU-AND-SETUP.md) for selection rules and the `--all` limitation. Removing a target requires typing `REMOVE` to confirm. Names and package identifiers are matched case-insensitively.
 
 ## Global settings
 
