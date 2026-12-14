@@ -326,7 +326,7 @@ fn start_monitor(paths: &AppPaths, requested_target: Option<&str>, all: bool) ->
 }
 
 fn select_profile(config: &AppConfig) -> Result<crate::config::TargetConfig> {
-    use std::io::IsTerminal;
+    use std::io::{IsTerminal, Write};
     if !std::io::stdin().is_terminal() {
         anyhow::bail!("The profile menu needs an interactive terminal. Use 'rejoiner start --target NAME' or 'rejoiner start --all'.");
     }
