@@ -34,7 +34,7 @@ impl WebhookClient {
         });
         let body = match serde_json::to_string(&payload) { Ok(value) => value, Err(_) => return false };
         let agent = ureq::AgentBuilder::new()
-            .timeout(Duration::from_secs(8))
+            .timeout(Duration::from_secs(5))
             .redirects(0)
             .build();
 
@@ -56,7 +56,7 @@ impl WebhookClient {
                         .and_then(|value| serde_json::from_str::<serde_json::Value>(&value).ok())
                         .and_then(|value| value.get("retry_after").and_then(|item| item.as_f64()));
                     let delay = header_delay.or(body_delay).unwrap_or(1.0);
-                    if !delay.is_finite() || delay > 30.0 || delay < 0.0 { return false; }
+                    if !delay.is_finite() || delay > 3.0 || delay < 0.0 { return false; }
                     thread::sleep(Duration::from_secs_f64(delay.max(0.25)));
                 }
                 Err(ureq::Error::Status(code, _)) if (500..600).contains(&code) && attempt < 2 => {
