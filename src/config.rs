@@ -48,7 +48,6 @@ impl AppConfig {
                     let migrated = migrate_legacy_config(&legacy_raw)
                         .with_context(|| format!("Could not import existing configuration from {}", source.display()))?;
                     migrated.save(path)?;
-                    ui::success(&format!("Imported existing settings from {}. The source file was left unchanged.", source.display()));
                     return Ok(migrated);
                 }
                 return Err(error).with_context(|| format!("Could not read {}. Run rejoiner setup first.", path.display()));
@@ -99,13 +98,19 @@ impl AppConfig {
         let mut names = std::collections::HashSet::new();
         for (index, target) in self.targets.iter().enumerate() {
             let label = format!("targets[{index}]");
-            if target.name.trim().is_empty() || target.name.len() > 80 { bail!("{label}.name must contain 1-80 characters"); }
+            if target.name.trim().is_empty() || target.name.trim() != target.name || target.name.len() > 80
+                || target.name.chars().any(char::is_control) {
+                bail!("{label}.name must contain 1-80 printable characters without surrounding whitespace");
+            }
             if !valid_package(&target.package) { bail!("{label}.package is not a valid Android package identifier"); }
             if !packages.insert(target.package.to_ascii_lowercase()) { bail!("Duplicate Android package: {}", target.package); }
-            if !names.insert(target.name.to_ascii_lowercase()) { bail!("Duplicate target name: {}", target.name); }
+            if !names.insert(target.name.to_lowercase()) { bail!("Duplicate target name: {}", target.name); }
             if !target.place_id.is_empty() && !target.place_id.bytes().all(|b| b.is_ascii_digit()) { bail!("{label}.place_id must contain digits only"); }
             if target.place_id.len() > 20 { bail!("{label}.place_id is too long"); }
             if target.access_code.len() > 256 || target.access_code.chars().any(char::is_control) { bail!("{label}.access_code is invalid"); }
+            if !target.access_code.is_empty() && target.place_id.is_empty() {
+                bail!("{label}.access_code requires a Place ID");
+            }
             if !target.private_link.is_empty() && !target.place_id.is_empty() {
                 bail!("{label} must use either a Place ID or a private/share link, not both");
             }
