@@ -1,9 +1,9 @@
 use clap::builder::Styles;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::{io::IsTerminal, sync::atomic::{AtomicBool, Ordering}};
 static COLOR_ENABLED: AtomicBool = AtomicBool::new(true);
 pub fn set_color_enabled(enabled: bool) { COLOR_ENABLED.store(enabled, Ordering::Relaxed); }
 fn paint(code: &str, value: &str) -> String {
-    if COLOR_ENABLED.load(Ordering::Relaxed) && std::env::var_os("NO_COLOR").is_none() {
+    if COLOR_ENABLED.load(Ordering::Relaxed) && std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none() {
         format!("\x1b[{code}m{value}\x1b[0m")
     } else { value.to_owned() }
 }
