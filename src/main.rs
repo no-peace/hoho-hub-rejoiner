@@ -1,4 +1,5 @@
 mod config;
+mod control;
 mod doctor;
 mod paths;
 mod platform;
@@ -60,7 +61,11 @@ fn run() -> Result<()> {
             config.validate()?;
             monitor::run(config, &paths)
         }
-        Commands::Stop => anyhow::bail!("Cross-session stop is not available yet. If monitoring is in this terminal, press Ctrl+C."),
+        Commands::Stop => {
+            control::request_stop(&paths)?;
+            ui::success("Stop request accepted. The monitor is shutting down.");
+            Ok(())
+        },
         Commands::Paths => {
             println!("Config   : {}", paths.config_file.display());
             println!("Data     : {}", paths.data_dir.display());
