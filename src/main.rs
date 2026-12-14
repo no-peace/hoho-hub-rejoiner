@@ -344,17 +344,23 @@ fn start_monitor(paths: &AppPaths, requested_target: Option<&str>, all: bool) ->
         Some(select_profile(&config)?)
     };
 
+    let mut initial_launch = None;
     if let Some(target) = selected {
         if !platform::is_package_installed(&target.package) {
             anyhow::bail!("Roblox package '{}' is not installed or cannot be queried. Run 'rejoiner doctor' to inspect detected packages.", target.package);
         }
+        let was_running = platform::is_process_running(&target.package);
         ui::info(&format!("Opening saved experience '{}'...", target.name));
         platform::launch_target(&target)?;
         ui::success("Android accepted the selected experience launch request. This does not prove that a server join succeeded.");
+        initial_launch = Some(monitor::InitialLaunch {
+            package: target.package.clone(),
+            was_cold: !was_running,
+        });
         config.targets = vec![target];
     }
 
-    monitor::run(config, paths)
+    monitor::run(config, paths, initial_launch)
 }
 
 fn select_profile(config: &AppConfig) -> Result<crate::config::TargetConfig> {
