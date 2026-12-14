@@ -32,15 +32,36 @@ pub fn is_package_installed(package: &str) -> bool {
 }
 
 pub fn is_process_running(package: &str) -> bool {
-    if !valid_package(package) { return false; }
-    if let Ok(output) = command::run("pidof", &[package], Duration::from_secs(3)) {
-        if output.success() && !output.stdout.trim().is_empty() { return true; }
+    running_packages(&[package.to_owned()]).contains(package)
+}
+
+pub fn running_packages(packages: &[String]) -> std::collections::HashSet<String> {
+    let mut running = std::collections::HashSet::new();
+    let mut fallback = Vec::new();
+    for package in packages {
+        if !valid_package(package) { continue; }
+        match command::run("pidof", &[package.as_str()], Duration::from_secs(3)) {
+            Ok(output) if output.success() && !output.stdout.trim().is_empty() => {
+                running.insert(package.clone());
+            }
+            _ => fallback.push(package.clone()),
+        }
     }
-    let Ok(output) = command::run("ps", &["-A"], Duration::from_secs(4)) else { return false; };
-    if !output.success() { return false; }
-    output.stdout.lines().skip(1).any(|line| {
-        line.split_whitespace().any(|column| column == package || column.ends_with(&format!("/{package}")))
-    })
+    if !fallback.is_empty() {
+        if let Ok(output) = command::run("ps", &["-A"], Duration::from_secs(4)) {
+            if output.success() {
+                for package in fallback {
+                    let suffix = format!("/{package}");
+                    if output.stdout.lines().skip(1).any(|line| {
+                        line.split_whitespace().any(|column| column == package || column.ends_with(&suffix))
+                    }) {
+                        running.insert(package);
+                    }
+                }
+            }
+        }
+    }
+    running
 }
 
 pub fn launch_target(target: &TargetConfig) -> Result<()> {
