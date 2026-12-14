@@ -116,6 +116,8 @@ pub fn request_stop(paths: &AppPaths) -> Result<()> {
     if token.len() != 64 { bail!("The monitor control token is invalid; refusing to send a stop request."); }
     let mut stream = UnixStream::connect(&socket_path)
         .context("Could not connect to the monitor. It may have already stopped; check rejoiner status.")?;
+    stream.set_read_timeout(Some(Duration::from_secs(3)))?;
+    stream.set_write_timeout(Some(Duration::from_secs(3)))?;
     stream.write_all(&token)?;
     let mut response = [0_u8; 2];
     stream.read_exact(&mut response).context("The monitor did not acknowledge the stop request")?;
