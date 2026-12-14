@@ -1,6 +1,7 @@
 use anyhow::{Context, Result};
 use serde::Serialize;
-use std::{env, fs, process::Command, time::{SystemTime, UNIX_EPOCH}};
+use std::{env, fs, time::{Duration, SystemTime, UNIX_EPOCH}};
+use crate::command;
 use crate::{paths::AppPaths, ui};
 
 #[derive(Serialize)]
@@ -98,12 +99,12 @@ pub fn run(paths: &AppPaths) -> Result<()> {
 }
 
 fn getprop(key: &str) -> String {
-    command_output("getprop", &[key]).unwrap_or_else(|| "unknown".into())
+    command_output("getprop", &[key], Duration::from_secs(2)).unwrap_or_else(|| "unknown".into())
 }
-fn command_output(program: &str, args: &[&str]) -> Option<String> {
-    let output = Command::new(program).args(args).output().ok()?;
-    if !output.status.success() { return None; }
-    let text = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+fn command_output(program: &str, args: &[&str], timeout: Duration) -> Option<String> {
+    let output = command::run(program, args, timeout).ok()?;
+    if !output.success() { return None; }
+    let text = output.stdout.trim().to_owned();
     (!text.is_empty()).then_some(text)
 }
 fn find_on_path(program: &str) -> bool {
@@ -111,14 +112,14 @@ fn find_on_path(program: &str) -> bool {
         .any(|directory| directory.join(program).is_file())
 }
 fn installed_roblox_packages() -> Vec<String> {
-    let Some(output) = command_output("pm", &["list", "packages"]) else { return Vec::new(); };
+    let Some(output) = command_output("pm", &["list", "packages"], Duration::from_secs(12)) else { return Vec::new(); };
     output.lines().filter_map(|line| line.strip_prefix("package:"))
         .map(str::trim).filter(|name| name.to_ascii_lowercase().contains("roblox"))
         .map(str::to_owned).collect()
 }
 fn free_storage_mb() -> Option<u64> {
     let home = env::var("HOME").ok()?;
-    let output = command_output("df", &["-Pk", &home])?;
+    let output = command_output("df", &["-Pk", &home], Duration::from_secs(4))?;
     let row = output.lines().last()?;
     let columns: Vec<&str> = row.split_whitespace().collect();
     let available_kb = columns.get(columns.len().checked_sub(3)?)?.parse::<u64>().ok()?;
