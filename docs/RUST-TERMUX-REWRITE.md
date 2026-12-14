@@ -301,17 +301,13 @@ Installer requirements:
 
 Uninstaller must stop only a verified Rejoiner background instance, remove the binary/source only after confirmation, and offer to preserve or delete config/logs/reports separately. Never remove the Android APK.
 
-## 11. Python-to-Rust migration
+## 11. Configuration compatibility
 
-- Detect the legacy Python config and status files.
-- Back up the original config before migration.
-- Convert supported keys and profiles.
-- Validate the migrated configuration before replacing anything.
-- Preserve target links/access codes without displaying them.
-- Remove anti-AFK configuration and clearly note that it is no longer supported.
-- Map old polling/retry settings only when semantics match; otherwise use safe new defaults and report the difference.
-- Keep the Python implementation untouched until Rust parity and real-device verification are complete.
-- Do not silently run both monitors against the same Roblox package.
+- Keep configuration schema versions explicit and validate all imported values before writing.
+- Provide a preview of any configuration conversion and identify unsupported fields without exposing secrets.
+- Back up the existing configuration before conversion.
+- Preserve supported target links and access codes without printing them.
+- Write the new configuration atomically and leave the original untouched if validation or writing fails.
 
 ## 12. Documentation policy
 
