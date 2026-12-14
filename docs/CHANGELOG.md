@@ -11,7 +11,7 @@ This project follows Semantic Versioning. The 0.x series is under active develop
 - Versioned configuration model supporting multiple Roblox Android app targets.
 - Validation for package identifiers, duplicate targets, Place IDs, Roblox links, polling intervals, and recovery limits.
 - Interactive first-run target setup with protection against accidental configuration replacement.
-- Termux and Android environment diagnostics.
+- Termux and Android environment diagnostics covering device properties, architecture, storage, command availability, and installed Roblox package identifiers.
 - Timestamped JSON device reports.
 - Human-readable and JSON status output.
 - Foreground process monitor with repeated absence checks, launch verification waits, cooldowns, and bounded failure counts.
