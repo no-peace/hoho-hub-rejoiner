@@ -14,6 +14,7 @@ use crate::paths::AppPaths;
 pub struct ControlServer {
     socket_path: PathBuf,
     token_path: PathBuf,
+    running: Arc<AtomicBool>,
 }
 impl ControlServer {
     pub fn start(paths: &AppPaths, running: Arc<AtomicBool>) -> Result<Self> {
@@ -55,8 +56,9 @@ impl ControlServer {
         }
 
         let expected = token.into_bytes();
+        let thread_running = Arc::clone(&running);
         thread::spawn(move || {
-            while running.load(Ordering::SeqCst) {
+            while thread_running.load(Ordering::SeqCst) {
                 match listener.accept() {
                     Ok((mut stream, _)) => {
                         let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
@@ -65,7 +67,7 @@ impl ControlServer {
                             && constant_time_equal(&expected, &supplied);
                         if authenticated {
                             let _ = stream.write_all(b"OK");
-                            running.store(false, Ordering::SeqCst);
+                            thread_running.store(false, Ordering::SeqCst);
                             break;
                         } else {
                             let _ = stream.write_all(b"NO");
@@ -79,11 +81,12 @@ impl ControlServer {
             }
         });
 
-        Ok(Self { socket_path, token_path })
+        Ok(Self { socket_path, token_path, running })
     }
 }
 impl Drop for ControlServer {
     fn drop(&mut self) {
+        self.running.store(false, Ordering::SeqCst);
         let _ = fs::remove_file(&self.socket_path);
         let _ = fs::remove_file(&self.token_path);
     }
