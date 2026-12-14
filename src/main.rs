@@ -7,6 +7,7 @@ mod platform;
 mod monitor;
 mod ui;
 mod webhook;
+mod update;
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 use crate::{config::AppConfig, paths::AppPaths};
@@ -37,6 +38,8 @@ enum Commands {
     Stop,
     /// Send one manual launch request for a configured target (does not count as a monitor launch).
     Test { target: String },
+    /// Check the latest published version and show safe upgrade instructions.
+    Update,
     /// Print the most recent monitor log entries.
     Logs { #[arg(long, default_value_t = 100)] lines: usize },
     /// Print application and configuration paths.
@@ -74,6 +77,7 @@ fn run() -> Result<()> {
         },
         Commands::Test { target } => test_target(&paths, &target),
         Commands::Logs { lines } => show_logs(&paths, lines),
+        Commands::Update => update::run(),
         Commands::Paths => {
             println!("Config   : {}", paths.config_file.display());
             println!("Data     : {}", paths.data_dir.display());
