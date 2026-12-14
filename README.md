@@ -6,6 +6,8 @@ Hoho Rejoiner is a configurable Android/Termux command-line utility that monitor
 **Command:** `rejoiner`  
 **Runtime:** Android + Termux
 
+Root access is not required or requested. Recovery uses package-scoped Android launch intents; root-based force-stop is not currently implemented.
+
 ## What it does
 
 - Configures multiple Roblox Android app targets.
