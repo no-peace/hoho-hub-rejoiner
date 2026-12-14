@@ -51,9 +51,8 @@ pub fn running_packages(packages: &[String]) -> std::collections::HashSet<String
         if let Ok(output) = command::run("ps", &["-A"], Duration::from_secs(4)) {
             if output.success() {
                 for package in fallback {
-                    let suffix = format!("/{package}");
                     if output.stdout.lines().skip(1).any(|line| {
-                        line.split_whitespace().any(|column| column == package.as_str() || column.ends_with(&suffix))
+                        line.split_whitespace().any(|column| process_column_matches(column, &package))
                     }) {
                         running.insert(package);
                     }
@@ -62,6 +61,12 @@ pub fn running_packages(packages: &[String]) -> std::collections::HashSet<String
         }
     }
     running
+}
+
+fn process_column_matches(column: &str, package: &str) -> bool {
+    let process_name = column.rsplit('/').next().unwrap_or(column);
+    process_name == package
+        || process_name.strip_prefix(package).is_some_and(|suffix| suffix.starts_with(':'))
 }
 
 pub fn launch_target(target: &TargetConfig) -> Result<()> {
@@ -108,6 +113,15 @@ mod tests {
         let target = TargetConfig { place_id: "123".into(), access_code: "a b&c".into(), ..TargetConfig::default() };
         assert_eq!(target_link(&target).unwrap(), "roblox://experiences/start?placeId=123&accessCode=a%20b%26c");
     }
+    #[test]
+    fn process_detection_accepts_android_secondary_processes_without_prefix_collisions() {
+        assert!(process_column_matches("com.roblox.client", "com.roblox.client"));
+        assert!(process_column_matches("com.roblox.client:network", "com.roblox.client"));
+        assert!(process_column_matches("u0_a123/com.roblox.client:game", "com.roblox.client"));
+        assert!(!process_column_matches("com.roblox.client2", "com.roblox.client"));
+        assert!(!process_column_matches("com.example.roblox", "com.roblox.client"));
+    }
+
     #[test]
     fn preserves_explicit_share_link() {
         let target = TargetConfig { private_link: "https://www.roblox.com/share?code=abc".into(), ..TargetConfig::default() };
