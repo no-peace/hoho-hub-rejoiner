@@ -136,7 +136,7 @@ Before automatic UI recovery is enabled, the bridge must:
 - Be tested against real Roblox UI on supported Android versions and OEMs.
 
 Other remaining work:
-- Verify profile selection and initial deep-link dispatch when Roblox is closed and already running; ensure a second start cannot dispatch a launch before the monitor lock is acquired.
+- Verify profile selection and initial deep-link dispatch when Roblox is closed and when it is already running; ensure a second start cannot dispatch a launch before the monitor lock is acquired.
 - Verify current public game URLs and private/share links from real Roblox clients, including invite-link variants.
 - [x] Add automated tests for ambiguous package selection and duplicate-package rejection in `--all` mode.
 - Add a profile rename/edit command without requiring manual JSON changes.
@@ -150,6 +150,6 @@ Other remaining work:
 ## 9. Verification policy
 
 Run local checks only:
-`cargo fmt --check`, `cargo check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, `bash -n install.sh`, and `bash -n uninstall.sh`.
+`cargo fmt --check`, `cargo check --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test`, `bash -n install.sh`, and `bash -n uninstall.sh`.
 
 No CI or GitHub Actions should be added or triggered. Every release must report actual verification results and retain a clear list of unverified device behavior.
