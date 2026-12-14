@@ -94,7 +94,6 @@ impl AppConfig {
         if !(30..=86400).contains(&self.global.max_backoff_seconds) { bail!("max_backoff_seconds must be between 30 and 86400"); }
         if !(1..=100).contains(&self.global.max_consecutive_failures) { bail!("max_consecutive_failures must be between 1 and 100"); }
         bounded("backoff_multiplier", self.global.backoff_multiplier, 1.0, 10.0)?;
-        let mut packages = std::collections::HashSet::new();
         let mut names = std::collections::HashSet::new();
         for (index, target) in self.targets.iter().enumerate() {
             let label = format!("targets[{index}]");
@@ -103,8 +102,7 @@ impl AppConfig {
                 bail!("{label}.name must contain 1-80 printable characters without surrounding whitespace");
             }
             if !valid_package(&target.package) { bail!("{label}.package is not a valid Android package identifier"); }
-            if !packages.insert(target.package.to_ascii_lowercase()) { bail!("Duplicate Android package: {}", target.package); }
-            if !names.insert(target.name.to_lowercase()) { bail!("Duplicate target name: {}", target.name); }
+            if !names.insert(target.name.to_lowercase()) { bail!("Duplicate profile name: {}", target.name); }
             if !target.place_id.is_empty() && !target.place_id.bytes().all(|b| b.is_ascii_digit()) { bail!("{label}.place_id must contain digits only"); }
             if target.place_id.len() > 20 { bail!("{label}.place_id is too long"); }
             if target.access_code.len() > 256 || target.access_code.chars().any(char::is_control) { bail!("{label}.access_code is invalid"); }
@@ -433,9 +431,22 @@ mod tests {
             place_id: "123456".into(), ..TargetConfig::default() }], ..AppConfig::default() }
     }
     #[test] fn accepts_generic_roblox_target() { assert!(sample().validate().is_ok()); }
-    #[test] fn rejects_duplicate_packages() {
-        let mut value = sample(); value.targets.push(value.targets[0].clone());
-        assert!(value.validate().unwrap_err().to_string().contains("Duplicate Android package"));
+    #[test] fn allows_multiple_profiles_for_the_same_roblox_app() {
+        let mut value = sample();
+        value.targets.push(TargetConfig {
+            name: "Private server".into(),
+            package: "com.roblox.client".into(),
+            private_link: "https://www.roblox.com/share?code=abc".into(),
+            ..TargetConfig::default()
+        });
+        assert!(value.validate().is_ok());
+    }
+    #[test] fn rejects_duplicate_profile_names() {
+        let mut value = sample();
+        let mut duplicate = value.targets[0].clone();
+        duplicate.place_id = "654321".into();
+        value.targets.push(duplicate);
+        assert!(value.validate().unwrap_err().to_string().contains("Duplicate profile name"));
     }
     #[test] fn rejects_missing_target_destination() {
         let mut value = sample(); value.targets[0].place_id.clear();
