@@ -173,7 +173,7 @@ Manual checks (do not run CI):
 
 ```sh
 cargo fmt --check
-cargo check
+cargo check --workspace
 cargo clippy --all-targets -- -D warnings
 cargo test
 bash -n install.sh
