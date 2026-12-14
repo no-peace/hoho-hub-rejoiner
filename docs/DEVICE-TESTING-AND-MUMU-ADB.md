@@ -13,9 +13,11 @@ This document is intended to preserve reproducible test evidence and design deci
 2. MuMu Player's device-specific ADB executable can connect to a running emulator instance.
 3. For the tested running instance, `adb root` restarted adbd as root. A subsequent `adb shell id` confirmed `uid=0(root)`.
 4. With Roblox open in that instance, ADB could find the Roblox process, force-stop Roblox, and launch it again.
-5. These ADB operations were verified for one connected instance only. Multi-instance discovery, serial-to-instance mapping, parallel monitoring, and independent profile assignment have **not** been implemented or tested.
+5. The initial ADB operations were verified on one instance. On 2026-12-15, two MuMu instances were independently discovered and addressed by their reported localhost ADB ports; ADB root was verified on both. Roblox process isolation has **not** yet been tested because `pidof com.roblox.client` returned no output on both instances during the two-instance check.
 6. The Termux `sudo` experiment did not establish that Termux itself has usable root access. The user's latest report was that `sudo id` failed and prompted for root authorization. Do not equate this with a successful root grant.
 7. The normal Rejoiner CLI currently uses Android commands from inside Termux. It does not yet communicate with the Windows host's ADB server and does not manage MuMu instances.
+8. MuMu's `mumu-cli.exe info --vmindex all` reported two started Android 15 instances: VM index `0` (`Android Device`) at `127.0.0.1:16384`, and VM index `1` (`Android Device-1`) at `127.0.0.1:16416`. Both reported `is_android_started=true`, `is_process_started=true`, and `player_state=start_finished`.
+9. Connecting the device-specific ADB client to both reported endpoints made both instances appear in `adb devices -l`. Both had the same reported Android product/model/device values (`p3q` / `SM_G9980` / `p3q`), consistent with the user's report that MuMu Copy Info was enabled. Those properties must not be used as unique instance identifiers.
 
 ## 2. Test environment
 
@@ -230,6 +232,95 @@ uid=0(root) gid=0(root) groups=0(root),... context=u:r:su:s0
 
 This verifies root ADB for that running MuMu instance at that point in time. After an instance restart, ADB had returned to the shell identity and `adb root` had to be requested again. Therefore, future tooling must detect and verify the current ADB identity instead of assuming root persists across emulator restarts.
 
+## 7A. Two-instance MuMu discovery and ADB root verification (2026-12-15)
+
+The user created the second instance using MuMu's built-in **Copy** action with **Copy Info** enabled. The original/main instance was turned off before copying. The user reports that this copied device information, including IMEI-related information. Do not record or display actual IMEI values; none were collected for this test.
+
+### MuMu CLI inventory
+
+The management CLI was found at:
+
+```text
+C:\\Program Files\\Netease\\MuMuPlayer\\nx_main\\mumu-cli.exe
+```
+
+The inventory command was:
+
+```powershell
+& "C:\\Program Files\\Netease\\MuMuPlayer\\nx_main\\mumu-cli.exe" info --vmindex all
+```
+
+Relevant observed output (timestamps, window handles, and process IDs omitted):
+
+| Field | VM index 0 | VM index 1 |
+|---|---|---|
+| Name | Android Device | Android Device-1 |
+| Android version | 15.0 | 15.0 |
+| ADB host | 127.0.0.1 | 127.0.0.1 |
+| ADB port | 16384 | 16416 |
+| Android started | true | true |
+| Player process started | true | true |
+| Player state | start_finished | start_finished |
+
+### Connect both ADB endpoints
+
+```powershell
+& $ADB connect 127.0.0.1:16384
+& $ADB connect 127.0.0.1:16416
+& $ADB devices -l
+```
+
+Observed device list:
+
+```text
+127.0.0.1:16384        device product:p3q model:SM_G9980 device:p3q transport_id:6
+127.0.0.1:16416        device product:p3q model:SM_G9980 device:p3q transport_id:7
+emulator-5554          device product:p3q model:SM_G9980 device:p3q transport_id:5
+```
+
+The two TCP endpoints are the instance-specific connections reported by MuMu. `emulator-5554` was also present as an existing/default connection; do not infer which VM index it represents without checking MuMu's current inventory.
+
+### Independently targeted shell identity and root
+
+Both endpoints initially returned `uid=2000(shell)` when queried using `adb -s HOST:PORT shell id`.
+
+ADB root was then requested separately:
+
+```powershell
+& $ADB -s 127.0.0.1:16384 root
+& $ADB -s 127.0.0.1:16384 shell id
+& $ADB -s 127.0.0.1:16416 root
+& $ADB -s 127.0.0.1:16416 shell id
+```
+
+Both root requests produced no stdout. The subsequent identity checks independently returned `uid=0(root)` and `context=u:r:su:s0` for each endpoint.
+
+**Verified:** both endpoints accept independently targeted commands and both reached ADB root after an explicit per-instance request. Empty stdout from `adb root` was not a failure; the subsequent `shell id` output is the verification evidence.
+
+### Roblox process check on both instances
+
+```powershell
+& $ADB -s 127.0.0.1:16384 shell "pidof com.roblox.client"
+& $ADB -s 127.0.0.1:16416 shell "pidof com.roblox.client"
+```
+
+The user reported no output from either command. No Roblox PID was returned by either check at that time. This does not prove Roblox is installed, nor does it prove process lookup is broken; Roblox may simply not have been open in either instance.
+
+No two-instance force-stop or launch-isolation test was performed.
+
+### Verified versus pending
+
+- **Verified:** MuMu reports two running Android instances and distinct ADB ports: `16384` and `16416`.
+- **Verified:** both endpoints appear in ADB after explicit `adb connect`.
+- **Verified:** each endpoint can be targeted separately.
+- **Verified:** ADB root was separately confirmed on both endpoints.
+- **Observed:** both instances report identical Android product/model/device properties after Copy Info was enabled.
+- **Not yet tested:** Roblox is installed and open in both instances.
+- **Not yet tested:** stopping Roblox in one instance leaves Roblox running in the other.
+- **Not yet tested:** launching Roblox in one instance leaves the other unchanged.
+- **Not yet tested:** port stability after instance restart, MuMu restart, or instance reordering.
+- **Not implemented:** Rejoiner host-side discovery, setup, profile-to-instance mapping, or independent monitoring.
+
 ## 7. Roblox process, force-stop, and launch tests through ADB
 
 With Roblox open in the running MuMu instance, the following command was run:
@@ -376,27 +467,28 @@ The existing profile model supports multiple Roblox experience profiles, but tha
 
 Perform these in order and record results before implementing broad multi-instance behavior:
 
-1. **Instance inventory:** start two MuMu instances, run `adb devices`, and record the actual serials and states.
-2. **Targeted identity:** run `adb -s SERIAL shell id` against each serial; then test `adb -s SERIAL root` and verify identity separately for each.
-3. **Package isolation:** install/open Roblox in both instances and confirm that each serial reports its own package process.
-4. **Stop isolation:** force-stop Roblox on one serial and verify that Roblox remains open in the other.
-5. **Launch isolation:** launch Roblox on one serial and verify the other instance is unchanged.
-6. **Restart behavior:** restart one instance, rediscover devices, and determine whether its serial remains stable or changes.
-7. **Offline behavior:** close one instance during monitoring and verify that commands fail safely without being redirected to another device.
-8. **Concurrent monitoring:** only after the above, test independent per-instance timers, retries, logs, and stop controls.
-9. **Security review:** confirm there is no network-exposed unauthenticated ADB endpoint and no secret leakage in logs.
+1. **Instance inventory:** use `mumu-cli.exe info --vmindex all` and record VM indexes, runtime state, and reported ADB host/ports.
+2. **ADB connection:** connect to each reported host/port using the MuMu ADB client, then confirm both appear in `adb devices -l`.
+3. **Targeted identity/root:** run `adb -s HOST:PORT shell id` against each instance; request root only when intended and verify `uid=0` separately.
+4. **Package presence:** confirm Roblox is installed in each instance, open it in both, and verify that each endpoint returns a PID.
+5. **Stop isolation:** force-stop Roblox on one endpoint and verify that Roblox remains open in the other.
+6. **Launch isolation:** launch Roblox on one endpoint and verify the other instance is unchanged.
+7. **Restart behavior:** restart one instance, query MuMu inventory again, reconnect using the newly reported port, and determine whether the port remains stable.
+8. **Offline behavior:** close one instance during monitoring and verify that commands fail safely without being redirected to another device.
+9. **Concurrent monitoring:** only after the above, test independent per-instance timers, retries, logs, and stop controls.
+10. **Security review:** confirm there is no network-exposed unauthenticated ADB endpoint and no secret leakage in logs.
 
 Do not assume the expected serials or outputs. Capture the actual results from the current MuMu installation.
 
 ## 12. Known limitations and open questions
 
-- The ADB test currently covers one MuMu instance only.
+- Two MuMu instances have been discovered and independently addressed through their reported ADB ports; per-instance root is verified on both. Roblox process isolation is still untested because neither instance returned a PID in the latest check.
 - Termux-side root remains unconfirmed.
 - The ADB reverse-forwarding idea remains untested.
-- A stable MuMu instance identity mechanism has not yet been established.
+- MuMu VM indexes and ADB ports are available through the local management CLI. Their stability across restarts/reordering has not yet been tested; do not persist a VM-index-to-port mapping until lifecycle behavior is verified.
 - ADB process detection cannot distinguish a live Roblox process displaying a disconnect screen from a healthy game session.
 - The tested `monkey` launch confirms that Android accepted a launch event and the user observed Roblox reopen; it does not prove successful joining of a particular Roblox server.
-- The current Rust CLI has not yet been adapted to use host-side ADB.
+- The current Rust CLI has not yet been adapted to use host-side ADB or MuMu's management CLI.
 - The Android APK is outside the scope of this MuMu ADB work unless explicitly brought back into scope.
 
 ## 13. Evidence and maintenance rules
