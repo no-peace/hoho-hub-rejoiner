@@ -122,7 +122,7 @@ alias_setup() {
             conflict="existing command on PATH"
         fi
 
-        for candidate_file in "$HOME/.bashrc" "$HOME/.zshrc" "$HOME/.config/fish/config.fish"; do
+        for candidate_file in "$HOME/.bashrc" "$HOME/.bash_aliases" "$HOME/.bash_profile" "$HOME/.profile" "$HOME/.zshrc" "$HOME/.zprofile" "$HOME/.zshenv" "$HOME/.config/fish/config.fish" "$HOME/.config/fish/conf.d/"*.fish; do
             [[ -f "$candidate_file" ]] || continue
             check_managed_block "$candidate_file"
             check_file="$STAGE/rc-check"
