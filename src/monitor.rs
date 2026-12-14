@@ -1,7 +1,7 @@
 use anyhow::{Context, Result};
 use serde::Serialize;
 use std::{fs, io::{self, Write}, path::PathBuf, sync::{atomic::{AtomicBool, Ordering}, Arc}, thread, time::{Duration, Instant, SystemTime, UNIX_EPOCH}};
-use crate::{config::{AppConfig, TargetConfig}, paths::AppPaths, platform, ui};
+use crate::{config::{AppConfig, GlobalConfig, TargetConfig}, paths::AppPaths, platform, ui};
 
 #[derive(Clone, Serialize)]
 struct TargetStatus {
@@ -81,7 +81,7 @@ pub fn run(config: AppConfig, paths: &AppPaths) -> Result<()> {
                 runtime.state.consecutive_failures = runtime.state.consecutive_failures.saturating_add(1);
                 runtime.state.last_error = "Roblox process was not detected before the launch timeout".into();
                 runtime.state.state = "cooldown".into();
-                runtime.cooldown_until = Some(now + Duration::from_secs(config.global.recovery_cooldown_seconds));
+                runtime.cooldown_until = Some(now + retry_delay(&config.global, runtime.state.consecutive_failures));
                 continue;
             }
             if let Some(deadline) = runtime.cooldown_until {
@@ -91,7 +91,7 @@ pub fn run(config: AppConfig, paths: &AppPaths) -> Result<()> {
             }
             runtime.missed_checks = runtime.missed_checks.saturating_add(1);
             runtime.state.state = "suspect".into();
-            if runtime.missed_checks < 3 { continue; }
+            if runtime.missed_checks < required_absence_checks(&config.global.strictness) { continue; }
             if runtime.state.consecutive_failures >= config.global.max_consecutive_failures {
                 runtime.state.state = "paused".into();
                 runtime.state.last_error = "Recovery paused after reaching the consecutive failure limit".into();
@@ -120,7 +120,7 @@ pub fn run(config: AppConfig, paths: &AppPaths) -> Result<()> {
                     runtime.state.consecutive_failures = runtime.state.consecutive_failures.saturating_add(1);
                     runtime.state.last_error = format!("{error:#}");
                     runtime.state.state = "cooldown".into();
-                    runtime.cooldown_until = Some(Instant::now() + Duration::from_secs(config.global.recovery_cooldown_seconds));
+                    runtime.cooldown_until = Some(Instant::now() + retry_delay(&config.global, runtime.state.consecutive_failures));
                     ui::warning(&format!("{} · {}", runtime.target.name, runtime.state.last_error));
                 }
             }
@@ -144,6 +144,15 @@ pub fn run(config: AppConfig, paths: &AppPaths) -> Result<()> {
     println!();
     ui::success("Monitoring stopped.");
     Ok(())
+}
+
+fn required_absence_checks(strictness: &str) -> u32 {
+    match strictness { "aggressive" => 2, "conservative" => 4, _ => 3 }
+}
+fn retry_delay(config: &GlobalConfig, failures: u32) -> Duration {
+    let exponent = failures.saturating_sub(1).min(12) as i32;
+    let scaled = config.recovery_cooldown_seconds as f64 * config.backoff_multiplier.powi(exponent);
+    Duration::from_secs(scaled.min(config.max_backoff_seconds as f64).max(1.0).round() as u64)
 }
 
 fn counted_launch_total(current: u64, was_closed_before_request: bool, request_accepted: bool, process_confirmed: bool) -> u64 {
@@ -184,7 +193,7 @@ fn write_snapshot(path: &PathBuf, targets: &[Runtime], running: bool) -> Result<
 
 #[cfg(test)]
 mod tests {
-    use super::counted_launch_total;
+    use super::{counted_launch_total, required_absence_checks, retry_delay};\n    use crate::config::GlobalConfig;
 
     #[test]
     fn accepted_cold_launch_increments_counter() {
@@ -202,4 +211,21 @@ mod tests {
     fn accepted_intent_without_observed_process_does_not_increment_counter() {
         assert_eq!(counted_launch_total(4, true, true, false), 4);
     }
+    #[test]
+    fn strictness_controls_absence_hysteresis() {
+        assert_eq!(required_absence_checks("aggressive"), 2);
+        assert_eq!(required_absence_checks("balanced"), 3);
+        assert_eq!(required_absence_checks("conservative"), 4);
+    }
+    #[test]
+    fn retry_delay_uses_exponential_backoff_and_respects_cap() {
+        let mut config = GlobalConfig::default();
+        config.recovery_cooldown_seconds = 10;
+        config.backoff_multiplier = 2.0;
+        config.max_backoff_seconds = 25;
+        assert_eq!(retry_delay(&config, 1), Duration::from_secs(10));
+        assert_eq!(retry_delay(&config, 2), Duration::from_secs(20));
+        assert_eq!(retry_delay(&config, 3), Duration::from_secs(25));
+    }
+
 }
