@@ -1,6 +1,8 @@
 mod config;
 mod doctor;
 mod paths;
+mod platform;
+mod monitor;
 mod ui;
 use anyhow::Result;
 use clap::{Parser, Subcommand};
@@ -53,11 +55,7 @@ fn run() -> Result<()> {
         Commands::Start => {
             let config = AppConfig::load(&paths.config_file)?;
             config.validate()?;
-            ui::info("Configuration loaded.");
-            ui::info("Foreground monitoring is the default; press Ctrl+C to stop.");
-            ui::warning("The monitoring engine is being implemented in this development milestone.");
-            ui::info(&format!("{} target(s) are configured.", config.targets.len()));
-            Ok(())
+            monitor::run(config, &paths)
         }
         Commands::Stop => anyhow::bail!("Cross-session stop is not available yet. If monitoring is in this terminal, press Ctrl+C."),
         Commands::Paths => {
