@@ -37,6 +37,8 @@ check_managed_block() {
     local file="$1" starts ends
     starts="$(grep -Fxc "$START_MARKER" "$file" || true)"
     ends="$(grep -Fxc "$END_MARKER" "$file" || true)"
+    starts="${starts:-0}"
+    ends="${ends:-0}"
     [[ "$starts" == "$ends" && "$starts" -le 1 ]] || fail "Malformed Rejoiner alias block in $file; refusing to edit it."
 }
 
