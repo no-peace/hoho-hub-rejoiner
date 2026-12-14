@@ -2,7 +2,7 @@ use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::{fs, io::{self, Write}, path::Path};
 
-use crate::{paths::AppPaths, ui};
+use crate::{paths::AppPaths, platform, ui};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -306,11 +306,11 @@ pub fn run_setup(paths: &AppPaths) -> Result<()> {
         ui::info(&format!("Target {index}"));
         let default_name = if index == 1 { "Roblox".to_owned() } else { format!("Roblox {index}") };
         let name = prompt_default("Friendly target name", &default_name)?;
-        let package = if index == 1 {
-            prompt_default("Android package identifier", "com.roblox.client")?
-        } else {
-            prompt("Android package identifier (use a different installed Roblox app): ")?
-        };
+        let suggested_package = detected_packages.get(index - 1)
+            .or_else(|| detected_packages.first())
+            .map(String::as_str)
+            .unwrap_or("com.roblox.client");
+        let package = prompt_default("Android package identifier", suggested_package)?;
         let place_id = prompt("Experience Place ID (leave blank when using a link): ")?;
         let private_link = rpassword::prompt_password("Private server/share link (hidden, optional): ")?;
         let (access_code, job_id) = if private_link.is_empty() {
