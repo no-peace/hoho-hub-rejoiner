@@ -31,6 +31,10 @@ Implemented commands:
 - `rejoiner status [--json]` — monitor and target status.
 - `rejoiner paths` — show storage paths.
 - `rejoiner start` — foreground monitor.
+- `rejoiner restart` — graceful stop followed by a new foreground monitor.
+- `rejoiner config show` — redacted effective configuration.
+- `rejoiner config validate` — configuration validation.
+- `rejoiner version` — installed product version.
 - `rejoiner stop` — authenticated stop request from another session.
 - `rejoiner test TARGET` — one manual launch request.
 - `rejoiner target list/add/remove/enable/disable` — safe per-target management.
