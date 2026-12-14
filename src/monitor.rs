@@ -15,7 +15,8 @@ struct Snapshot {
 }
 struct Runtime {
     target: TargetConfig, state: TargetStatus, missed_checks: u32,
-    loading_until: Option<Instant>, cooldown_until: Option<Instant>,\n    pending_launch_accepted: bool, pending_launch_was_cold: bool,
+    loading_until: Option<Instant>, cooldown_until: Option<Instant>,
+    pending_launch_accepted: bool, pending_launch_was_cold: bool,
 }
 
 pub fn run(config: AppConfig, paths: &AppPaths) -> Result<()> {
@@ -30,7 +31,8 @@ pub fn run(config: AppConfig, paths: &AppPaths) -> Result<()> {
             state: TargetStatus { name: target.name.clone(), package: target.package.clone(),
                 enabled, state: if enabled { "starting" } else { "disabled" }.into(),
                 launches_started: 0, consecutive_failures: 0, last_error: String::new() },
-            target, missed_checks: 0, loading_until: None, cooldown_until: None,\n            pending_launch_accepted: false, pending_launch_was_cold: false,
+            target, missed_checks: 0, loading_until: None, cooldown_until: None,
+            pending_launch_accepted: false, pending_launch_was_cold: false,
         }
     }).collect();
 
