@@ -22,6 +22,16 @@ The installer checks the Termux environment, architecture, and free storage; off
 
 During installation, you can optionally configure a shell alias. The installer checks PATH commands, shell built-ins/keywords, and known startup-file aliases/functions before adding it. It refuses detected conflicts, backs up the shell configuration, and changes only its own managed block. Alias setup is optional; `rejoiner` works without it.
 
+You can change or replace the managed alias later by running `bash install.sh` again and choosing a new name. The installer removes only its own previous alias block, checks the new name again, and backs up the startup file before updating it.
+
+Uninstall the command with:
+
+```sh
+bash uninstall.sh
+```
+
+The uninstaller attempts a verified graceful stop, removes only the Rejoiner-managed alias block, and preserves configuration, logs, and reports by default. Deleting user data requires a separate explicit confirmation.
+
 For development builds, set `HOHO_REJOINER_REF` to the branch or tag to install. The current development default is `rust-termux-rewrite`.
 
 ## Commands
