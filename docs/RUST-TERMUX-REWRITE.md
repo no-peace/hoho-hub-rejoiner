@@ -1,7 +1,7 @@
 # Hoho Rejoiner — Product and Engineering Specification
 
 **Status:** Active implementation specification  
-**Scope:** Rust command-line utility for Android/Termux (Unix-like build environment; Windows is not supported)  
+**Scope:** Android/Termux runtime specification. Windows currently has only a preliminary MuMu management-command scaffold; the Windows Roblox controller is specified separately in MUMU-WINDOWS-CONTROLLER.md.  
 **Command:** `rejoiner`  
 **Version:** `0.1.0`  
 **CI policy:** Do not add, trigger, or rely on GitHub Actions/CI.
