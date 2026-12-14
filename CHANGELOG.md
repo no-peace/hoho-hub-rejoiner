@@ -1,0 +1,19 @@
+# Changelog
+
+All notable changes to Hoho Rejoiner are documented here.
+
+This project follows Semantic Versioning. While the major version is zero, compatibility guarantees are limited and configuration formats may evolve.
+
+## [0.1.0] - Unreleased
+
+### Added
+- Established the rejoiner command-line application and Rust project structure.
+- Added the initial versioned configuration model for multiple Roblox app targets.
+- Added configuration validation for Android package identifiers, Place IDs, Roblox links, polling intervals, and recovery limits.
+- Added a Termux/device diagnostic command with a timestamped JSON report.
+- Added first-run setup for creating a target configuration.
+- Added plain, machine-readable status output foundations.
+
+### Notes
+- This is an initial development release. Recovery monitoring, cross-session control, accessibility-based screen detection, notifications, and installer workflows are being implemented in stages.
+- No CI workflows are part of the development process.
