@@ -13,7 +13,8 @@ This project follows Semantic Versioning. While the major version is zero, compa
 - Added a Termux/device diagnostic command with a timestamped JSON report.
 - Added first-run setup for creating a target configuration.
 - Added human-readable and JSON status output with the latest monitor snapshot.
-- Added a foreground process monitor with repeated absence checks, launch verification waits, cooldowns, and bounded failure counts.
+- Added a foreground process monitor with repeated absence checks, launch verification waits, cooldowns, bounded failure counts, and responsive Ctrl+C shutdown.
+- Added a restrained live dashboard that refreshes only when target state changes.
 - Added Android process inspection and package-scoped Roblox launch intents.
 - Added launch accounting that increments only after Android accepts a launch request for a target confirmed absent immediately before launch.
 
