@@ -111,7 +111,6 @@ pub fn run(config: AppConfig, paths: &AppPaths) -> Result<()> {
             if let Some(deadline) = runtime.cooldown_until {
                 if now < deadline { runtime.state.state = "cooldown".into(); continue; }
                 runtime.cooldown_until = None;
-                runtime.state.consecutive_failures = runtime.state.consecutive_failures.saturating_sub(1);
             }
             runtime.missed_checks = runtime.missed_checks.saturating_add(1);
             runtime.state.state = "suspect".into();
