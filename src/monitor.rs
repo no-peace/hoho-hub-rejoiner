@@ -1,6 +1,6 @@
 use anyhow::{Context, Result};
 use serde::Serialize;
-use std::{env, fs, io::{self, Write}, path::PathBuf, sync::{atomic::{AtomicBool, Ordering}, Arc}, thread, time::{Duration, Instant, SystemTime, UNIX_EPOCH}};
+use std::{fs, io::{self, Write}, path::PathBuf, sync::{atomic::{AtomicBool, Ordering}, Arc}, thread, time::{Duration, Instant, SystemTime, UNIX_EPOCH}};
 use crate::{config::{AppConfig, TargetConfig}, paths::AppPaths, platform, ui};
 
 #[derive(Clone, Serialize)]
