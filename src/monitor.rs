@@ -25,7 +25,7 @@ pub struct InitialLaunch {
     pub was_cold: bool,
 }
 
-pub fn run(config: AppConfig, paths: &AppPaths, initial_launch: Option<InitialLaunch>) -> Result<()> {
+pub fn run(config: AppConfig, paths: &AppPaths, initial_target: Option<TargetConfig>) -> Result<()> {
     paths.ensure_directories()?;
     let mut webhook = WebhookClient::new(config.global.webhook_url.clone(), Duration::from_secs(4));
     let running = Arc::new(AtomicBool::new(true));
@@ -37,6 +37,25 @@ pub fn run(config: AppConfig, paths: &AppPaths, initial_launch: Option<InitialLa
         monitor_thread.unpark();
     })
         .context("Could not install Ctrl+C handler")?;
+    // Acquire the single-instance control lock before launching the selected
+    // experience. Otherwise a second invocation could launch Roblox and only
+    // then discover that another monitor already owns the session.
+    let initial_launch = if let Some(target) = initial_target {
+        if !platform::is_package_installed(&target.package) {
+            anyhow::bail!("Roblox package '{}' is not installed or cannot be queried. Run 'rejoiner doctor' to inspect detected packages.", target.package);
+        }
+        let was_running = platform::is_process_running(&target.package);
+        ui::info(&format!("Opening saved experience '{}'...", target.name));
+        platform::launch_target(&target)?;
+        ui::success("Android accepted the selected experience launch request. This does not prove that a server join succeeded.");
+        Some(InitialLaunch {
+            package: target.package.clone(),
+            was_cold: !was_running,
+        })
+    } else {
+        None
+    };
+
     let loading_timeout_seconds = config.global.loading_timeout_seconds;
     let mut targets: Vec<Runtime> = config.targets.into_iter().map(|target| {
         let enabled = target.enabled;
