@@ -95,7 +95,7 @@ Implications:
 - Do not save screenshots by default.
 - Do not automatically install unrelated third-party automation apps.
 - Do not make an accessibility permission a hidden prerequisite; explain its purpose and provide a process-only fallback.
-- Do not run anti-AFK input; that feature is removed from the rewrite.
+- Do not send synthetic gameplay input.
 
 ## Current confidence
 
