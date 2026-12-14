@@ -5,7 +5,9 @@ This document tracks both supported Android components. The Android APK and Rust
 ## Current implementation
 
 - [x] Rust CLI and `rejoiner` executable.
-- [x] Versioned multi-target configuration and guided setup.
+- [x] Versioned multi-profile configuration and guided setup with public Place ID, public game URL, private/share link, and private access-code choices.
+- [x] Interactive `rejoiner start` profile picker, direct `--target` selection, and explicit `--all` mode.
+- [x] Setup preserves existing profiles by default and requires explicit confirmation before replacing configuration; advanced settings are optional.
 - [x] Strict validation for package IDs, Place IDs, Roblox links, webhook URLs, and recovery settings.
 - [x] Termux/device diagnostics, installed-package discovery, optional explicit root checks, and timestamped reports.
 - [x] Android package discovery and process inspection.
@@ -14,7 +16,7 @@ This document tracks both supported Android components. The Android APK and Rust
 - [x] Cold-start-only launch counter.
 - [x] Discord webhook notifications with bounded retries, rate limiting, and duplicate suppression.
 - [x] Safe configuration import from supported existing checkout locations.
-- [x] Target list/add/remove/enable/disable commands with secret-safe prompts and confirmation for removal.
+- [x] Profile list/add/remove/enable/disable commands with destination-type labels, secret-safe prompts, and confirmation for removal.
 - [x] Manual launch test, log viewer, read-only update check, restart command, and redacted configuration display.
 - [x] Termux installer/uninstaller with rollback-aware binary replacement and optional aliases.
 - [x] Owner-only configuration, status, report, and log storage.
@@ -36,7 +38,7 @@ This document tracks both supported Android components. The Android APK and Rust
 ## Remaining engineering work
 
 1. **Android verification:** build the APK and test Accessibility enable/disable, service restart, root grant/denial/revocation, disconnect detection, reconnect clicks, and launch fallback on supported Android versions and OEMs.
-2. **CLI verification:** generate and commit Cargo.lock, then run formatting, check, clippy, unit tests, and shell syntax checks with a local toolchain. Do not use CI.
+2. **CLI verification:** generate and commit Cargo.lock, then run formatting, check, clippy, unit tests, and shell syntax checks with a local toolchain. Add Termux tests for the interactive profile picker, public URL normalization, private-link redaction, and direct/all selection. Do not use CI.
 3. **Termux lifecycle:** validate clean install, upgrade, interrupted build rollback, alias changes, stop/restart, and uninstall on physical Termux devices.
 4. **Detection coverage:** expand and tune phrase/control matching only from observed Roblox accessibility trees; do not claim support for UI that is not exposed to Accessibility.
 5. **Release engineering:** provide reproducible APK build instructions and publish signed release artifacts only after device verification.
