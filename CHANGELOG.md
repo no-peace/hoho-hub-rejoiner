@@ -7,7 +7,7 @@ This project follows Semantic Versioning. The 0.x series is under active develop
 ## [0.1.0] - Unreleased
 
 ### Added
-- Added an interactive saved-game profile picker to `rejoiner start`, with direct `--target` selection and explicit `--all` mode. Selecting one profile sends its saved destination to Android before monitoring begins.
+- Added an interactive saved-game profile picker to `rejoiner start`, with direct `--target` selection and explicit `--all` mode. Selecting one profile sends its saved destination to Android before monitoring begins, and the monitor waits for that initial launch rather than immediately duplicating it.
 - Added guided public Place ID/public game URL, private/share-link, and private access-code profile setup; public game URLs are normalized to Place IDs. Multiple profiles may share one Roblox app package.
 - Made setup preserve existing profiles by default, with explicit replace confirmation, recommended defaults, and optional advanced settings.
 - Added destination-type labels to profile listings while keeping private URLs and access codes redacted. The `--all` mode rejects duplicate enabled package IDs to prevent duplicate monitoring of one process.
