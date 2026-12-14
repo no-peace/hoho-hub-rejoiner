@@ -1,104 +1,154 @@
 # Hoho Rejoiner
 
-A configurable Roblox experience recovery tool for Android and Termux.
+Hoho Rejoiner is a configurable Android/Termux command-line utility that monitors Roblox app processes and requests a launch when a configured app is no longer detected. It supports any Roblox experience through configurable Place IDs and Roblox share/private-server links.
 
-**Development release: v0.1.0**
+**Current development version:** `0.1.0`  
+**Command:** `rejoiner`  
+**Runtime:** Android + Termux
 
-Hoho Rejoiner is designed for multiple Roblox Android app targets and is not limited to a specific game or experience.
+## What it does
 
-## Quick start
+- Configures multiple Roblox Android app targets.
+- Validates package identifiers, Place IDs, supported Roblox links, and retry settings.
+- Detects whether each configured Android app process is present.
+- Requests a package-scoped Roblox launch when the process remains absent after the configured checks.
+- Verifies a requested cold launch by waiting for the process to appear.
+- Counts only confirmed cold starts. An already-running app, a rejected request, or a request that never produces an observed process does not increment the counter.
+- Supports optional Discord webhook event notifications with bounded retries and duplicate suppression.
+- Saves device diagnostics, monitor status, and operational logs with restrictive file permissions.
+- Supports graceful shutdown with Ctrl+C or `rejoiner stop` from another Termux session.
 
-Install Git and run the installer from Termux:
+## Important detection limitation
+
+The Termux monitor currently detects Android process presence. A Roblox disconnect or kick screen can remain visible while the app process is alive, so process monitoring alone cannot identify every disconnected session. Hoho Rejoiner does not claim that an accepted Android launch request means Roblox joined a server.
+
+Screen-level observation requires a separately integrated and device-verified Android AccessibilityService bridge. It is not enabled by the Termux CLI at this stage.
+
+## Installation
+
+Install Termux from a trusted distribution source and keep Termux add-ons from the same source. Open Termux and run:
 
 ```sh
 pkg update
 pkg install git
-git clone -b rust-termux-rewrite https://github.com/no-peace/hoho-hub-rejoiner.git
+git clone https://github.com/no-peace/hoho-hub-rejoiner.git
 cd hoho-hub-rejoiner
 bash install.sh
 ```
 
-The installer checks the Termux environment, architecture, and free storage; offers to install Rust and native build tools using Termux packages; builds a release executable; and installs `rejoiner` into `$PREFIX/bin`. The command is then available from any directory.
+The installer:
+1. Verifies that it is running inside Termux.
+2. Checks device architecture and available storage.
+3. Installs the Termux Rust toolchain and build requirements using `pkg`.
+4. Fetches the selected repository ref and builds the release executable.
+5. Verifies the executable before replacing the installed command.
+6. Installs `rejoiner` into `$PREFIX/bin`.
 
-During installation, you can optionally configure a shell alias. The installer checks PATH commands, shell built-ins/keywords, and known startup-file aliases/functions before adding it. It refuses detected conflicts, backs up the shell configuration, and changes only its own managed block. Alias setup is optional; `rejoiner` works without it.
+No upstream `rustup` installer is used. The installer uses Termux's packaged Rust toolchain.
 
-You can change or replace the managed alias later by running `bash install.sh` again and choosing a new name. The installer removes only its own previous alias block, checks the new name again, and backs up the startup file before updating it.
+The installer may offer optional shell alias setup. It never edits shell startup files without your confirmation. It checks known command and alias conflicts, backs up the file, and edits only its own managed block.
 
-Uninstall the command with:
+To upgrade, run `bash install.sh` again from the repository checkout. The installer builds and verifies the new binary before replacing the current one.
+
+## First-time setup
+
+Run:
 
 ```sh
-bash uninstall.sh
+rejoiner doctor
+rejoiner setup
+rejoiner validate
 ```
 
-The uninstaller attempts a verified graceful stop, removes only the Rejoiner-managed alias block, and preserves configuration, logs, and reports by default. Deleting user data requires a separate explicit confirmation.
+The setup wizard supports multiple targets. For each target, provide:
+- A unique friendly name.
+- The Android package identifier installed on your device.
+- A Place ID, or a supported Roblox HTTPS share/private-server link.
+- Optional access code and Job ID when using a Place ID.
 
-For development builds, set `HOHO_REJOINER_REF` to the branch or tag to install. The current development default is `rust-termux-rewrite`.
+Private links, access codes, and the Discord webhook URL are entered without terminal echo. Keep the configuration file private.
 
 ## Commands
 
-| Command | Purpose |
+| Command | Description |
 |---|---|
 | `rejoiner` | Show current status and setup guidance |
-| `rejoiner setup` | Create or replace target configuration |
-| `rejoiner validate` | Validate saved configuration |
+| `rejoiner setup` | Create or replace the configuration |
+| `rejoiner validate` | Validate the saved configuration |
 | `rejoiner doctor` | Check Termux/device readiness and save a diagnostic report |
 | `rejoiner status` | Show monitor and configured-target status |
 | `rejoiner status --json` | Print machine-readable status |
 | `rejoiner paths` | Show configuration, data, log, report, and runtime paths |
-| `rejoiner start` | Start foreground process monitoring. Press Ctrl+C to stop |
-| `rejoiner stop` | Request a graceful stop from another Termux session using the authenticated local control channel |
+| `rejoiner start` | Start foreground monitoring; Ctrl+C stops it |
+| `rejoiner stop` | Request graceful shutdown from another Termux session |
+| `rejoiner test TARGET` | Send one manual launch request for a configured target |
+| `rejoiner logs` | Show the latest operational log entries |
+| `rejoiner logs --lines 250` | Show a chosen number of recent log entries |
+| `rejoiner update` | Check the latest published version and show upgrade instructions |
+| `rejoiner --version` | Show the installed version |
+
+A manual `test` launch is not counted by the monitor and does not prove that a server join succeeded.
 
 ## Configuration
 
-The configuration file is stored at:
+The configuration is stored at:
 
 ```
 $HOME/.config/hoho-rejoiner/config.json
 ```
 
-Each target has:
-- A friendly name.
-- An Android package identifier.
-- An optional Place ID.
-- An optional private-server/share link.
-- Optional access code and Job ID.
-- An enabled/disabled setting.
+A complete example is available in [config.example.json](config.example.json). The file can contain private server access details and a Discord webhook URL. Do not commit your real configuration or share it publicly.
 
-You can configure multiple targets for different Roblox apps and experiences. The setup wizard collects Place IDs, links, access codes, Job IDs, and global retry settings; private values are entered without terminal echo. See [config.example.json](config.example.json) for every supported field. Keep private links and access codes private.
+The main settings control:
+- Detection strictness: aggressive, balanced, or conservative.
+- Normal and suspect polling intervals.
+- Launch verification timeout.
+- Recovery cooldown and maximum backoff.
+- Maximum consecutive failures.
+- Exponential backoff multiplier.
+- Optional Discord webhook notifications.
 
-## Device diagnostics
+## Diagnostics and files
 
-Run `rejoiner doctor` inside Termux. It checks Termux markers, Android system properties, and required Android/Termux commands. A timestamped JSON report is saved under:
+Run `rejoiner doctor` to inspect the Termux environment, Android properties, available storage, required commands, and installed package identifiers containing `roblox`. The command writes a timestamped JSON report without including private target links, access codes, or webhook credentials.
 
+`rejoiner paths` prints the exact locations used by the application:
+
+- Configuration: `$HOME/.config/hoho-rejoiner/config.json`
+- Data/status: `$HOME/.local/share/hoho-rejoiner/`
+- Logs: `$HOME/.local/state/hoho-rejoiner/logs/rejoiner.log`
+- Reports: `$HOME/.local/state/hoho-rejoiner/reports/`
+- Runtime control: `$HOME/.cache/hoho-rejoiner/`
+
+Application directories use owner-only permissions on Unix-like systems. Configuration, reports, status, and logs are restricted to the current Termux user.
+
+## Background operation
+
+Foreground monitoring is the default. Android and device manufacturers may stop background processes; battery-unrestricted settings and an optional Termux wake lock can improve reliability but cannot guarantee uninterrupted operation. Termux:Boot is not required for normal foreground use.
+
+## Uninstall
+
+Run from the repository checkout:
+
+```sh
+bash uninstall.sh
 ```
-$HOME/.local/state/hoho-rejoiner/reports/
-```
 
-The report does not include target access codes or private server links. Root access is optional and is not requested by the diagnostic.
+The uninstaller attempts a graceful stop, removes the installed executable and the managed shell alias block, and preserves configuration, logs, and reports by default. User data deletion requires a separate explicit confirmation.
 
-## Product behavior
+## Development and verification
 
-- Any Roblox experience can be configured by its Place ID or supported Roblox link.
-- Process presence alone does not prove that a Roblox session is connected.
-- Disconnect/kick-screen detection must be validated using an actual UI observation capability before it can be considered reliable.
-- Foreground operation is the default; Ctrl+C is the normal stop method.
-- The current monitor detects whether the configured Android app process exists and can request a cold launch when it is absent. It does not yet detect disconnect or kick overlays while Roblox remains open. Cross-session stop and managed installation are available. Accessibility observation and notification delivery are still in progress.
+See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md), [docs/RUST-TERMUX-REWRITE.md](docs/RUST-TERMUX-REWRITE.md), and [docs/PLAN.md](docs/PLAN.md).
 
-## Development
-
-See:
-- [Rust implementation plan](docs/RUST-TERMUX-REWRITE.md)
-- [Screen-detection research](docs/audit/2026-12-14-roblox-screen-detection-research.md)
-- [Development and release policy](docs/DEVELOPMENT.md)
-- [Changelog](CHANGELOG.md)
-
-Local verification commands:
+Manual checks (do not run CI):
 
 ```sh
 cargo fmt --check
 cargo check
 cargo clippy --all-targets -- -D warnings
 cargo test
+bash -n install.sh
+bash -n uninstall.sh
 ```
 
-Device-specific behavior must also be verified on Termux. No CI workflow is used.
+A successful host build does not replace physical-device testing of Android process visibility, launch intents, battery behavior, and Roblox UI detection.
