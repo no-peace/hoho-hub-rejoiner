@@ -63,14 +63,17 @@ pub fn run(paths: &AppPaths, check_root: bool) -> Result<()> {
     };
     checks.push(configuration_check);
 
-    if check_root {
-        let root_check = match command::run("su", &["-c", "id"], Duration::from_secs(8)) {
+    if check_root && termux {
+        let root_check = match command::run("su", &["-c", "id"], Duration::from_secs(20)) {
             Ok(output) if output.success() && output.stdout.contains("uid=0") =>
                 Check { name: "Root availability", status: "PASS", detail: "Root manager granted an identity with uid=0".into() },
             Ok(_) => Check { name: "Root availability", status: "WARN", detail: "Root was not granted or the su command did not return uid=0".into() },
             Err(_) => Check { name: "Root availability", status: "WARN", detail: "No usable su command was available or the root check timed out".into() },
         };
         checks.push(root_check);
+    } else if check_root {
+        checks.push(Check { name: "Root availability", status: "WARN",
+            detail: "Root availability can only be checked from Termux on Android.".into() });
     } else {
         checks.push(Check { name: "Root availability", status: "INFO",
             detail: "Not checked. Root access is not required for normal operation.".into() });
