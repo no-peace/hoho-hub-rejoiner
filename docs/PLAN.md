@@ -1,6 +1,6 @@
 # Engineering plan
 
-This document tracks the Rust Termux CLI. The Android APK remains a separate component and is outside the current CLI implementation scope.
+This document tracks both supported Android components. The Android APK and Rust/Termux CLI remain separate programs with separate detection capabilities.
 
 ## Current implementation
 
@@ -20,13 +20,26 @@ This document tracks the Rust Termux CLI. The Android APK remains a separate com
 - [x] Owner-only configuration, status, report, and log storage.
 - [x] Rust unit tests for configuration, command execution, launch URI handling, launch accounting, notifications, and semantic-version ordering.
 
+## Android APK implementation
+
+- [x] AccessibilityService-based detection for selected disconnect/error text.
+- [x] Bounded accessibility-tree traversal, stale-node handling, and reconnect-control matching.
+- [x] Repeated matching-event threshold and recovery cooldown.
+- [x] Automatic deep-link fallback when a supported reconnect control is unavailable.
+- [x] Explicit in-app Start monitoring / Stop monitoring controls.
+- [x] Strict Android package, Place ID, Roblox link, and Discord webhook validation.
+- [x] Optional libsu root shell with explicit user initiation, timeout, and package-validated force-stop.
+- [x] RootBeer heuristic indicators kept separate from libsu's app-granted root-shell check.
+- [x] Background execution for root operations and accessibility-tree scans.
+- [x] Backup disabled, cleartext traffic disabled, and package visibility narrowed.
+
 ## Remaining engineering work
 
-1. **Screen-level detection:** design and implement a consent-based Android AccessibilityService bridge. The CLI cannot access Android accessibility APIs directly. The bridge must be tested against actual Roblox disconnect, kick, loading, and normal gameplay screens before automatic UI recovery is enabled.
-2. **Optional root integration:** only consider force-stop after screen-level detection is verified; require explicit opt-in and never request root approval automatically.
-3. **Diagnostics:** expand checks for battery optimization and Android background restrictions.
-4. **Installer lifecycle:** validate clean installs, upgrades, interrupted builds, backup restoration, alias changes, and uninstall behavior on Termux.
-5. **Verification:** generate Cargo.lock and run formatting, check, clippy, tests, shell syntax checks, and manual device tests when a suitable toolchain/device is available.
+1. **Android verification:** build the APK and test Accessibility enable/disable, service restart, root grant/denial/revocation, disconnect detection, reconnect clicks, and launch fallback on supported Android versions and OEMs.
+2. **CLI verification:** generate and commit Cargo.lock, then run formatting, check, clippy, unit tests, and shell syntax checks with a local toolchain. Do not use CI.
+3. **Termux lifecycle:** validate clean install, upgrade, interrupted build rollback, alias changes, stop/restart, and uninstall on physical Termux devices.
+4. **Detection coverage:** expand and tune phrase/control matching only from observed Roblox accessibility trees; do not claim support for UI that is not exposed to Accessibility.
+5. **Release engineering:** provide reproducible APK build instructions and publish signed release artifacts only after device verification.
 
 ## Detection contract
 

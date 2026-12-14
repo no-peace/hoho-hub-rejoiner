@@ -2,6 +2,7 @@
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
+    android:fillViewport="true"
     android:padding="16dp">
 
     <LinearLayout
@@ -12,97 +13,156 @@
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="Hoho Hub Rejoiner (APK)"
-            android:textSize="20sp"
+            android:text="Hoho Hub Rejoiner"
+            android:textSize="24sp"
             android:textStyle="bold"
-            android:paddingBottom="8dp" />
+            android:paddingBottom="4dp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Set up once. The app can work without root."
+            android:textSize="14sp"
+            android:paddingBottom="16dp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="DEVICE READINESS"
+            android:textStyle="bold"
+            android:paddingBottom="6dp" />
 
         <TextView
             android:id="@+id/statusText"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="Accessibility: unknown"
-            android:paddingBottom="12dp" />
+            android:text="Accessibility: checking"
+            android:padding="12dp"
+            android:background="?attr/colorSurface"
+            android:paddingBottom="8dp" />
+
+        <TextView
+            android:id="@+id/rootStatusText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Root access: checking…"
+            android:textStyle="bold"
+            android:paddingTop="10dp" />
+
+        <TextView
+            android:id="@+id/rootHelpText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Root is optional."
+            android:paddingTop="4dp"
+            android:paddingBottom="8dp" />
+
+        <Button
+            android:id="@+id/btnRefreshRoot"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Check device access again" />
 
         <Button
             android:id="@+id/btnAccessibility"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="Open Accessibility settings" />
+            android:text="Step 1 · Enable Accessibility" />
 
         <Button
             android:id="@+id/btnBattery"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="Battery unrestricted (recommended)" />
+            android:text="Step 2 · Review battery settings" />
 
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="Package"
-            android:paddingTop="16dp" />
+            android:text="YOUR ROBLOX TARGET"
+            android:textStyle="bold"
+            android:paddingTop="20dp"
+            android:paddingBottom="4dp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Choose the Roblox app installed on this device. The default package is used by the standard Roblox Android app."
+            android:textSize="13sp"
+            android:paddingBottom="4dp" />
+
         <EditText
             android:id="@+id/inputPackage"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:hint="com.roblox.client"
-            android:inputType="text" />
+            android:hint="Android package · com.roblox.client"
+            android:inputType="text"
+            android:singleLine="true" />
 
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="Place ID (optional if using private link)"
-            android:paddingTop="8dp" />
         <EditText
             android:id="@+id/inputPlaceId"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:hint="2753915549"
-            android:inputType="number" />
+            android:hint="Experience Place ID (numbers only)"
+            android:inputType="number"
+            android:singleLine="true" />
 
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="Private server link (optional)"
-            android:paddingTop="8dp" />
+            android:text="Or paste a Roblox share/private-server link instead."
+            android:textSize="13sp"
+            android:paddingTop="4dp" />
+
         <EditText
             android:id="@+id/inputPrivateLink"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:hint="https://www.roblox.com/games/..."
-            android:inputType="textUri" />
+            android:hint="https://www.roblox.com/share?... "
+            android:inputType="textUri"
+            android:singleLine="true" />
 
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="Discord webhook (optional)"
-            android:paddingTop="8dp" />
+            android:text="OPTIONAL"
+            android:textStyle="bold"
+            android:paddingTop="16dp"
+            android:paddingBottom="4dp" />
+
         <EditText
             android:id="@+id/inputWebhook"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:hint="https://discord.com/api/webhooks/..."
-            android:inputType="textUri" />
+            android:hint="Discord webhook URL (optional)"
+            android:inputType="textUri"
+            android:singleLine="true" />
 
         <CheckBox
             android:id="@+id/checkUseRoot"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="Use root force-stop when available"
-            android:checked="true" />
+            android:text="Use root to force-stop Roblox (optional)"
+            android:checked="false" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Root is disabled by default. Enable it only if root access is detected and granted above."
+            android:textSize="12sp"
+            android:paddingBottom="8dp" />
 
         <Button
             android:id="@+id/btnSave"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="Save config"
+            android:text="Save settings"
             android:layout_marginTop="8dp" />
 
         <Button
             android:id="@+id/btnTestRejoin"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="Test rejoin now" />
+            android:text="@string/test_rejoin" />
 
         <TextView
             android:id="@+id/logText"
@@ -111,6 +171,6 @@
             android:paddingTop="16dp"
             android:textSize="12sp"
             android:fontFamily="monospace"
-            android:text="Logs appear here." />
+            android:text="Activity log appears here." />
     </LinearLayout>
 </ScrollView>

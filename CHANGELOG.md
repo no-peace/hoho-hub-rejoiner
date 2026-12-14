@@ -25,3 +25,16 @@ This project follows Semantic Versioning. The 0.x series is under active develop
 - The optional Android accessibility bridge and device-level verification remain outstanding.
 - The release is not marked stable until local Rust checks and real-device Termux verification are completed.
 - No CI workflows are used or triggered.
+
+## Android APK 0.6.0 — source implementation
+
+### Added
+- Added asynchronous libsu 6.0.0 root-shell access and RootBeer 0.1.2 heuristic device indicators.
+- Made root optional and disabled by default, with an explicit retry/check action and bounded force-stop execution.
+- Added explicit Start monitoring / Stop monitoring controls and clearer first-run guidance.
+- Added bounded AccessibilityService tree scanning, disconnect/error phrase detection, repeated-event confirmation, reconnect-control matching, and launch fallback.
+- Added strict Android package, Place ID, Roblox link, and Discord webhook validation.
+- Disabled Android backup and cleartext traffic and narrowed package visibility.
+
+### Verification
+- Source-level implementation only. No Android build, emulator test, or physical-device test has been completed.

@@ -1,12 +1,12 @@
 # Runtime modes and platform support
 
-Hoho Rejoiner targets Android devices. The Android APK and Rust Termux CLI are separate components.
+Hoho Rejoiner targets Android devices through two independent components: the Android APK and the Rust/Termux CLI. They have different detection capabilities and should not monitor the same Roblox package simultaneously.
 
 ## Platform support
 
 | Platform | Android APK | Rust / Termux CLI |
 |---|---|---|
-| Android 7.0+ | Android-native component; device behavior varies | Target runtime; exact capability depends on Termux and device |
+| Android 7.0+ | Supported; Accessibility and OEM behavior vary | Target runtime; exact capability depends on Termux and device |
 | Android emulator / cloud phone | Image dependent | Image dependent |
 | Windows | Can build the APK with Android Studio | Not supported by the Unix-socket control layer |
 | macOS / desktop Linux | Not the target runtime | May build for development only; not a supported runtime |
@@ -35,7 +35,7 @@ Hoho Rejoiner targets Android devices. The Android APK and Rust Termux CLI are s
 
 ### Detection and recovery
 
-- Root access is not required during normal operation. `rejoiner doctor --check-root` is the explicit opt-in availability check; root-based force-stop is not implemented.
+- Root access is not required. The CLI does not use root-based force-stop; `rejoiner doctor --check-root` is only an explicit availability diagnostic.
 
 - The CLI checks Android process presence using `pidof` with a `ps` fallback.
 - Repeated absence checks reduce false recovery triggers.
@@ -46,9 +46,13 @@ Hoho Rejoiner targets Android devices. The Android APK and Rust Termux CLI are s
 - Process presence does not prove that Roblox is connected to an experience.
 - The CLI cannot currently detect a disconnect or kick screen while the Roblox process remains alive.
 
-### Screen-level observation
+### Android APK and screen-level observation
 
-Reliable UI-level detection requires an Android AccessibilityService companion or another separately verified capture mechanism. A Termux Rust process cannot call Android AccessibilityService APIs directly. UIAutomator/OCR availability is not assumed. A bridge must be consent-based, authenticated, versioned, and validated against real Roblox UI states before it can trigger recovery.
+The separate Android APK implements a consent-based AccessibilityService. It watches the configured Roblox package, checks a bounded accessibility-tree snapshot for selected disconnect/error phrases, and after repeated matching events attempts to click a visible Reconnect, Retry, or Try Again control. If no supported control can be clicked, it requests a Roblox deep-link launch.
+
+The APK uses a single configured package. Monitoring is disabled by default and requires both Android Accessibility permission and the in-app Start monitoring control. Root force-stop is optional, disabled by default, and only runs when libsu verifies that this app has a usable root shell. Root checks and force-stop work run off the UI thread.
+
+Accessibility is not a universal screen-capture API: some Roblox UI, game-rendered text, system dialogs, and OEM-specific surfaces may not expose useful nodes. The APK is best-effort and requires real-device validation. The Rust CLI remains process-only; the APK does not expose an authenticated screen-state bridge to the CLI.
 
 ### Notifications
 
@@ -58,4 +62,4 @@ Optional Discord notifications are sent only to a validated Discord webhook URL.
 
 Foreground operation is the default. Android may stop Termux because of process limits or OEM battery management. Battery-unrestricted settings and wake locks may improve reliability but cannot guarantee uninterrupted operation.
 
-See [the implementation specification](RUST-TERMUX-REWRITE.md), [the roadmap](PLAN.md), and [the screen-detection research](audit/2026-12-14-roblox-screen-detection-research.md).
+See the [Rust CLI implementation specification](RUST-TERMUX-REWRITE.md), [Android APK guide](../android/README.md), [roadmap](PLAN.md), and [screen-detection research](audit/2026-12-14-roblox-screen-detection-research.md).

@@ -1,71 +1,93 @@
-# Hoho Hub Rejoiner — Accessibility APK source
+# Hoho Rejoiner — Android APK
 
-This directory contains a separate Android implementation based on `AccessibilityService`. It is **experimental source code**, not a verified or fully hardened alternative to Python / Termux.
+The Android APK provides graphical setup and best-effort recovery based on Android Accessibility. It supports any Roblox experience through a configurable Place ID or Roblox share/private-server link.
 
-The APK source was not changed or runtime-tested as part of the Python 0.6.0 work.
+**Platform:** Android 7.0+ (API 24)  
+**APK version:** 0.6.0  
+**Package:** `com.hohohub.rejoiner`
 
-## Current implemented behaviour
+## What is required
 
-The current source code:
+- Roblox for Android.
+- Hoho Rejoiner APK, installed from a trusted release or built from this repository.
 
-1. Stores **one** configured Android package ID. It does not support the Python implementation's multiple-package list.
-2. Listens for accessibility window-state and window-content events from that configured package.
-3. Reads text and content descriptions exposed in the active accessibility tree.
-4. Looks for a limited set of disconnect/error phrases, including connection-lost and Roblox error messages.
-5. Requires repeated matching events before attempting recovery.
-6. Tries to click a visible control labelled **Reconnect**, **Retry**, or **Try Again** (case-insensitive fallback tree scan).
-7. If it cannot click one of those controls, attempts to open the configured Roblox link.
-8. Applies a simple global cooldown and can send optional Discord webhook messages.
+You do not need Termux, a terminal emulator, Android Studio, or root access to use a prebuilt APK.
 
-The current implementation does **not**:
-- Detect a Roblox process that has died.
-- Determine that a live Roblox process is frozen or stuck.
-- Match a generic **Play** button.
-- Offer a Start Monitoring button or a separate in-app monitoring toggle. Enabling the Android accessibility service is what allows it to receive events.
-- Support multiple configured package IDs.
+## Optional capabilities
 
-Accessibility coverage depends on what the Roblox app exposes through its accessibility tree. Some game UI, dialogs, or system-owned windows may not expose useful text or clickable nodes.
+- **Root manager:** only if the device is already rooted and you want the optional force-stop operation. Root is disabled by default. Do not root a device solely for this app.
+- **Discord webhook:** optional notifications. Treat the webhook URL as a secret.
+- **Battery-unrestricted setting:** may help on devices with aggressive background process management.
 
-## Known limitations — read before use
+Shizuku is not integrated. Installing it does not grant this app additional privileges.
 
-This source has unresolved engineering and security issues identified in the project audit:
+## First-time setup
 
-- Accessibility event handling currently performs tree traversal and recovery work on the service callback path. This should be moved to a bounded background worker with cancellation and duplicate-job protection.
-- The root helper constructs a shell command using the configured package name without adequate validation. Do not enable root recovery with untrusted or malformed package configuration.
-- Root/process operations do not have robust timeouts.
-- Webhook configuration is stored in ordinary app preferences; backup/privacy hardening remains outstanding.
-- Android notification permission and foreground-service behaviour need validation across supported Android versions.
-- The APK has not been runtime-tested across physical devices, Android versions, or Roblox experiences.
+1. Install and open Hoho Rejoiner.
+2. Enter the Android package identifier for the Roblox app installed on the device. The standard package is `com.roblox.client`.
+3. Enter either a numeric Place ID or a Roblox HTTPS share/private-server link. Do not enter both.
+4. Optionally enter a Discord webhook URL.
+5. Leave **Use root to force-stop Roblox** unchecked unless you intentionally want root recovery and the app has a verified root shell.
+6. Tap **Save settings**.
+7. Tap **Step 1 · Enable Accessibility**, find Hoho Rejoiner in Android settings, and enable its AccessibilityService.
+8. Return to Hoho Rejoiner and confirm that Accessibility is enabled and the service is connected.
+9. Review battery settings if Android repeatedly stops the service.
+10. Tap **Start monitoring**. The control changes to **Stop monitoring** when monitoring is active.
+11. Use **Step 3 · Test rejoin** to test the saved target.
 
-Use the APK as an experimental source build only. Do not treat its current behaviour as guaranteed.
+Enabling Android Accessibility and enabling in-app monitoring are separate actions. Both are required for automatic UI monitoring.
 
-## Build in Android Studio
+## Detection and recovery behavior
 
-1. Open the `android/` directory in Android Studio.
-2. Allow Android Studio to sync the Gradle project and download the required Gradle version/dependencies.
-3. Select **Build → Build Bundle(s) / APK(s) → Build APK(s)**.
-4. Android Studio will show the generated APK location when the build completes.
+The AccessibilityService:
 
-Minimum SDK: 24 · Target SDK: 34 · Java/Kotlin target: 17
+- Observes window-state and window-content events for the configured Roblox package.
+- Scans a bounded accessibility-tree snapshot for selected disconnect and error phrases.
+- Requires repeated matching observations before recovery.
+- Attempts to click visible controls labelled Reconnect, Retry, or Try Again.
+- Requests the configured Roblox link if no supported reconnect control can be clicked.
+- Applies a recovery cooldown to suppress repeated actions.
 
-**There is no Gradle wrapper checked into this repository.** Therefore, `./gradlew assembleDebug` will not work from a fresh checkout unless you add a wrapper yourself. Use Android Studio's Gradle integration for the documented build path.
+The service does not inspect arbitrary screen pixels or use OCR. It can only read text, descriptions, and controls exposed through Android Accessibility.
 
-## First setup on the device
+## Root access
 
-1. Install the APK built from this source.
-2. Open **Hoho Rejoiner**.
-3. Enter the Android package ID for the Roblox app installed on the device.
-4. Enter either a Place ID or a Roblox private-server/share link.
-5. Optionally configure a Discord webhook.
-6. Uncheck **Use Root** before saving unless you have reviewed and corrected the unsafe root command handling described above.
-7. Save the configuration.
-8. Open Android Accessibility settings and enable **Hoho Rejoiner**.
-9. Consider setting the app's battery usage to unrestricted if Android is stopping its service.
+Root is optional and disabled by default.
 
-The current source defaults **Use Root** to enabled on a fresh configuration. Uncheck it unless the root helper has been fixed and reviewed. The app screen also has a **Test Rejoin** action. It sends a launch request immediately; it does not verify that Roblox joined a server.
+- RootBeer reports common device-level root indicators. This is heuristic and cannot prove that a device is rooted or unrooted.
+- libsu separately checks whether this app has a usable root shell.
+- Root availability is checked only after the user requests it.
+- The force-stop option is enabled only when a usable root shell is available.
+- Package identifiers are validated before being used in the force-stop command.
+- Root shell acquisition and command execution run off the UI thread with bounded timeouts.
 
-## Privacy
+A failed check can mean the device is not rooted, root is hidden, or the root manager did not grant this app access. Normal monitoring and link launching do not require root.
 
-- Accessibility text is read locally by the service.
-- If configured, webhook messages are sent to the Discord webhook URL you provide.
-- The webhook URL is stored in ordinary app preferences in the current source. Do not treat it as encrypted or protected from device backup.
+## Discord notifications and privacy
+
+Webhook delivery is optional. Only HTTPS Discord webhook URLs are accepted, redirects are disabled, and connection/read timeouts are bounded. Do not share the webhook URL.
+
+Accessibility text is processed locally by the service. The app disables Android backup and cleartext traffic. Local application preferences are not an encrypted secret vault; protect access to the device, especially if it is rooted.
+
+## Build from source
+
+A prebuilt APK does not require Android Studio. To build this source:
+
+1. Install Android Studio from https://developer.android.com/studio.
+2. Open the repository's `android/` directory.
+3. Use a JDK 17 toolchain (the Android Studio bundled JDK is suitable).
+4. Allow Gradle sync to download the declared dependencies.
+5. Select **Build → Build Bundle(s) / APK(s) → Build APK(s)**.
+6. Install the generated APK on an Android device for testing.
+
+The repository does not currently include a Gradle wrapper. Use Android Studio's Gradle integration unless a wrapper is added in a later change.
+
+## Known limitations
+
+- Only one Roblox package can be configured in the APK.
+- Detection depends on Roblox exposing relevant text and clickable controls through Android Accessibility. Some game UI, rendered text, dialogs, and system-owned windows may not expose useful nodes.
+- A successful reconnect click or accepted launch request does not prove that Roblox joined a server.
+- Android OEM battery management and background execution behavior vary.
+- The APK has not yet been built or tested across a physical-device matrix. Treat automatic recovery as best-effort, not guaranteed.
+
+See the [main README](../README.md) and [runtime modes](../docs/MODES.md) for the overall project architecture.

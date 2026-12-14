@@ -1,12 +1,13 @@
 # Hoho Rejoiner
 
-Hoho Rejoiner is a configurable Android/Termux command-line utility that monitors Roblox app processes and requests a launch when a configured app is no longer detected. It supports any Roblox experience through configurable Place IDs and Roblox share/private-server links.
+Hoho Rejoiner is an Android recovery tool for any Roblox experience. It has two independent components: an Android APK that observes visible disconnect UI through Accessibility, and a Rust/Termux CLI that monitors configured Roblox app processes. Both support configurable Roblox Place IDs and share/private-server links.
 
-**Current development version:** `0.1.0`  
-**Command:** `rejoiner`  
-**Runtime:** Android + Termux
+**Rust CLI version:** `0.1.0`  
+**Android APK version:** `0.6.0`  
+**CLI command:** `rejoiner`  
+**Runtime:** Android; Termux is required only for the CLI.
 
-Root access is not required during normal operation. `rejoiner doctor --check-root` is the only opt-in root availability check; root-based force-stop is not currently implemented.
+Root is optional. The APK can use an explicitly enabled, verified root shell for force-stop. The Rust CLI does not request root during normal operation.
 
 ## What it does
 
@@ -18,13 +19,27 @@ Root access is not required during normal operation. `rejoiner doctor --check-ro
 - Counts only confirmed cold starts. An already-running app, a rejected request, or a request that never produces an observed process does not increment the counter.
 - Supports optional Discord webhook event notifications with bounded retries and duplicate suppression.
 - Saves device diagnostics, monitor status, and operational logs with restrictive file permissions.
-- Enforces a single active monitor, with graceful shutdown through Ctrl+C or `rejoiner stop` from another Termux session.
+- Enforces a single active CLI monitor, with graceful shutdown through Ctrl+C or `rejoiner stop` from another Termux session.
+- Provides an Android AccessibilityService that can detect selected disconnect/error UI and click visible reconnect controls.
+- Offers optional root force-stop in the APK, with root checks and shell operations performed off the UI thread.
 
-## Important detection limitation
+## Android APK
 
-The Termux monitor currently detects Android process presence. A Roblox disconnect or kick screen can remain visible while the app process is alive, so process monitoring alone cannot identify every disconnected session. Hoho Rejoiner does not claim that an accepted Android launch request means Roblox joined a server.
+The APK is the graphical Android component. It supports one configured Roblox package and provides:
 
-Screen-level observation requires a separately integrated and device-verified Android AccessibilityService bridge. It is not enabled by the Termux CLI at this stage.
+- Accessibility-based detection of selected disconnect/error messages.
+- Bounded accessibility-tree traversal and reconnect-button matching.
+- Automatic launch fallback when no supported reconnect control can be clicked.
+- Explicit Start monitoring / Stop monitoring controls.
+- Optional Discord webhook notifications.
+- Optional libsu-based root force-stop; root is disabled by default.
+- First-run guidance for Accessibility and battery settings.
+
+See the [Android APK guide](android/README.md) for installation, setup, build instructions, and limitations.
+
+## Detection limitations
+
+The Rust/Termux CLI detects process presence only. It cannot detect a disconnect or kick screen while the Roblox process remains alive. The APK adds UI-level detection, but only for text and controls Roblox exposes through Android Accessibility. Neither component can prove that Roblox successfully joined a server merely because Android accepted a launch request.
 
 ## Installation
 
@@ -163,4 +178,4 @@ bash -n install.sh
 bash -n uninstall.sh
 ```
 
-A successful host build does not replace physical-device testing of Android process visibility, launch intents, battery behavior, and Roblox UI detection.
+A successful host build does not replace physical-device testing of Android process visibility, launch intents, battery behavior, root-manager behavior, and Roblox UI detection. The APK and CLI are independent; do not run both against the same Roblox package at the same time.

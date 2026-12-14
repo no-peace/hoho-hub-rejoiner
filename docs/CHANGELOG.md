@@ -18,3 +18,12 @@ All notable changes to Hoho Rejoiner are documented here. The 0.x series is unde
 - Android launch acceptance is not confirmation of a successful server join.
 - A companion accessibility bridge and real-device validation are not complete.
 - No CI or GitHub Actions are run.
+
+## Android APK 0.6.0 — source implementation
+
+- Added asynchronous libsu root handling and RootBeer heuristic indicators; root remains optional and disabled by default.
+- Added Start monitoring / Stop monitoring controls and beginner-oriented setup guidance.
+- Added bounded AccessibilityService scanning, disconnect/error phrase detection, reconnect-control matching, and deep-link fallback.
+- Added strict package, Place ID, Roblox link, and webhook validation.
+- Disabled app backup and cleartext traffic; narrowed package visibility.
+- No Android build or device testing has been completed.

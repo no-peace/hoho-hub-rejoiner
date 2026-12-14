@@ -2,7 +2,7 @@
 
 This folder preserves dated source reviews and technical research.
 
-- [Platform and UX remediation — 2026-12-12](2026-12-12-platform-ux-remediation.md): Android root handling, first-run UX, platform boundaries, prerequisites, and verification notes.
+- [Android platform and UX remediation — 2026-12-12](2026-12-12-platform-ux-remediation.md): optional root handling, Accessibility detection, first-run UX, and verification notes.
 - [Function-level implementation audit — 2026-12-10](2026-12-10-function-level-audit.md): detailed review of configuration, monitoring, notifications, update checks, tests, and platform behavior.
 - [Full baseline audit — 2026-12-08](2026-12-08-full-audit.md): initial repository-wide review.
 - [Screen-detection research — 2026-12-14](2026-12-14-roblox-screen-detection-research.md): options and constraints for observing Roblox disconnect/kick UI.
