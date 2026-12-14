@@ -13,20 +13,45 @@ pub struct AppPaths {
 impl AppPaths {
     pub fn discover() -> Result<Self> {
         let home = env::var_os("HOME")
+            .or_else(|| env::var_os("USERPROFILE"))
             .map(PathBuf::from)
-            .context("HOME is not set; cannot determine the Termux user directory")?;
+            .context("Neither HOME nor USERPROFILE is set; cannot determine the user directory")?;
+
+        #[cfg(windows)]
+        let (default_config, default_data, default_state, default_runtime) = {
+            let roaming = env::var_os("APPDATA")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| home.join("AppData/Roaming"));
+            let local = env::var_os("LOCALAPPDATA")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| home.join("AppData/Local"));
+            (
+                roaming,
+                local.join("HohoRejoiner"),
+                local.join("HohoRejoiner/State"),
+                env::var_os("TEMP").map(PathBuf::from).unwrap_or_else(|| local.join("Temp")),
+            )
+        };
+        #[cfg(not(windows))]
+        let (default_config, default_data, default_state, default_runtime) = (
+            home.join(".config"),
+            home.join(".local/share"),
+            home.join(".local/state"),
+            home.join(".cache"),
+        );
+
         let config_home = env::var_os("XDG_CONFIG_HOME")
             .map(PathBuf::from)
-            .unwrap_or_else(|| home.join(".config"));
+            .unwrap_or(default_config);
         let data_home = env::var_os("XDG_DATA_HOME")
             .map(PathBuf::from)
-            .unwrap_or_else(|| home.join(".local/share"));
+            .unwrap_or(default_data);
         let state_home = env::var_os("XDG_STATE_HOME")
             .map(PathBuf::from)
-            .unwrap_or_else(|| home.join(".local/state"));
+            .unwrap_or(default_state);
         let runtime_home = env::var_os("XDG_RUNTIME_DIR")
             .map(PathBuf::from)
-            .unwrap_or_else(|| home.join(".cache"));
+            .unwrap_or(default_runtime);
         let config_dir = config_home.join("hoho-rejoiner");
         Ok(Self {
             config_file: config_dir.join("config.json"),
