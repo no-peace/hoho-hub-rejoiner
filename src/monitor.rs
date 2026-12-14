@@ -1,6 +1,6 @@
 use anyhow::{Context, Result};
 use serde::Serialize;
-use std::{env, fs, io::{self, IsTerminal, Write}, path::PathBuf, sync::{atomic::{AtomicBool, Ordering}, Arc}, thread, time::{Duration, Instant, SystemTime, UNIX_EPOCH}};
+use std::{env, fs, io::{self, Write}, path::PathBuf, sync::{atomic::{AtomicBool, Ordering}, Arc}, thread, time::{Duration, Instant, SystemTime, UNIX_EPOCH}};
 use crate::{config::{AppConfig, TargetConfig}, paths::AppPaths, platform, ui};
 
 #[derive(Clone, Serialize)]
@@ -164,9 +164,6 @@ fn status_text(targets: &[Runtime]) -> String {
     lines.join("\n")
 }
 fn render_status(dashboard: &str) {
-    if io::stdout().is_terminal() && env::var_os("NO_COLOR").is_none() {
-        print!("\\x1b[2J\\x1b[H");
-    }
     println!("{dashboard}");
     let _ = io::stdout().flush();
 }
