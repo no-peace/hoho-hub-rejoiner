@@ -1,40 +1,20 @@
 # Changelog
 
-## 0.6.0 — Python/Termux hardening
+All notable changes to Hoho Rejoiner are documented here. The 0.x series is under active development.
 
-- Reworked configuration validation: strict types and ranges, package ID checks, duplicate detection, Roblox URL validation, and non-mutating validation.
-- Configuration and monitor status snapshots are written using temporary files and atomic replacement.
-- Root command execution uses safely quoted arguments at the su -c boundary, with bounded timeouts.
-- Roblox direct-app URI parameters are URL-encoded and use the documented placeId parameter form; legacy experiences/start links remain accepted for compatibility.
-- Health state now means process-alive only. UI/session connectivity is explicitly not claimed by Python mode.
-- Monitor counters and Discord notifications describe accepted launch requests, not verified server joins.
-- Recovery scheduler is explicitly sequential; legacy max_concurrent_rejoins remains accepted but does not enable parallel execution.
-- Added single-instance locking and PID identity checks before stop/uninstall.
-- Installer resolves one immutable Git commit, stages all files, bounds each download, and rolls back replaced files if an install step fails.
-- Installer now refreshes main.py as well as core modules.
-- Discord webhook notifications handle 429 Retry-After, retry transient server errors, bound deduplication memory, suppress mentions, and log failures locally.
-- Anti-AFK remains disabled by default and now checks foreground package and display dimensions before tapping.
-- Package scanning no longer guesses based on generic executor names.
-- Added Python regression tests for local/manual execution.
-- Replaced the Blox Fruits-specific example label and Place ID with a generic Roblox configuration.
-- Updated README, modes guide, configuration example, and audit documentation.
-- APK sources were intentionally not changed.
+## [0.1.0] - Unreleased
 
-## 0.5.2
+### Added
+- Rust CLI with setup, validation, diagnostics, status, paths, foreground monitoring, cross-session stop, manual target test, logs, and update-check commands.
+- Versioned multi-target configuration with strict validation and hidden prompts for private values.
+- Android package/process inspection and package-scoped Roblox launch requests.
+- Launch verification and conservative cold-start accounting.
+- Bounded Discord webhook event notifications with rate limiting and duplicate suppression.
+- Timestamped device reports and operational logs with restrictive permissions.
+- Termux-native installer/uninstaller with safe binary replacement, optional shell aliases, backups, and user-data preservation.
 
-- Second source review and APK fixes.
-- Fixed APK webhook JSON construction.
-- Improved case-insensitive reconnect button detection.
-
-## 0.5.1
-
-- Previous source-review fixes for monitor state transitions, false stuck notifications, fail decay, package matching, logcat handling, and APK keywords.
-
-## 0.5.0
-
-- Accessibility APK option.
-- Removed usage counter.
-
-## 0.4.0
-
-- Configuration validation, webhooks, test command, and backoff.
+### Limitations
+- Monitoring is process-level and does not detect disconnect/kick UI while the app process remains alive.
+- Android launch acceptance is not confirmation of a successful server join.
+- A companion accessibility bridge and real-device validation are not complete.
+- No CI or GitHub Actions are run.

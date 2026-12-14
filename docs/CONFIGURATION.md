@@ -1,0 +1,76 @@
+# Configuration
+
+## Location and privacy
+
+The active configuration is stored at:
+
+```
+$HOME/.config/hoho-rejoiner/config.json
+```
+
+Use `rejoiner config show` to inspect settings with private values redacted, and `rejoiner config validate` to validate the complete file.
+
+The configuration may contain private-server access codes, private links, and a Discord webhook URL. Do not share it or commit it to a public repository. The application creates owner-only configuration directories and files on Unix-like systems.
+
+## Targets
+
+Each target contains:
+
+| Field | Meaning |
+|---|---|
+| `name` | Unique friendly label |
+| `package` | Installed Android package identifier |
+| `enabled` | Whether monitoring includes this target |
+| `place_id` | Numeric Roblox Place ID |
+| `access_code` | Optional private-server access code |
+| `job_id` | Optional specific server instance ID |
+| `private_link` | Supported Roblox HTTPS share/private-server link or supported Roblox URI |
+
+Use either a Place ID with optional access code/Job ID, or a private/share link. The validator rejects conflicting target destinations.
+
+Manage targets without replacing the full file:
+
+```sh
+rejoiner target list
+rejoiner target add
+rejoiner target enable "Roblox Main"
+rejoiner target disable "Roblox Main"
+rejoiner target remove "Roblox Main"
+```
+
+Adding a target uses hidden prompts for private values. Removing a target requires typing `REMOVE` to confirm. Names and package identifiers are matched case-insensitively.
+
+## Global settings
+
+| Setting | Purpose |
+|---|---|
+| `strictness` | Number of consecutive absent-process checks required before recovery |
+| `healthy_poll_seconds` | Poll interval while targets are healthy |
+| `suspect_poll_seconds` | Poll interval while a target is suspected absent |
+| `loading_timeout_seconds` | Time allowed for a requested process launch to appear |
+| `recovery_cooldown_seconds` | Initial cooldown between failed recovery attempts |
+| `max_backoff_seconds` | Upper bound for exponential retry backoff |
+| `max_consecutive_failures` | Failure count at which recovery pauses |
+| `backoff_multiplier` | Exponential backoff multiplier |
+| `webhook_url` | Optional Discord webhook endpoint |
+
+Strictness values:
+- `aggressive`: two absent checks.
+- `balanced`: three absent checks.
+- `conservative`: four absent checks.
+
+Polling and retry values are validated against safe numeric bounds. See [config.example.json](../config.example.json) for a complete file.
+
+## Existing configuration import
+
+If the new configuration file is missing, Rejoiner checks supported previous checkout locations under the Termux home directory. It maps supported target and global settings into the current schema and writes the new configuration atomically. The source file is left unchanged.
+
+For a custom source file, set `HOHO_REJOINER_IMPORT_CONFIG=/absolute/path/to/config.json` before running `rejoiner setup`, `rejoiner status`, or another command that loads configuration.
+
+The import validates the converted result before saving it. Unsupported fields are not carried forward. Private values are not printed during import.
+
+## Discord notifications
+
+The webhook URL must use HTTPS and a supported Discord webhook host/path. Notifications are best-effort and do not stop monitoring when delivery fails. The client disables redirects, applies request timeouts, limits message sizes, suppresses duplicate events, and handles a bounded number of rate-limit/transient retries.
+
+The webhook URL is never included in operational logs or diagnostic reports.
