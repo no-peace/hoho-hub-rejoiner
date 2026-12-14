@@ -21,7 +21,7 @@ This project follows Semantic Versioning. While the major version is zero, compa
 - Added a foreground process monitor with repeated absence checks, launch verification waits, cooldowns, bounded failure counts, responsive Ctrl+C shutdown, and state-change dashboard updates.
 - Added authenticated cross-session stop using a permission-restricted local Unix socket and a random per-run token.
 - Added a restrained live dashboard that refreshes only when target state changes.
-- Added Android process inspection and package-scoped Roblox launch intents.
+- Added Android package-installation checks, process inspection, and package-scoped Roblox launch intents.
 - Added launch accounting that increments only after Android accepts a cold-launch request for a target confirmed absent and the process is subsequently observed.
 
 ### Notes
