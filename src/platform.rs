@@ -53,7 +53,7 @@ pub fn running_packages(packages: &[String]) -> std::collections::HashSet<String
                 for package in fallback {
                     let suffix = format!("/{package}");
                     if output.stdout.lines().skip(1).any(|line| {
-                        line.split_whitespace().any(|column| column == package || column.ends_with(&suffix))
+                        line.split_whitespace().any(|column| column == package.as_str() || column.ends_with(&suffix))
                     }) {
                         running.insert(package);
                     }
