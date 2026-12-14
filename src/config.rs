@@ -269,7 +269,13 @@ fn parse_public_place_id(input: &str) -> Result<String> {
     }
     let rest = value.strip_prefix("https://").context("Expected an HTTPS Roblox game URL")?;
     let (_, path_and_query) = rest.split_once('/').context("The Roblox game URL is missing its path")?;
-    let path = path_and_query.split(['?', '#']).next().unwrap_or("");
+    let mut url_parts = path_and_query.splitn(2, '?');
+    let path = url_parts.next().unwrap_or("");
+    if url_parts.next().is_some_and(|query| query.split('&').any(|part|
+        part.split_once('=').is_some_and(|(key, _)| key.eq_ignore_ascii_case("privateServerLinkCode"))
+    )) {
+        bail!("That URL contains a private-server link code. Choose the private server/share-link option instead.");
+    }
     let mut segments = path.split('/');
     if segments.next() != Some("games") {
         bail!("That Roblox URL is not a public game URL. Choose the private/share-link option for invite links.");
@@ -495,6 +501,7 @@ mod tests {
     #[test]
     fn rejects_private_share_urls_as_public_game_urls() {
         assert!(parse_public_place_id("https://www.roblox.com/share?code=abc").is_err());
+        assert!(parse_public_place_id("https://www.roblox.com/games/123/Game?privateServerLinkCode=secret").is_err());
         assert!(parse_public_place_id("https://example.com/games/123/Bad").is_err());
     }
     #[test]
