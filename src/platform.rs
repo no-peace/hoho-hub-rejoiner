@@ -8,6 +8,13 @@ use anyhow::{bail, Context, Result};
 use std::process::Command;
 use crate::config::TargetConfig;
 
+pub fn is_package_installed(package: &str) -> bool {
+    if !valid_package(package) { return false; }
+    Command::new("pm").args(["path", package]).output()
+        .map(|output| output.status.success() && String::from_utf8_lossy(&output.stdout).contains("package:"))
+        .unwrap_or(false)
+}
+
 pub fn is_process_running(package: &str) -> bool {
     if !valid_package(package) { return false; }
     if let Ok(output) = Command::new("pidof").arg(package).output() {
