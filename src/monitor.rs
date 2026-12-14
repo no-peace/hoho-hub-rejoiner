@@ -2,7 +2,7 @@ use crate::{
     config::{AppConfig, GlobalConfig, TargetConfig},
     control::ControlServer,
     paths::AppPaths,
-    platform, ui,
+    device::DeviceBackend, ui,
     webhook::WebhookClient,
 };
 use anyhow::{Context, Result};
@@ -60,6 +60,7 @@ pub fn run(
     config: AppConfig,
     paths: &AppPaths,
     initial_target: Option<TargetConfig>,
+    backend: &dyn DeviceBackend,
 ) -> Result<()> {
     paths.ensure_directories()?;
     let mut webhook = WebhookClient::new(config.global.webhook_url.clone(), Duration::from_secs(4));
@@ -76,12 +77,12 @@ pub fn run(
     // experience. Otherwise a second invocation could launch Roblox and only
     // then discover that another monitor already owns the session.
     let initial_launch = if let Some(target) = initial_target {
-        if !platform::is_package_installed(&target.package) {
+        if !backend.is_package_installed(&target.package) {
             anyhow::bail!("Roblox package '{}' is not installed or cannot be queried. Run 'rejoiner doctor' to inspect detected packages.", target.package);
         }
-        let was_running = platform::is_process_running(&target.package);
+        let was_running = backend.is_process_running(&target.package);
         ui::info(&format!("Opening saved experience '{}'...", target.name));
-        platform::launch_target(&target)?;
+        backend.launch(&target)?;
         ui::success("Android accepted the selected experience launch request. This does not prove that a server join succeeded.");
         Some(InitialLaunch {
             package: target.package.clone(),
@@ -133,7 +134,7 @@ pub fn run(
         .collect();
 
     for runtime in &mut targets {
-        if runtime.target.enabled && !platform::is_package_installed(&runtime.target.package) {
+        if runtime.target.enabled && !backend.is_package_installed(&runtime.target.package) {
             runtime.state.state = "unavailable".into();
             runtime.state.last_error =
                 "Configured Android package is not installed or cannot be queried".into();
@@ -145,7 +146,7 @@ pub fn run(
     }
 
     ui::header("Hoho Rejoiner · Monitor", env!("CARGO_PKG_VERSION"));
-    println!("  Mode       Foreground");
+    println!("  Mode       Foreground · {}", backend.name());
     println!(
         "  Targets    {}",
         targets.iter().filter(|item| item.target.enabled).count()
@@ -174,7 +175,7 @@ pub fn run(
             .filter(|runtime| runtime.target.enabled && runtime.state.state != "unavailable")
             .map(|runtime| runtime.target.package.clone())
             .collect();
-        let running_packages = platform::running_packages(&packages);
+        let running_packages = backend.running_packages(&packages);
         for runtime in &mut targets {
             if !runtime.target.enabled || runtime.state.state == "unavailable" {
                 continue;
@@ -286,14 +287,14 @@ pub fn run(
 
             // Re-check immediately before launch. Only a confirmed absent process
             // can produce a counted cold-start request.
-            let was_running = platform::is_process_running(&runtime.target.package);
+            let was_running = backend.is_process_running(&runtime.target.package);
             if was_running {
                 runtime.state.state = "running".into();
                 runtime.missed_checks = 0;
                 continue;
             }
             runtime.state.state = "launching".into();
-            match platform::launch_target(&runtime.target) {
+            match backend.launch(&runtime.target) {
                 Ok(()) => {
                     runtime.pending_launch_accepted = true;
                     runtime.pending_launch_was_cold = !was_running;
