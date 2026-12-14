@@ -9,7 +9,7 @@ This document tracks both supported Android components. The Android APK and Rust
 - [x] Interactive `rejoiner start` profile picker, direct `--target` selection, and explicit `--all` mode.
 - [x] Setup preserves existing profiles by default and requires explicit confirmation before replacing configuration; advanced settings are optional.
 - [x] Multiple profiles can share one Roblox package; the picker shows public Place IDs while redacting private URLs and credentials.
-- [x] Selecting a profile sends its saved launch destination to Android before monitoring the selected package.
+- [x] Selecting a profile sends its saved launch destination to Android before monitoring the selected package, and the monitor verifies process appearance without issuing a duplicate immediate launch.
 - [x] Strict validation for package IDs, Place IDs, Roblox links, webhook URLs, and recovery settings.
 - [x] Termux/device diagnostics, installed-package discovery, optional explicit root checks, and timestamped reports.
 - [x] Android package discovery and process inspection.
