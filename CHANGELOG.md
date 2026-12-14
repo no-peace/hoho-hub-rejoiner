@@ -12,8 +12,11 @@ This project follows Semantic Versioning. While the major version is zero, compa
 - Added configuration validation for Android package identifiers, Place IDs, Roblox links, polling intervals, and recovery limits.
 - Added a Termux/device diagnostic command with a timestamped JSON report.
 - Added first-run setup for creating a target configuration.
-- Added plain, machine-readable status output foundations.
+- Added human-readable and JSON status output with the latest monitor snapshot.
+- Added a foreground process monitor with repeated absence checks, launch verification waits, cooldowns, and bounded failure counts.
+- Added Android process inspection and package-scoped Roblox launch intents.
+- Added launch accounting that increments only after Android accepts a launch request for a target confirmed absent immediately before launch.
 
 ### Notes
-- This is an initial development release. Recovery monitoring, cross-session control, accessibility-based screen detection, notifications, and installer workflows are being implemented in stages.
+- This is an initial development release. Cross-session control, accessibility-based screen detection, notifications, and installer workflows remain in progress. The current monitor detects process presence only.
 - No CI workflows are part of the development process.
