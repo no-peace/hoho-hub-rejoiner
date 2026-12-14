@@ -1,8 +1,13 @@
-use anyhow::{bail, Context, Result};
-use std::{path::PathBuf, time::Duration};
+use anyhow::{bail, Result};
 
+#[cfg(windows)]
+use anyhow::Context;
+#[cfg(windows)]
+use std::{path::PathBuf, time::Duration};
+#[cfg(windows)]
 use crate::command;
 
+#[cfg(windows)]
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(90);
 
 #[cfg(windows)]
