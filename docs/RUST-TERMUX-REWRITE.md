@@ -12,7 +12,7 @@ Build a polished, low-overhead Android/Termux utility that supports any Roblox e
 
 Core requirements:
 - Guided first-run setup with safe defaults and strict validation.
-- Multiple configurable Roblox app targets.
+- Multiple named game profiles, including public Place IDs, public game URLs, private/share links, and private-server access-code profiles. Multiple profiles may share one Roblox package.
 - Process monitoring with repeated absence checks and bounded recovery.
 - Clear distinction between process presence, launch acceptance, and a confirmed server join.
 - Reliable stop behavior from Ctrl+C or a second Termux session.
@@ -30,7 +30,9 @@ Implemented commands:
 - `rejoiner doctor` — Termux/device diagnostics and report.
 - `rejoiner status [--json]` — monitor and target status.
 - `rejoiner paths` — show storage paths.
-- `rejoiner start` — foreground monitor.
+- `rejoiner start` — interactive profile picker, launch the selected destination, then monitor that profile in the foreground.
+- `rejoiner start --target NAME` — select one profile directly; package IDs work only when unique.
+- `rejoiner start --all` — monitor enabled profiles with distinct package IDs without a selected initial launch.
 - `rejoiner restart` — graceful stop followed by a new foreground monitor.
 - `rejoiner config show` — redacted effective configuration.
 - `rejoiner config validate` — configuration validation.
@@ -42,7 +44,7 @@ Implemented commands:
 - `rejoiner update` — read-only update check and safe upgrade instructions.
 - `rejoiner --version` — installed version.
 
-Per-target list/add/remove/enable/disable commands are implemented. Adding uses hidden prompts for private values; removal requires an explicit `REMOVE` confirmation. Setup can still replace the full configuration only after an explicit `REPLACE` confirmation. When the new configuration file is absent, supported settings can be imported from a previous checkout without modifying the source file.
+Profile list/add/remove/enable/disable commands are implemented. Adding uses the same guided destination choices as setup and hidden prompts for private values; removal requires an explicit `REMOVE` confirmation. Setup preserves existing profiles by default and offers add, explicit replace (type `REPLACE`), or cancel. Public `/games/<place-id>/` URLs are normalized to Place IDs. Existing settings can be imported from a previous checkout without modifying the source file.
 
 ## 3. Configuration
 
@@ -76,7 +78,7 @@ The CLI does not request root access during normal operation. `rejoiner doctor -
 - Recovery is sequential, with loading timeout, cooldown, exponential backoff, and a maximum failure threshold.
 - The monitor runs in the foreground by default. A private Unix control socket enforces one active monitor and safely removes stale sockets.
 - Ctrl+C and the authenticated local control socket both request graceful shutdown.
-- The Launches counter increments only after an accepted launch request for a confirmed-absent app is followed by observation of its process.
+- The Launches counter increments only after an accepted monitor recovery launch request for a confirmed-absent app is followed by observation of its process. The user-selected initial launch issued by `rejoiner start` is not counted as a monitor recovery launch.
 
 An accepted launch request is not evidence of a successful Roblox join.
 
@@ -134,6 +136,10 @@ Before automatic UI recovery is enabled, the bridge must:
 - Be tested against real Roblox UI on supported Android versions and OEMs.
 
 Other remaining work:
+- Verify profile selection and initial deep-link dispatch when Roblox is closed and already running.
+- Verify current public game URLs and private/share links from real Roblox clients, including invite-link variants.
+- Add automated tests for ambiguous package selection and duplicate-package rejection in `--all` mode.
+- Add a profile rename/edit command without requiring manual JSON changes.
 - Consider optional root force-stop only after a verified screen-level recovery trigger exists. It must require explicit opt-in and must never request root permission automatically.
 - Add target-specific add/remove/enable/disable commands.
 - Expand permission and background restriction diagnostics.
