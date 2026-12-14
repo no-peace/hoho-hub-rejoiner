@@ -1,7 +1,7 @@
 # Rejoiner Rust Rewrite — Product and Engineering Specification
 
 **Status:** Requirements baseline; implementation not started  
-**Scope:** Rust Termux CLI replacing the Python runtime. The Android APK remains a separate application, but an optional accessibility bridge may be used for reliable UI-state detection.  
+**Scope:** A Rust-based Termux CLI for Roblox on Android. The Android APK remains a separate application, but an optional accessibility bridge may be used for reliable UI-state detection.  
 **Command name:** `rejoiner`  
 **CI policy:** Do not add, trigger, or rely on GitHub Actions/CI. Verify locally and on real Termux devices.
 
@@ -9,7 +9,7 @@ This document is the implementation contract. Update it in the same change whene
 
 ## 1. Product goals
 
-Rebuild the existing Python Termux tool as a polished, low-overhead Rust CLI for Roblox on Android. It must support any Roblox experience, not only Blox Fruits.
+Build a polished, low-overhead Rust CLI for Roblox on Android. It must support any Roblox experience, not only Blox Fruits.
 
 Priorities, in order:
 
@@ -19,7 +19,7 @@ Priorities, in order:
 4. Detect and report whether Termux and the Android environment are configured adequately.
 5. Make every joining/recovery behavior explicitly configurable, with safe defaults and validation.
 6. Keep resource usage low and avoid needless process creation or screen polling.
-7. Preserve user configuration and provide safe upgrades/migration from the Python version.
+7. Preserve user configuration and provide safe, reversible upgrades.
 
 Anti-AFK is explicitly out of scope. Remove it from the Rust design, wizard, configuration, status, documentation, and migration output. Do not send synthetic gameplay input.
 
@@ -276,7 +276,7 @@ Suggested modules:
 - `notifications`: Discord delivery, rate limiting, redaction.
 - `status`: live dashboard and machine-readable snapshot.
 - `storage`: paths, locks, atomic writes, logs, reports.
-- `migration`: import Python JSON config and explain dropped keys.
+- `configuration`: validate, import, and safely upgrade versioned JSON settings.
 
 Prefer small, well-maintained crates. Choose sync vs async based on actual concurrency needs; do not add an async runtime solely for fashion. Bound all subprocess calls and HTTP requests. Avoid shell interpolation; execute validated argument vectors. Add tests around all OS boundaries using fake command runners.
 
@@ -318,7 +318,7 @@ Every code change must update the closest relevant documentation in the same com
 - `docs/DETECTION.md`: state model, evidence sources, confidence, limitations, and test fixtures.
 - `docs/DIAGNOSTICS.md`: checks, report schema, privacy/redaction, troubleshooting.
 - `docs/ARCHITECTURE.md`: modules, interfaces, data flow, concurrency, lifecycle.
-- `docs/MIGRATION.md`: Python-to-Rust conversion and rollback.
+- `docs/CONFIGURATION.md`: configuration format, compatibility, and rollback.
 - `docs/CHANGELOG.md`: user-visible and internal changes.
 - `docs/ROADMAP.md`: deferred work, rationale, dependencies, acceptance criteria.
 
