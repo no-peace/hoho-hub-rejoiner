@@ -1,4 +1,6 @@
 mod command;
+mod adb;
+mod device;
 mod config;
 mod control;
 mod doctor;
@@ -9,7 +11,7 @@ mod platform;
 mod ui;
 mod update;
 mod webhook;
-use crate::{config::AppConfig, paths::AppPaths};
+use crate::{config::AppConfig, device::{DeviceBackend, LocalBackend}, paths::AppPaths};
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 const VERSION: &str = env!("CARGO_PKG_VERSION");
