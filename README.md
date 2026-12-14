@@ -5,7 +5,7 @@ Hoho Rejoiner is an Android recovery tool for any Roblox experience. It has two 
 **Rust CLI version:** `0.1.0`  
 **Android APK version:** `0.6.0`  
 **CLI command:** `rejoiner`  
-**Runtime:** Android; Termux is required only for the CLI.
+**Runtime:** Android/Termux for the existing monitor; Windows currently provides preliminary MuMu instance-management commands only.
 
 Root is optional. The APK can use an explicitly enabled, verified root shell for force-stop. The Rust CLI does not request root during normal operation.
 
@@ -190,4 +190,4 @@ A successful host build does not replace physical-device testing of Android proc
 
 ## MuMu Player and ADB testing
 
-The Windows-hosted MuMu ADB investigation, reproducible commands, verified one-instance results, ARM64 build record, Termux smoke test, root-status caveats, and proposed multi-instance design are documented in [Device Testing Record and MuMu ADB Integration](docs/DEVICE-TESTING-AND-MUMU-ADB.md). Multi-instance MuMu control is a planned integration, not a feature of the current Termux CLI. Do not assume a fixed ADB serial or that Termux root is available.
+The Windows-hosted MuMu ADB investigation, reproducible commands, verified one-instance results, ARM64 build record, Termux smoke test, root-status caveats, and staged multi-instance design are documented in [Device Testing Record and MuMu ADB Integration](docs/DEVICE-TESTING-AND-MUMU-ADB.md). The Windows build now includes preliminary rejoiner mumu list/start/stop management commands, but it does not yet support Windows rejoiner start, automatic MuMu startup, ADB readiness, or per-instance Roblox monitoring. See [MuMu Windows Controller](docs/MUMU-WINDOWS-CONTROLLER.md). Do not assume a fixed ADB serial or that Termux root is available.
