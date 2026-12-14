@@ -95,6 +95,13 @@ APP_VERSION="$("$APP_BIN" --version | awk '{print $NF}')"
 printf '%s\n' "$APP_VERSION" > "$META_DIR/version"
 ok "Installed Hoho Rejoiner v$APP_VERSION at $APP_BIN"
 
+info "Preparing application directories and running initial diagnostics..."
+if "$APP_BIN" doctor; then
+    ok "Initial diagnostics completed."
+else
+    warn "Initial diagnostics could not complete. Run 'rejoiner doctor' after installation."
+fi
+
 alias_setup() {
     local shell_name rc_file alias_name candidate tmp check_file conflict type_result candidate_file
     shell_name="$(basename "${SHELL:-bash}")"
