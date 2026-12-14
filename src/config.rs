@@ -87,9 +87,10 @@ impl AppConfig {
             if !target.place_id.is_empty() && !target.place_id.bytes().all(|b| b.is_ascii_digit()) { bail!("{label}.place_id must contain digits only"); }
             if target.place_id.len() > 20 { bail!("{label}.place_id is too long"); }
             if target.access_code.len() > 256 || target.access_code.chars().any(char::is_control) { bail!("{label}.access_code is invalid"); }
-            if !target.job_id.is_empty() && (target.place_id.is_empty() || !target.job_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')) {
+            if !target.job_id.is_empty() && (target.job_id.len() > 128 || target.place_id.is_empty() || !target.job_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')) {
                 bail!("{label}.job_id requires a Place ID and may contain only letters, digits, '-' or '_'");
             }
+            if target.private_link.len() > 4096 { bail!("{label}.private_link is too long"); }
             if !target.private_link.is_empty() && !valid_roblox_link(&target.private_link) { bail!("{label}.private_link must be an HTTPS Roblox URL or supported roblox:// URL"); }
             if target.enabled && target.place_id.is_empty() && target.private_link.is_empty() { bail!("{label} needs a Place ID or private/share link"); }
         }
@@ -115,6 +116,9 @@ fn valid_discord_webhook(value: &str) -> bool {
         && !value.contains('@') && !value.chars().any(char::is_whitespace)
 }
 fn valid_roblox_link(value: &str) -> bool {
+    if value.len() > 4096 || value.chars().any(|character| character.is_whitespace() || character.is_control()) {
+        return false;
+    }
     if let Some(payload) = value.strip_prefix("roblox://") {
         let query = payload.strip_prefix("experiences/start?").unwrap_or(payload);
         let allowed = ["placeId", "accessCode", "gameInstanceId", "linkCode", "userId", "launchData"];
