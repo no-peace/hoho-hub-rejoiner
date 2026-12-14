@@ -7,10 +7,10 @@ This document tracks the Rust Termux CLI. The Android APK remains a separate com
 - [x] Rust CLI and `rejoiner` executable.
 - [x] Versioned multi-target configuration and guided setup.
 - [x] Strict validation for package IDs, Place IDs, Roblox links, webhook URLs, and recovery settings.
-- [x] Termux/device diagnostics with timestamped reports.
+- [x] Termux/device diagnostics, installed-package discovery, optional explicit root checks, and timestamped reports.
 - [x] Android package discovery and process inspection.
 - [x] Foreground monitoring with absence hysteresis, launch verification, cooldowns, and exponential backoff.
-- [x] Authenticated cross-session stop and Ctrl+C shutdown.
+- [x] Authenticated single-instance control, cross-session stop, and Ctrl+C shutdown.
 - [x] Cold-start-only launch counter.
 - [x] Discord webhook notifications with bounded retries, rate limiting, and duplicate suppression.
 - [x] Safe configuration import from supported existing checkout locations.
