@@ -84,3 +84,18 @@ When a configuration already exists, setup offers:
 - Preserve the distinction between process presence and actual session health; do not add claims of successful joining without observable evidence.
 
 Do not add CI or trigger GitHub Actions for this work. Record local and physical-device verification separately.
+
+## MuMu instance setup is separate from game-profile setup
+
+The existing `rejoiner setup` wizard creates Roblox game profiles for one Android/Termux runtime. A profile identifies a game destination and package; it does not select a MuMu emulator instance. Saving two game profiles does not create two emulator sessions, and `rejoiner start --all` is not multi-instance MuMu control.
+
+For the planned Windows controller, setup will need a separate instance-assignment step:
+
+1. Query MuMu's management CLI for all registered instances.
+2. Show each instance's MuMu VM index, display name, running state, and currently reported ADB host/port.
+3. Connect to the selected ADB endpoint and verify that it responds.
+4. Optionally request ADB root only after explicit user choice, then verify the resulting identity.
+5. Assign a saved Roblox game profile to that MuMu instance.
+6. Save the association using a MuMu instance identity verified to remain stable; refresh its ADB port dynamically on each launch.
+
+This workflow is planned, not implemented. MuMu's Copy Info option may duplicate Android identifiers across instances, so setup must not rely on IMEI as an instance key. The latest two-instance test established distinct reported ADB ports and independent ADB root, but did not establish port stability after restart or Roblox process isolation.
