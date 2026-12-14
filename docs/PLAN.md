@@ -1,59 +1,63 @@
 # Engineering plan
 
-This plan describes the supported Android runtimes and current engineering priorities.
+This document tracks both supported Android components. The Android APK and Rust/Termux CLI remain separate programs with separate detection capabilities.
 
-## Python 0.6.0 hardening
+## Current implementation
 
-- Strict configuration validation without mutating input.
-- Atomic config and status writes.
-- Validated package identifiers, Roblox links, webhook URLs, and bounded numeric settings.
-- Conservative process-level detection with truthful state labels.
-- Sequential recovery scheduler, hysteresis, loading wait, cooldown, and exponential backoff.
-- Root command execution with bounded timeouts.
-- Single-instance file lock and PID identity checks.
-- Pinned Git commit downloads, staged installation, bounded download size, and rollback on replacement failure.
-- Discord webhook rate-limit handling, bounded deduplication, mention suppression, and local diagnostics.
-- Manual regression tests; no CI workflow is configured.
-- Platform-aware capability reporting; desktop OS runs are rejected rather than misreported as Android.
+- [x] Rust CLI and `rejoiner` executable.
+- [x] Versioned multi-target configuration and guided setup.
+- [x] Strict validation for package IDs, Place IDs, Roblox links, webhook URLs, and recovery settings.
+- [x] Termux/device diagnostics, installed-package discovery, optional explicit root checks, and timestamped reports.
+- [x] Android package discovery and process inspection.
+- [x] Foreground monitoring with absence hysteresis, launch verification, cooldowns, and exponential backoff.
+- [x] Authenticated single-instance control, cross-session stop, and Ctrl+C shutdown.
+- [x] Cold-start-only launch counter.
+- [x] Discord webhook notifications with bounded retries, rate limiting, and duplicate suppression.
+- [x] Safe configuration import from supported existing checkout locations.
+- [x] Target list/add/remove/enable/disable commands with secret-safe prompts and confirmation for removal.
+- [x] Manual launch test, log viewer, read-only update check, restart command, and redacted configuration display.
+- [x] Termux installer/uninstaller with rollback-aware binary replacement and optional aliases.
+- [x] Owner-only configuration, status, report, and log storage.
+- [x] Rust unit tests for configuration, command execution, launch URI handling, launch accounting, notifications, and semantic-version ordering.
 
-## Android APK improvements in this branch
+## Android APK implementation
 
-- Replace hand-written `su` process handling with libsu 6.0.0; use RootBeer 0.1.2 only for heuristic device root indicators.
-- Root shell creation and execution are asynchronous and configured with a 20-second shell verification timeout.
-- Root access is optional and checked only when the user requests it; an explicit retry refreshes the cached shell after an earlier denial.
-- Remove shell interpolation of arbitrary package values; validate package names before force-stop.
-- Move root work off the UI thread using Kotlin coroutines.
-- Add explicit Start monitoring / Stop monitoring state, disabled by default for a new install.
-- Add beginner-oriented setup labels and clearer root/accessibility status.
-- Validate package name, Place ID, Roblox URL and Discord webhook before saving.
-- Move accessibility tree traversal off the service callback, cap traversal work, and handle stale node exceptions.
-- Disable Android backup and cleartext traffic; remove broad package visibility.
-- Add documentation listing free required/optional apps and source-specific install notes.
+- [x] AccessibilityService-based detection for selected disconnect/error text.
+- [x] Bounded accessibility-tree traversal, stale-node handling, and reconnect-control matching.
+- [x] Repeated matching-event threshold and recovery cooldown.
+- [x] Automatic deep-link fallback when a supported reconnect control is unavailable.
+- [x] Explicit in-app Start monitoring / Stop monitoring controls.
+- [x] Strict Android package, Place ID, Roblox link, and Discord webhook validation.
+- [x] Optional libsu root shell with explicit user initiation, timeout, and package-validated force-stop.
+- [x] RootBeer heuristic indicators kept separate from libsu's app-granted root-shell check.
+- [x] Background execution for root operations and accessibility-tree scans.
+- [x] Backup disabled, cleartext traffic disabled, and package visibility narrowed.
 
-## Known limitations
+## Remaining engineering work
 
-- APK detection depends on Roblox exposing relevant text and controls through Accessibility.
-- APK supports one configured Android package; Python supports a sequential list.
-- Neither implementation can guarantee a successful Roblox server join.
-- Python non-root mode no longer sends a HOME key event; it cannot force-stop another app without elevated privileges.
-- OEM battery management and Android background execution restrictions vary.
-- Windows/macOS/desktop Linux can build the APK with Android Studio but are not supported runtime targets.
-- Shizuku is not integrated. RootBeer is integrated only as a heuristic indicator; libsu remains authoritative for app-granted root shell access.
-- No physical-device matrix, Android build, CI run, or GitHub Actions workflow has been run for this branch.
+1. **Android verification:** build the APK and test Accessibility enable/disable, service restart, root grant/denial/revocation, disconnect detection, reconnect clicks, and launch fallback on supported Android versions and OEMs.
+2. **CLI verification:** generate and commit Cargo.lock, then run formatting, check, clippy, unit tests, and shell syntax checks with a local toolchain. Do not use CI.
+3. **Termux lifecycle:** validate clean install, upgrade, interrupted build rollback, alias changes, stop/restart, and uninstall on physical Termux devices.
+4. **Detection coverage:** expand and tune phrase/control matching only from observed Roblox accessibility trees; do not claim support for UI that is not exposed to Accessibility.
+5. **Release engineering:** provide reproducible APK build instructions and publish signed release artifacts only after device verification.
 
-## Next priorities
+## Detection contract
 
-1. Build and install the APK on Android 7, 10/11, 12/13, and 14+ devices.
-2. Test root permission grant, denial, revocation, and retry using common root managers.
-3. Test non-root mode and verify no UI hangs during root checks, recovery, or webhook failures.
-4. Validate accessibility reconnect detection against multiple Roblox experiences and OEM skins.
-5. Add Android unit/instrumentation tests for configuration, root-state UI, and recovery de-duplication.
-6. Consider Shizuku only if a real use case and a safe permission model justify its additional setup burden.
-7. Keep Python/Termux recovery limitations explicit; do not claim process presence proves connectivity.
+Process presence is not session health. The monitor must not claim that Roblox is connected merely because its process exists. It must not claim a server join merely because Android accepted a launch intent.
 
-## Release requirements
+The Launches counter increments only when:
+1. The target package is confirmed absent immediately before a Rejoiner launch request.
+2. Android accepts that request.
+3. The new process is subsequently observed.
 
-- Run manual Python regression tests when explicitly requested.
-- Build and smoke-test APK locally on supported Android versions before calling it stable.
-- README, Android README, example config, VERSION, changelog, and APK version must agree.
-- No CI or GitHub Actions unless the user explicitly authorizes reversing that instruction.
+No synthetic gameplay input is sent.
+
+## Project constraints
+
+- The product supports configurable Roblox experiences; it is not tied to a specific game.
+- The Termux command is `rejoiner` and must work from any directory after installation.
+- Foreground operation is the default; Ctrl+C is the normal stop action.
+- `rejoiner stop` works from a second Termux session through an authenticated local channel.
+- Do not edit shell startup files without explicit user opt-in.
+- Do not add or trigger CI/GitHub Actions.
+- Update documentation and changelog alongside behavior changes.
