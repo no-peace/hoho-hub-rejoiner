@@ -105,6 +105,10 @@ fn prepare_socket_path(path: &std::path::Path) -> Result<()> {
     }
 }
 
+pub fn is_monitor_active(paths: &AppPaths) -> bool {
+    UnixStream::connect(paths.runtime_dir.join("control.sock")).is_ok()
+}
+
 pub fn request_stop(paths: &AppPaths) -> Result<()> {
     let socket_path = paths.runtime_dir.join("control.sock");
     let token_path = paths.runtime_dir.join("control.token");
