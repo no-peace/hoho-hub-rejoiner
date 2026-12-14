@@ -40,7 +40,7 @@ This document tracks both supported Android components. The Android APK and Rust
 ## Remaining engineering work
 
 1. **Android verification:** build the APK and test Accessibility enable/disable, service restart, root grant/denial/revocation, disconnect detection, reconnect clicks, and launch fallback on supported Android versions and OEMs.
-2. **CLI verification:** generate and commit Cargo.lock, then run formatting, check, clippy, unit tests, and shell syntax checks with a local toolchain. Run the added unit tests and add Termux/device tests for interactive selection, public URL normalization, private-link redaction, launch dispatch, and direct/all selection. Do not use CI.
+2. **CLI verification:** generate and commit Cargo.lock, then run `cargo fmt --check`, `cargo check --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`, unit tests, and shell syntax checks with a local toolchain. Run the added unit tests and add Termux/device tests for interactive selection, public URL normalization, private-link redaction, launch dispatch, and direct/all selection. Do not use CI.
 3. **Termux lifecycle:** validate clean install, upgrade, interrupted build rollback, alias changes, stop/restart, and uninstall on physical Termux devices.
 4. **Detection coverage:** expand and tune phrase/control matching only from observed Roblox accessibility trees; do not claim support for UI that is not exposed to Accessibility.
 5. **Release engineering:** provide reproducible APK build instructions and publish signed release artifacts only after device verification.
