@@ -47,7 +47,8 @@ pub fn run(config: AppConfig, paths: &AppPaths) -> Result<()> {
     println!("  Detection  Android process state (not session/UI state)");
     println!();
 
-    let mut last_status = Instant::now();\n    let mut last_dashboard = String::new();
+    let mut last_status = Instant::now();
+    let mut last_dashboard = String::new();
     while running.load(Ordering::SeqCst) {
         let now = Instant::now();
         for runtime in &mut targets {
