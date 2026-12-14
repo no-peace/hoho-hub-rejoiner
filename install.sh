@@ -8,7 +8,7 @@ if [[ -z "$PREFIX" || "$PREFIX" != *com.termux* ]]; then
 fi
 
 REPO_URL="https://github.com/no-peace/hoho-hub-rejoiner.git"
-REF="${HOHO_REJOINER_REF:-rust-termux-rewrite}"
+REF="${HOHO_REJOINER_REF:-main}"
 APP_BIN="$PREFIX/bin/rejoiner"
 META_DIR="$PREFIX/share/hoho-rejoiner"
 START_MARKER='# >>> hoho-rejoiner aliases >>>'
@@ -52,7 +52,7 @@ FREE_KB="$(df -Pk "$HOME" | awk 'END {print $(NF-2)}')"
 [[ "$FREE_KB" =~ ^[0-9]+$ ]] || fail "Could not determine available storage."
 (( FREE_KB >= 700 * 1024 )) || fail "At least 700 MB of free storage is recommended; found $((FREE_KB / 1024)) MB."
 
-printf '\nHoho Rejoiner installer · v0.1.0\n'
+printf '\nHoho Rejoiner installer\n'
 printf 'Source: %s (ref: %s)\n' "$REPO_URL" "$REF"
 printf 'Install: %s\n' "$APP_BIN"
 printf 'Build requirements: rust, git, clang, make\n\n'
@@ -90,8 +90,9 @@ fi
 mv -f "$NEW_BIN" "$APP_BIN"
 NEW_BIN=""
 printf '%s\n' "$REF" > "$META_DIR/source-ref"
-printf '%s\n' "0.1.0" > "$META_DIR/version"
-ok "Installed Hoho Rejoiner v0.1.0 at $APP_BIN"
+APP_VERSION="$("$APP_BIN" --version | awk '{print $NF}')"
+printf '%s\n' "$APP_VERSION" > "$META_DIR/version"
+ok "Installed Hoho Rejoiner v$APP_VERSION at $APP_BIN"
 
 alias_setup() {
     local shell_name rc_file alias_name candidate tmp check_file conflict type_result candidate_file
