@@ -21,6 +21,13 @@ struct Cli {
     #[arg(long, global = true)] no_color: bool,
 }
 #[derive(Debug, Subcommand)]
+enum ConfigCommands {
+    /// Show effective settings while redacting all private values.
+    Show,
+    /// Validate the saved configuration.
+    Validate,
+}
+#[derive(Debug, Subcommand)]
 enum TargetCommands {
     /// List configured targets without displaying private values.
     List,
@@ -41,12 +48,16 @@ enum Commands {
     Setup,
     /// Validate the saved configuration.
     Validate,
+    /// Inspect or validate configuration without exposing secrets.
+    Config { #[command(subcommand)] command: ConfigCommands },
     /// Show the current monitor state and configured targets.
     Status { /// Print stable machine-readable JSON.
         #[arg(long)] json: bool
     },
     /// Start foreground monitoring. Press Ctrl+C to stop.
     Start,
+    /// Stop the active monitor and start it again in the foreground.
+    Restart,
     /// Request a graceful stop from another Termux session.
     Stop,
     /// Send one manual launch request for a configured target (does not count as a monitor launch).
@@ -59,6 +70,8 @@ enum Commands {
     Target { #[command(subcommand)] command: TargetCommands },
     /// Print application and configuration paths.
     Paths,
+    /// Print the installed product version.
+    Version,
 }
 fn main() {
     if let Err(error) = run() { ui::error(&format!("{error:#}")); std::process::exit(1); }
@@ -70,21 +83,14 @@ fn run() -> Result<()> {
     match cli.command.unwrap_or(Commands::Status { json: false }) {
         Commands::Doctor => doctor::run(&paths),
         Commands::Setup => config::run_setup(&paths),
-        Commands::Validate => {
-            let config = AppConfig::load(&paths.config_file)?;
-            config.validate()?;
-            ui::success(&format!("Configuration is valid ({} target(s)).", config.targets.len()));
-            Ok(())
+        Commands::Validate => validate_config(&paths),
+        Commands::Config { command } => match command {
+            ConfigCommands::Validate => validate_config(&paths),
+            ConfigCommands::Show => show_config(&paths),
         }
         Commands::Status { json } => show_status(&paths, json),
-        Commands::Start => {
-            if !platform::is_termux() {
-                anyhow::bail!("Hoho Rejoiner must be started inside Termux on Android. Run rejoiner doctor for diagnostics.");
-            }
-            let config = AppConfig::load(&paths.config_file)?;
-            config.validate()?;
-            monitor::run(config, &paths)
-        }
+        Commands::Start => start_monitor(&paths),
+        Commands::Restart => restart_monitor(&paths),
         Commands::Stop => {
             control::request_stop(&paths)?;
             ui::success("Stop request accepted. The monitor is shutting down.");
@@ -94,6 +100,7 @@ fn run() -> Result<()> {
         Commands::Logs { lines } => show_logs(&paths, lines),
         Commands::Update => update::run(),
         Commands::Target { command } => manage_target(&paths, command),
+        Commands::Version => { println!("Hoho Rejoiner v{}", VERSION); Ok(()) },
         Commands::Paths => {
             println!("Config   : {}", paths.config_file.display());
             println!("Data     : {}", paths.data_dir.display());
@@ -228,4 +235,58 @@ fn set_target_enabled(paths: &AppPaths, name: &str, enabled: bool) -> Result<()>
     config.save(&paths.config_file)?;
     ui::success(&format!("Target '{}' {}.", label, if enabled { "enabled" } else { "disabled" }));
     Ok(())
+}
+
+fn validate_config(paths: &AppPaths) -> Result<()> {
+    let config = AppConfig::load(&paths.config_file)?;
+    config.validate()?;
+    ui::success(&format!("Configuration is valid ({} target(s)).", config.targets.len()));
+    Ok(())
+}
+
+fn show_config(paths: &AppPaths) -> Result<()> {
+    let config = AppConfig::load(&paths.config_file)?;
+    println!("Hoho Rejoiner configuration (private values redacted)");
+    println!("Schema version             {}", config.schema_version);
+    println!("Detection strictness       {}", config.global.strictness);
+    println!("Healthy polling            {:.2}s", config.global.healthy_poll_seconds);
+    println!("Suspect polling            {:.2}s", config.global.suspect_poll_seconds);
+    println!("Launch verification        {}s", config.global.loading_timeout_seconds);
+    println!("Recovery cooldown          {}s", config.global.recovery_cooldown_seconds);
+    println!("Maximum backoff            {}s", config.global.max_backoff_seconds);
+    println!("Maximum consecutive fails  {}", config.global.max_consecutive_failures);
+    println!("Backoff multiplier         {:.2}", config.global.backoff_multiplier);
+    println!("Discord notifications      {}", if config.global.webhook_url.is_empty() { "disabled" } else { "configured" });
+    println!("Targets                    {}", config.targets.len());
+    for target in config.targets {
+        println!("  - {} · {} · {}", target.name, target.package, if target.enabled { "enabled" } else { "disabled" });
+    }
+    Ok(())
+}
+
+fn start_monitor(paths: &AppPaths) -> Result<()> {
+    if !platform::is_termux() {
+        anyhow::bail!("Hoho Rejoiner must be started inside Termux on Android. Run rejoiner doctor for diagnostics.");
+    }
+    let config = AppConfig::load(&paths.config_file)?;
+    config.validate()?;
+    monitor::run(config, paths)
+}
+
+fn restart_monitor(paths: &AppPaths) -> Result<()> {
+    if !platform::is_termux() {
+        anyhow::bail!("Hoho Rejoiner must be restarted inside Termux on Android.");
+    }
+    let socket = paths.runtime_dir.join("control.sock");
+    if socket.exists() {
+        control::request_stop(paths)?;
+        for _ in 0..50 {
+            if !socket.exists() { break; }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        if socket.exists() {
+            anyhow::bail!("The active monitor did not stop within five seconds. Use Ctrl+C in its session and retry.");
+        }
+    }
+    start_monitor(paths)
 }
