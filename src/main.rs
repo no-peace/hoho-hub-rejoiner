@@ -11,7 +11,11 @@ mod platform;
 mod ui;
 mod update;
 mod webhook;
-use crate::{config::AppConfig, device::{DeviceBackend, LocalBackend}, paths::AppPaths};
+use crate::{
+    config::AppConfig,
+    device::{DeviceBackend, LocalBackend},
+    paths::AppPaths,
+};
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -159,8 +163,15 @@ fn run() -> Result<()> {
         Commands::Adb { command } => match command {
             AdbCommands::List => {
                 let devices = adb::AdbBackend::list_devices()?;
-                if devices.is_empty() { println!("No ADB devices found. Connect a device or run rejoiner adb connect HOST:PORT."); }
-                for device in devices { println!("{:<28} {:<14} {}", device.serial, device.state, device.details); }
+                if devices.is_empty() {
+                    println!("No ADB devices found. Connect a device or run rejoiner adb connect HOST:PORT.");
+                }
+                for device in devices {
+                    println!(
+                        "{:<28} {:<14} {}",
+                        device.serial, device.state, device.details
+                    );
+                }
                 Ok(())
             }
             AdbCommands::Connect { endpoint } => adb::AdbBackend::connect(&endpoint),
@@ -301,17 +312,29 @@ fn test_target(paths: &AppPaths, query: &str) -> Result<()> {
     let config = AppConfig::load(&paths.config_file)?;
     let target_index = find_target_index(&config, query)?;
     let target = &config.targets[target_index];
-    if !target.enabled { anyhow::bail!("Profile '{}' is disabled. Enable it in your configuration first.", target.name); }
+    if !target.enabled {
+        anyhow::bail!(
+            "Profile '{}' is disabled. Enable it in your configuration first.",
+            target.name
+        );
+    }
     let backend: Box<dyn DeviceBackend> = if let Some(serial) = &target.adb_serial {
         Box::new(adb::AdbBackend::new(serial.clone())?)
     } else if platform::is_termux() {
         Box::new(LocalBackend)
     } else {
-        anyhow::bail!("No local Android runtime is available. Assign an ADB serial with rejoiner target device PROFILE SERIAL.");
+        anyhow::bail!(
+            "No local Android runtime is available. Assign an ADB serial with rejoiner target device PROFILE SERIAL."
+        );
     };
-    if !backend.is_package_installed(&target.package)? { anyhow::bail!("The configured Android package is not installed on the selected device."); }
+    if !backend.is_package_installed(&target.package)? {
+        anyhow::bail!("The configured Android package is not installed on the selected device.");
+    }
     backend.launch(target)?;
-    ui::success(&format!("Android accepted the launch request for '{}'. This does not confirm a server join and is not counted by the monitor.", target.name));
+    ui::success(&format!(
+        "Android accepted the launch request for '{}'. This does not confirm a server join and is not counted by the monitor.",
+        target.name
+    ));
     Ok(())
 }
 fn show_logs(paths: &AppPaths, requested_lines: usize) -> Result<()> {
@@ -398,7 +421,9 @@ fn manage_target(paths: &AppPaths, command: TargetCommands) -> Result<()> {
         }
         TargetCommands::Enable { name } => set_target_enabled(paths, &name, true),
         TargetCommands::Disable { name } => set_target_enabled(paths, &name, false),
-        TargetCommands::Device { name, serial } => set_target_device(paths, &name, serial.as_deref()),
+        TargetCommands::Device { name, serial } => {
+            set_target_device(paths, &name, serial.as_deref())
+        },
     }
 }
 
@@ -465,7 +490,11 @@ fn set_target_enabled(paths: &AppPaths, name: &str, enabled: bool) -> Result<()>
 }
 
 fn set_target_device(paths: &AppPaths, name: &str, serial: Option<&str>) -> Result<()> {
-    if serial.is_some_and(|value| value.is_empty() || value.len() > 256 || value.chars().any(|c| c.is_whitespace() || c.is_control())) {
+    if serial.is_some_and(|value| {
+        value.is_empty()
+            || value.len() > 256
+            || value.chars().any(|c| c.is_whitespace() || c.is_control())
+    }) {
         anyhow::bail!("ADB serial is invalid.");
     }
     let mut config = AppConfig::load(&paths.config_file)?;
@@ -552,23 +581,42 @@ fn start_monitor(paths: &AppPaths, requested_target: Option<&str>, all: bool) ->
     config.validate()?;
     let selected = if let Some(query) = requested_target {
         let target = &config.targets[find_target_index(&config, query)?];
-        if !target.enabled { anyhow::bail!("Profile '{}' is disabled. Enable it with target enable.", target.name); }
+        if !target.enabled {
+            anyhow::bail!(
+                "Profile '{}' is disabled. Enable it with target enable.",
+                target.name
+            );
+        }
         Some(target.clone())
     } else if all {
         validate_all_profiles(&config)?;
-        if config.targets.iter().any(|target| target.adb_serial.is_some()) { anyhow::bail!("start --all currently supports local Termux mode only. Start an ADB-assigned profile individually with --target."); }
+        if config.targets.iter().any(|target| target.adb_serial.is_some()) {
+            anyhow::bail!(
+                "start --all currently supports local Termux mode only. Start an ADB-assigned profile individually with --target."
+            );
+        }
         None
     } else {
-        match select_profile(&config)? { Some(target) => Some(target), None => return Ok(()) }
+        match select_profile(&config)? {
+            Some(target) => Some(target),
+            None => return Ok(()),
+        }
     };
-    let backend: Box<dyn DeviceBackend> = if let Some(serial) = selected.as_ref().and_then(|target| target.adb_serial.clone()) {
+    let backend: Box<dyn DeviceBackend> = if let Some(serial) = selected
+        .as_ref()
+        .and_then(|target| target.adb_serial.clone())
+    {
         Box::new(adb::AdbBackend::new(serial)?)
     } else if platform::is_termux() {
         Box::new(LocalBackend)
     } else {
-        anyhow::bail!("Host monitoring requires an ADB serial on the selected profile. Run rejoiner adb list, then rejoiner target device PROFILE SERIAL.");
+        anyhow::bail!(
+            "Host monitoring requires an ADB serial on the selected profile. Run rejoiner adb list, then rejoiner target device PROFILE SERIAL."
+        );
     };
-    if let Some(target) = &selected { config.targets = vec![target.clone()]; }
+    if let Some(target) = &selected {
+        config.targets = vec![target.clone()];
+    }
     monitor::run(config, paths, selected, backend.as_ref())
 }
 fn select_profile(config: &AppConfig) -> Result<Option<crate::config::TargetConfig>> {
