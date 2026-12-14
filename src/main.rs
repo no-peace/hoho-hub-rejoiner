@@ -192,11 +192,14 @@ fn test_target(paths: &AppPaths, query: &str) -> Result<()> {
 
 fn show_logs(paths: &AppPaths, requested_lines: usize) -> Result<()> {
     let path = paths.log_dir.join("rejoiner.log");
-    if !path.exists() {
+    let backup = paths.log_dir.join("rejoiner.log.1");
+    if !path.exists() && !backup.exists() {
         ui::info("No monitor log has been written yet.");
         return Ok(());
     }
-    let content = std::fs::read_to_string(&path)?;
+    let mut content = String::new();
+    if backup.exists() { content.push_str(&std::fs::read_to_string(&backup)?); }
+    if path.exists() { content.push_str(&std::fs::read_to_string(&path)?); }
     let lines: Vec<&str> = content.lines().collect();
     let count = requested_lines.clamp(1, 5000);
     for line in lines.iter().rev().take(count).collect::<Vec<_>>().into_iter().rev() {
