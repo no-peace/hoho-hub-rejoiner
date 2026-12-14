@@ -257,6 +257,16 @@ fn manage_target(paths: &AppPaths, command: TargetCommands) -> Result<()> {
     }
 }
 
+fn validate_all_profiles(config: &AppConfig) -> Result<()> {
+    let mut packages = std::collections::HashSet::new();
+    for target in config.targets.iter().filter(|target| target.enabled) {
+        if !packages.insert(target.package.to_ascii_lowercase()) {
+            anyhow::bail!("'rejoiner start --all' cannot monitor multiple profiles that use the same Roblox app package. Choose one profile with 'rejoiner start' or 'rejoiner start --target NAME'.");
+        }
+    }
+    Ok(())
+}
+
 fn find_target_index(config: &AppConfig, query: &str) -> Result<usize> {
     if let Some(index) = config.targets.iter().position(|target| target.name.eq_ignore_ascii_case(query)) {
         return Ok(index);
@@ -333,12 +343,7 @@ fn start_monitor(paths: &AppPaths, requested_target: Option<&str>, all: bool) ->
         }
         Some(target.clone())
     } else if all {
-        let mut packages = std::collections::HashSet::new();
-        for target in config.targets.iter().filter(|target| target.enabled) {
-            if !packages.insert(target.package.to_ascii_lowercase()) {
-                anyhow::bail!("'rejoiner start --all' cannot monitor multiple profiles that use the same Roblox app package. Choose one profile with 'rejoiner start' or 'rejoiner start --target NAME'.");
-            }
-        }
+        validate_all_profiles(&config)?;
         None
     } else {
         match select_profile(&config)? {
@@ -442,4 +447,56 @@ fn format_uptime(seconds: u64) -> String {
     let minutes = (seconds % 3600) / 60;
     let remaining = seconds % 60;
     format!("{hours:02}h {minutes:02}m {remaining:02}s")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::TargetConfig;
+
+    fn profiles() -> AppConfig {
+        AppConfig {
+            targets: vec![
+                TargetConfig {
+                    name: "Public".into(),
+                    package: "com.roblox.client".into(),
+                    place_id: "123".into(),
+                    ..TargetConfig::default()
+                },
+                TargetConfig {
+                    name: "Private".into(),
+                    package: "com.roblox.client".into(),
+                    private_link: "https://www.roblox.com/share?code=secret".into(),
+                    ..TargetConfig::default()
+                },
+            ],
+            ..AppConfig::default()
+        }
+    }
+
+    #[test]
+    fn profile_name_resolves_when_multiple_profiles_share_a_package() {
+        let config = profiles();
+        assert_eq!(find_target_index(&config, "Private").unwrap(), 1);
+    }
+
+    #[test]
+    fn package_lookup_is_rejected_when_ambiguous() {
+        let config = profiles();
+        assert!(find_target_index(&config, "com.roblox.client")
+            .unwrap_err().to_string().contains("More than one saved profile"));
+    }
+
+    #[test]
+    fn all_mode_rejects_duplicate_enabled_packages() {
+        let config = profiles();
+        assert!(validate_all_profiles(&config).is_err());
+    }
+
+    #[test]
+    fn all_mode_accepts_distinct_enabled_packages() {
+        let mut config = profiles();
+        config.targets[1].package = "com.roblox.alternate".into();
+        assert!(validate_all_profiles(&config).is_ok());
+    }
 }
