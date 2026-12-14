@@ -65,6 +65,8 @@ Configuration writes are validated, staged, synced, and atomically renamed. The 
 
 ## 4. Runtime behavior
 
+The CLI does not request root access. Recovery uses non-root package-scoped Android launch intents; root force-stop is not currently implemented.
+
 - Process inspection uses `pidof` and falls back to `ps -A`.
 - Package installation is checked through Android's package manager.
 - Process absence must persist for the configured strictness threshold before a launch is requested.
@@ -132,6 +134,7 @@ Before automatic UI recovery is enabled, the bridge must:
 - Be tested against real Roblox UI on supported Android versions and OEMs.
 
 Other remaining work:
+- Consider optional root force-stop only after a verified screen-level recovery trigger exists. It must require explicit opt-in and must never request root permission automatically.
 - Add target-specific add/remove/enable/disable commands.
 - Expand permission and background restriction diagnostics.
 - Generate Cargo.lock and complete local formatting/build/lint/test checks.
