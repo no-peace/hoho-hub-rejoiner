@@ -126,13 +126,13 @@ pub fn parse_adb_endpoints(output: &str) -> Vec<String> {
     for line in output.lines() {
         let lower = line.to_ascii_lowercase();
         if let Some((_, value)) = line.split_once(':') {
-            let key = lower.split(':').next().unwrap_or("").trim().trim_matches(|character| character == '"' || character == '\\'' || character == '{');
-            let value = value.trim().trim_matches(|character| character == '"' || character == '\\'' || character == ',' || character == '}').trim();
+            let key = lower.split(':').next().unwrap_or("").trim().trim_matches(|character| character == '"' || character == '{');
+            let value = value.trim().trim_matches(|character| character == '"' || character == ',' || character == '}').trim();
             if key.contains("adb") && key.contains("host") { host = Some(value.to_owned()); }
             if key.contains("adb") && key.contains("port") { port = Some(value.to_owned()); }
         }
         for token in line.split_whitespace() {
-            let candidate = token.trim_matches(|character| matches!(character, '"' | '\\'' | ',' | ';' | '(' | ')' | '[' | ']'));
+            let candidate = token.trim_matches(|character| matches!(character, '"' | ',' | ';' | '(' | ')' | '[' | ']'));
             if let Some((candidate_host, candidate_port)) = candidate.rsplit_once(':') {
                 if candidate_port.parse::<u16>().is_ok_and(|value| value > 0) && !candidate_host.is_empty() {
                     endpoints.push(format!("{candidate_host}:{candidate_port}"));
