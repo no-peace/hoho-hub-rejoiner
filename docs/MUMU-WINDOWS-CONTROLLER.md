@@ -46,7 +46,7 @@ rejoiner start --target "Profile name"
 - `start --target PROFILE` uses the saved ADB serial when present; otherwise it uses the local Termux backend. An ADB-assigned profile can run on a Windows host when its device is already online.
 - A selected serial is checked with `adb -s SERIAL get-state` before monitoring. All subsequent device shell commands include `-s SERIAL`.
 
-Root is not required for package detection, process detection, or VIEW-intent relaunch. The optional backend force-stop capability tries `adb -s SERIAL root` with a short timeout and verifies `id`; if root is unavailable it skips force-stop rather than failing normal recovery. The normal absence-based recovery path does not require force-stop.
+Root is not required for package detection, process detection, or VIEW-intent relaunch. The optional backend force-stop capability tries `adb -s SERIAL root` with a short timeout and verifies `id`; if root is unavailable it skips force-stop rather than failing normal recovery. The normal absence-based recovery path does not require force-stop. The optional force-stop hook is not currently invoked by the monitor; ordinary ADB recovery remains non-root.
 
 ## Planned `rejoiner start` flow on Windows
 
