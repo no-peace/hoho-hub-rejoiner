@@ -353,8 +353,8 @@ fn start_monitor(paths: &AppPaths, requested_target: Option<&str>, all: bool) ->
         }
     };
 
-    if let Some(target) = selected {
-        config.targets = vec![target];
+    if let Some(target) = &selected {
+        config.targets = vec![target.clone()];
     }
 
     monitor::run(config, paths, selected)
