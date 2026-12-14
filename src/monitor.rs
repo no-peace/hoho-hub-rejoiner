@@ -1,6 +1,6 @@
 use anyhow::{Context, Result};
 use serde::Serialize;
-use std::{fs, path::PathBuf, sync::{atomic::{AtomicBool, Ordering}, Arc}, thread, time::{Duration, Instant, SystemTime, UNIX_EPOCH}};
+use std::{env, fs, io::{self, IsTerminal, Write}, path::PathBuf, sync::{atomic::{AtomicBool, Ordering}, Arc}, thread, time::{Duration, Instant, SystemTime, UNIX_EPOCH}};
 use crate::{config::{AppConfig, TargetConfig}, paths::AppPaths, platform, ui};
 
 #[derive(Clone, Serialize)]
@@ -23,7 +23,11 @@ pub fn run(config: AppConfig, paths: &AppPaths) -> Result<()> {
     paths.ensure_directories()?;
     let running = Arc::new(AtomicBool::new(true));
     let signal_flag = Arc::clone(&running);
-    ctrlc::set_handler(move || { signal_flag.store(false, Ordering::SeqCst); })
+    let monitor_thread = thread::current();
+    ctrlc::set_handler(move || {
+        signal_flag.store(false, Ordering::SeqCst);
+        monitor_thread.unpark();
+    })
         .context("Could not install Ctrl+C handler")?;
     let mut targets: Vec<Runtime> = config.targets.into_iter().map(|target| {
         let enabled = target.enabled;
@@ -43,7 +47,7 @@ pub fn run(config: AppConfig, paths: &AppPaths) -> Result<()> {
     println!("  Detection  Android process state (not session/UI state)");
     println!();
 
-    let mut last_status = Instant::now();
+    let mut last_status = Instant::now();\n    let mut last_dashboard = String::new();
     while running.load(Ordering::SeqCst) {
         let now = Instant::now();
         for runtime in &mut targets {
@@ -122,14 +126,18 @@ pub fn run(config: AppConfig, paths: &AppPaths) -> Result<()> {
         }
 
         if last_status.elapsed() >= Duration::from_secs(1) {
-            print_status(&targets);
+            let dashboard = status_text(&targets);
+            if dashboard != last_dashboard {
+                render_status(&dashboard);
+                last_dashboard = dashboard;
+            }
             write_snapshot(&paths.data_dir.join("status.json"), &targets, true)?;
             last_status = Instant::now();
         }
         let interval = if targets.iter().any(|item| item.state.state == "suspect") {
             config.global.suspect_poll_seconds
         } else { config.global.healthy_poll_seconds };
-        thread::sleep(Duration::from_secs_f64(interval.clamp(0.2, 3600.0)));
+        thread::park_timeout(Duration::from_secs_f64(interval.clamp(0.2, 3600.0)));
     }
     write_snapshot(&paths.data_dir.join("status.json"), &targets, false)?;
     println!();
@@ -143,12 +151,24 @@ fn counted_launch_total(current: u64, was_closed_before_request: bool, request_a
     } else { current }
 }
 
-fn print_status(targets: &[Runtime]) {
+fn status_text(targets: &[Runtime]) -> String {
+    let mut lines = vec![format!("Hoho Rejoiner v{} · Live monitor", env!("CARGO_PKG_VERSION"))];
+    lines.push("────────────────────────────────────────────────────".into());
     for runtime in targets {
         let state = &runtime.state;
-        println!("  {:<18} {:<10} launches: {}", state.name, state.state, state.launches_started);
-        if !state.last_error.is_empty() { ui::warning(&format!("{}: {}", state.name, state.last_error)); }
+        lines.push(format!("  {:<18} {:<12} launches: {}", state.name, state.state, state.launches_started));
+        if !state.last_error.is_empty() { lines.push(format!("    ! {}", state.last_error)); }
     }
+    lines.push("────────────────────────────────────────────────────".into());
+    lines.push("Ctrl+C to stop".into());
+    lines.join("\n")
+}
+fn render_status(dashboard: &str) {
+    if io::stdout().is_terminal() && env::var_os("NO_COLOR").is_none() {
+        print!("\\x1b[2J\\x1b[H");
+    }
+    println!("{dashboard}");
+    let _ = io::stdout().flush();
 }
 fn write_snapshot(path: &PathBuf, targets: &[Runtime], running: bool) -> Result<()> {
     let total = targets.iter().map(|item| item.state.launches_started).sum();
