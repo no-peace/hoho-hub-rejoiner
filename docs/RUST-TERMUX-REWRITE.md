@@ -21,7 +21,7 @@ Priorities, in order:
 6. Keep resource usage low and avoid needless process creation or screen polling.
 7. Preserve user configuration and provide safe, reversible upgrades.
 
-Anti-AFK is explicitly out of scope. Remove it from the Rust design, wizard, configuration, status, documentation, and migration output. Do not send synthetic gameplay input.
+Do not send synthetic gameplay input.
 
 ## 2. Command interface and shell setup
 
@@ -174,7 +174,7 @@ Validate supported Roblox URL schemes/hosts and parse known launch parameters. D
 - Optional update checks, disabled or conservative by default; never block monitoring on an update check.
 
 ### Removed features
-Anti-AFK must not exist in the Rust code or effective configuration. Migration should discard the legacy anti-AFK option and explain that it was intentionally removed.
+
 
 ## 6. Disconnect and kick-screen detection — critical research track
 
