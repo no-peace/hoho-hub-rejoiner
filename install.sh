@@ -58,7 +58,7 @@ printf 'Install: %s\n' "$APP_BIN"
 printf 'Build requirements: rust, git, clang, make\n\n'
 confirm "Install or upgrade Hoho Rejoiner?" || { info "Cancelled; no changes made."; exit 0; }
 
-if ! command -v rustc >/dev/null 2>&1 || ! command -v cargo >/dev/null 2>&1 || ! command -v git >/dev/null 2>&1 || ! command -v clang >/dev/null 2>&1; then
+if ! command -v rustc >/dev/null 2>&1 || ! command -v cargo >/dev/null 2>&1 || ! command -v git >/dev/null 2>&1 || ! command -v clang >/dev/null 2>&1 || ! command -v make >/dev/null 2>&1; then
     info "Installing required Termux packages..."
     pkg update
     pkg install -y rust git clang make
@@ -67,6 +67,7 @@ command -v cargo >/dev/null 2>&1 || fail "Cargo is still unavailable after packa
 command -v rustc >/dev/null 2>&1 || fail "The Rust compiler is still unavailable after package installation."
 command -v git >/dev/null 2>&1 || fail "Git is still unavailable after package installation."
 command -v clang >/dev/null 2>&1 || fail "Clang is still unavailable after package installation."
+command -v make >/dev/null 2>&1 || fail "Make is still unavailable after package installation."
 
 info "Fetching a clean source snapshot..."
 git clone --depth 1 --branch "$REF" "$REPO_URL" "$STAGE/source" >/dev/null
