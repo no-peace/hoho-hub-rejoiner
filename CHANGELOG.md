@@ -13,7 +13,7 @@ This project follows Semantic Versioning. The 0.x series is under active develop
 - Added destination-type labels to profile listings while keeping private URLs and access codes redacted. The `--all` mode rejects duplicate enabled package IDs to prevent duplicate monitoring of one process.
 - Established the Rust command-line application and the `rejoiner` executable.
 - Added versioned multi-target configuration and a guided setup wizard with hidden entry for private values.
-- Added strict validation for Android package identifiers, duplicate targets, Place IDs, supported Roblox links, Discord webhook URLs, polling intervals, and recovery limits.
+- Added strict validation for Android package identifiers, duplicate profile names, Place IDs, supported Roblox links, Discord webhook URLs, polling intervals, and recovery limits.
 - Added Termux/device diagnostics, installed-package discovery, optional explicit root checks, and timestamped redacted JSON reports.
 - Added foreground process monitoring, repeated absence checks, launch verification, cooldowns, exponential backoff, and bounded failure handling.
 - Added authenticated cross-session shutdown and single-instance enforcement using a private Unix socket and per-run token.
