@@ -1,3 +1,9 @@
+pub fn is_termux() -> bool {
+    std::env::var("TERMUX_VERSION").is_ok()
+        || std::env::var("PREFIX").map(|value| value.contains("com.termux")).unwrap_or(false)
+        || std::path::Path::new("/data/data/com.termux").exists()
+}
+
 use anyhow::{bail, Context, Result};
 use std::process::Command;
 use crate::config::TargetConfig;
