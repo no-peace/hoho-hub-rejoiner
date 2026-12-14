@@ -193,7 +193,9 @@ fn write_snapshot(path: &PathBuf, targets: &[Runtime], running: bool) -> Result<
 
 #[cfg(test)]
 mod tests {
-    use super::{counted_launch_total, required_absence_checks, retry_delay};\n    use crate::config::GlobalConfig;
+    use super::{counted_launch_total, required_absence_checks, retry_delay};
+    use crate::config::GlobalConfig;
+    use std::time::Duration;
 
     #[test]
     fn accepted_cold_launch_increments_counter() {
