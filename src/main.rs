@@ -371,11 +371,11 @@ fn select_profile(config: &AppConfig) -> Result<crate::config::TargetConfig> {
 
     for (index, target) in config.targets.iter().enumerate() {
         let kind = if !target.private_link.is_empty() {
-            "Private/share link · hidden"
+            "Private/share link · saved (hidden)".to_owned()
         } else if !target.access_code.is_empty() || !target.job_id.is_empty() {
-            "Private server · saved credentials"
+            format!("Private server · Place ID {} · credentials saved", target.place_id)
         } else {
-            "Public experience · Place ID"
+            format!("Public experience · Place ID {}", target.place_id)
         };
         let state = if target.enabled { "enabled" } else { "disabled" };
         println!("  {:>2}. {:<24} {} · {}", index + 1, target.name, kind, state);
