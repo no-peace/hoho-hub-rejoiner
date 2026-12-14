@@ -65,6 +65,7 @@ impl AppConfig {
     pub fn validate(&self) -> Result<()> {
         if self.schema_version != 1 { bail!("Unsupported configuration schema version: {}", self.schema_version); }
         if self.targets.is_empty() { bail!("Add at least one target with rejoiner setup."); }
+        if !self.targets.iter().any(|target| target.enabled) { bail!("Enable at least one target before starting."); }
         if !["aggressive", "balanced", "conservative"].contains(&self.global.strictness.as_str()) {
             bail!("global.strictness must be aggressive, balanced, or conservative");
         }
@@ -114,13 +115,30 @@ fn valid_discord_webhook(value: &str) -> bool {
         && !value.contains('@') && !value.chars().any(char::is_whitespace)
 }
 fn valid_roblox_link(value: &str) -> bool {
-    if let Some(query) = value.strip_prefix("roblox://") {
-        let query = query.strip_prefix("experiences/start?").unwrap_or(query);
-        return query.split('&').find_map(|part| part.strip_prefix("placeId="))
-            .is_some_and(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()));
+    if let Some(payload) = value.strip_prefix("roblox://") {
+        let query = payload.strip_prefix("experiences/start?").unwrap_or(payload);
+        let allowed = ["placeId", "accessCode", "gameInstanceId", "linkCode", "userId", "launchData"];
+        let mut place_id = None;
+        for part in query.split('&') {
+            let Some((key, value)) = part.split_once('=') else { return false; };
+            if !allowed.contains(&key) { return false; }
+            if key == "placeId" {
+                if place_id.is_some() || value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_digit()) {
+                    return false;
+                }
+                place_id = Some(value);
+            }
+        }
+        return place_id.is_some();
     }
     let Some(rest) = value.strip_prefix("https://") else { return false; };
-    let host = rest.split('/').next().unwrap_or("").split(':').next().unwrap_or("").to_ascii_lowercase();
+    let authority = rest.split('/').next().unwrap_or("");
+    if authority.is_empty() || authority.contains('@') { return false; }
+    let host = if let Some((host, port)) = authority.rsplit_once(':') {
+        if port != "443" || host.contains(':') { return false; }
+        host
+    } else { authority };
+    let host = host.to_ascii_lowercase();
     host == "roblox.com" || host.ends_with(".roblox.com")
 }
 fn prompt(label: &str) -> Result<String> {
@@ -179,13 +197,14 @@ pub fn run_setup(paths: &AppPaths) -> Result<()> {
     let max_backoff_seconds = prompt_u64("Maximum retry backoff in seconds", 3600)?;
     let max_consecutive_failures = prompt_u64("Maximum consecutive failures before pausing", 5)?;
     let backoff_multiplier = prompt_f64("Exponential backoff multiplier", 1.6)?;
+    let webhook_url = rpassword::prompt_password("Discord webhook URL (hidden, optional): ")?;
     let config = AppConfig {
         global: GlobalConfig {
             strictness, healthy_poll_seconds, suspect_poll_seconds, loading_timeout_seconds,
             recovery_cooldown_seconds, max_backoff_seconds,
             max_consecutive_failures: u32::try_from(max_consecutive_failures)
                 .context("Maximum consecutive failures is too large")?,
-            backoff_multiplier, ..GlobalConfig::default()
+            backoff_multiplier, webhook_url, ..GlobalConfig::default()
         },
         targets, ..AppConfig::default()
     };
