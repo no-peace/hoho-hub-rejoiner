@@ -16,7 +16,7 @@ This project follows Semantic Versioning. The 0.x series is under active develop
 - Human-readable and JSON status output.
 - Foreground process monitor with repeated absence checks, launch verification waits, cooldowns, and bounded failure counts.
 - Android process inspection and package-scoped Roblox launch intents.
-- Launch accounting that increments only after an accepted cold-launch request for a target confirmed absent immediately before launch.
+- Launch accounting that increments only after an accepted cold-launch request is followed by process detection; already-running targets and unconfirmed launches do not count.
 - Centralized configuration, data, log, report, and runtime path discovery.
 - Initial development and release policy.
 
