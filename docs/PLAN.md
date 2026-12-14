@@ -1,101 +1,198 @@
-# Engineering plan
+# Engineering roadmap
 
-This document tracks both supported Android components. The Android APK and Rust/Termux CLI remain separate programs with separate detection capabilities.
+**Purpose:** This file tracks only remaining work. Implemented features are recorded as a baseline, not repeated as unfinished tasks. Every item must be checked against source and verified before being marked complete.
 
-## Current implementation
+## Product scope and constraints
 
-- [x] Rust CLI and `rejoiner` executable.
-- [x] Versioned multi-profile configuration and guided setup with public Place ID, public game URL, private/share link, and private access-code choices.
-- [x] Interactive `rejoiner start` profile picker, direct `--target` selection, and explicit `--all` mode.
-- [x] Setup preserves existing profiles by default and requires explicit confirmation before replacing configuration; advanced settings are optional.
-- [x] Multiple profiles can share one Roblox package; the picker shows public Place IDs while redacting private URLs and credentials.
-- [x] Selecting a profile acquires the single-instance monitor lock before sending its saved launch destination to Android; the monitor verifies process appearance without issuing a duplicate immediate launch.
-- [x] Strict validation for package IDs, Place IDs, Roblox links, webhook URLs, and recovery settings.
-- [x] Termux/device diagnostics, installed-package discovery, optional explicit root checks, and timestamped reports.
-- [x] Android package discovery and process inspection.
-- [x] Foreground monitoring with absence hysteresis, launch verification, cooldowns, and exponential backoff.
-- [x] Authenticated single-instance control, cross-session stop, and Ctrl+C shutdown.
-- [x] Cold-start-only launch counter.
-- [x] Discord webhook notifications with bounded retries, rate limiting, and duplicate suppression.
-- [x] Safe configuration import from supported existing checkout locations.
-- [x] Profile list/add/remove/enable/disable commands with destination-type labels, secret-safe prompts, and confirmation for removal.
-- [x] Manual launch test, log viewer, read-only update check, restart command, and redacted configuration display.
-- [x] Termux installer/uninstaller with rollback-aware binary replacement and optional aliases.
-- [x] Owner-only configuration, status, report, and log storage.
-- [x] Rust unit tests for configuration, public URL normalization, same-package profiles, ambiguous profile selection, `--all` duplicate-package rejection, command execution, launch URI handling, launch accounting, notifications, and semantic-version ordering.
+- Support any Roblox experience; do not hard-code behavior for one game.
+- Runtime targets: Android/Termux and a Windows-hosted MuMu Player controller.
+- The Android APK is a separate product and is outside this workstream.
+- No anti-AFK, macros, synthetic taps/movement, or other gameplay input.
+- No CI, GitHub Actions, branches, or pull requests.
 
-## Android APK implementation
+## 1. Implemented baseline — not pending work
 
-- [x] AccessibilityService-based detection for selected disconnect/error text.
-- [x] Bounded accessibility-tree traversal, stale-node handling, and reconnect-control matching.
-- [x] Repeated matching-event threshold and recovery cooldown.
-- [x] Automatic deep-link fallback when a supported reconnect control is unavailable.
-- [x] Explicit in-app Start monitoring / Stop monitoring controls.
-- [x] Strict Android package, Place ID, Roblox link, and Discord webhook validation.
-- [x] Optional libsu root shell with explicit user initiation, timeout, and package-validated force-stop.
-- [x] RootBeer heuristic indicators kept separate from libsu's app-granted root-shell check.
-- [x] Background execution for root operations and accessibility-tree scans.
-- [x] Backup disabled, cleartext traffic disabled, and package visibility narrowed.
+Source inspection confirms these features already exist:
 
-## Remaining engineering work
+- Rust CLI commands for setup, validation, configuration display, status, start/profile selection, --target, --all, stop/restart, manual test, logs, paths, version, update, target management, and diagnostics.
+- Version-1 JSON config; multiple named profiles; public Place IDs/URLs, private/share links, access-code and Job-ID destinations; validation; secret-safe prompts and redaction; supported legacy config import.
+- Android package discovery; pidof and ps -A process detection; package-scoped VIEW-intent launching; absence hysteresis; launch verification; cooldown and exponential backoff; cold-start-only launch accounting.
+- Foreground Termux monitor; Ctrl+C; authenticated Unix-domain control socket; cross-session stop; status snapshots; logs; Discord webhook notifications with bounded requests, retry limits, and duplicate suppression.
+- Termux installer/uninstaller; Termux-packaged Rust toolchain; release build/version verification; rollback-aware executable replacement; optional managed shell aliases; user-data preservation by default.
+- Rust unit tests for configuration, URL handling, profile selection, process matching, command execution, launch accounting, retry timing, webhook validation, and semantic-version ordering.
+- Separate Android APK with Accessibility-based disconnect detection and optional explicitly enabled root force-stop.
 
-1. **Android verification:** build the APK and test Accessibility enable/disable, service restart, root grant/denial/revocation, disconnect detection, reconnect clicks, and launch fallback on supported Android versions and OEMs.
-2. **CLI verification:** generate and commit Cargo.lock, then run `cargo fmt --check`, `cargo check --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`, unit tests, and shell syntax checks with a local toolchain. Run the added unit tests and add Termux/device tests for interactive selection, public URL normalization, private-link redaction, launch dispatch, and direct/all selection. Do not use CI.
-3. **Termux lifecycle:** validate clean install, upgrade, interrupted build rollback, alias changes, stop/restart, and uninstall on physical Termux devices.
-4. **Detection coverage:** expand and tune phrase/control matching only from observed Roblox accessibility trees; do not claim support for UI that is not exposed to Accessibility.
-5. **Release engineering:** provide reproducible APK build instructions and publish signed release artifacts only after device verification.
+## 2. Current Windows/MuMu boundary
 
-## Profile workflow
+Implemented scaffold only:
+- rejoiner mumu list calls mumu-cli.exe info --vmindex all.
+- rejoiner mumu start N requests control --vmindex N launch.
+- rejoiner mumu stop N requests control --vmindex N shutdown.
+- MuMu CLI lookup supports common paths and HOHO_MUMU_CLI.
+- Windows-specific default application-data paths have been introduced.
 
-See [profile menu and setup behavior](PROFILE-MENU-AND-SETUP.md) for the profile model, launch semantics, secret-handling requirements, and remaining device tests.
+Not implemented: typed inventory parsing, ADB executable discovery, ADB connection/readiness, profile-to-instance assignments, Windows setup, Windows monitoring, automatic MuMu startup from rejoiner start, per-instance recovery, or Windows stop/restart control.
 
-## Detection contract
+This distinction is important: main.rs still rejects start outside Termux through platform::is_termux(); monitor.rs calls Android package/process/launch operations; control.rs has a Unix socket implementation and an explicit unsupported non-Unix fallback. The current MuMu commands do not make Windows rejoiner start functional. The MuMu wrapper currently prints raw CLI output and does not confirm emulator boot or ADB readiness.
 
-Process presence is not session health. The monitor must not claim that Roblox is connected merely because its process exists. It must not claim a server join merely because Android accepted a launch intent.
+## 3. Verified MuMu evidence
 
-The Launches counter increments only when:
-1. The target package is confirmed absent immediately before a Rejoiner launch request.
-2. Android accepts that request.
-3. The new process is subsequently observed.
+On the user's Windows 11 / MuMu Player 15 installation:
+- VM indexes 0 and 1 were reported as Android Device and Android Device-1.
+- Observed ADB endpoints: 127.0.0.1:16384 and 127.0.0.1:16416.
+- Both endpoints accepted separately scoped ADB commands.
+- ADB root followed by shell id confirmed uid=0(root) on both at that time.
+- Roblox PIDs were 2802 on VM 0 and 2419 on VM 1.
+- A force-stop was scoped to VM 0. The user reported the other Roblox session was also kicked; both instances used the same Roblox account. Account-session behavior confounds the isolation test. Different-account verification is deferred.
+- ADB-port stability after restart is unverified.
+- MuMu Copy Info duplicated Android identity properties; do not use IMEI/model/product/device properties as unique instance identifiers.
+- Observed ports are not constants. Refresh live MuMu inventory after every start/restart.
 
-No synthetic gameplay input is sent.
+See DEVICE-TESTING-AND-MUMU-ADB.md and MUMU-WINDOWS-CONTROLLER.md.
 
-## Project constraints
+## 4. Priority 0 — platform correctness
 
-- The product supports configurable Roblox experiences; it is not tied to a specific game.
-- The Termux command is `rejoiner` and must work from any directory after installation.
-- Foreground operation is the default; Ctrl+C is the normal stop action.
-- `rejoiner stop` works from a second Termux session through an authenticated local channel.
-- Do not edit shell startup files without explicit user opt-in.
-- Do not add or trigger CI/GitHub Actions.
-- Update documentation and changelog alongside behavior changes.
+- [ ] Split Android/Termux runtime dispatch from Windows host-controller dispatch. Windows start must never enter Android-only monitor code.
+- [ ] Mark each command as cross-platform, Android-only, or Windows/MuMu-only; unsupported commands must fail clearly.
+- [ ] Audit all Windows-compiled modules: paths, config writes, command runner, doctor, status, monitor, control, update, and logging.
+- [ ] Verify and fix config replacement on Windows. config.rs writes a temporary file then calls fs::rename; replacing an existing destination needs explicit Windows testing and a safe atomic-replacement strategy.
+- [ ] Define canonical Windows config/data/log/runtime paths. Avoid surprising mixtures of XDG overrides and Windows defaults.
+- [ ] Make doctor platform-aware: Windows checks MuMu/ADB; Termux checks Android/Termux commands.
+- [ ] Specify and test Windows behavior for status, paths, version, config, setup, and target management.
+- [ ] Preserve existing Termux behavior and Unix permissions/control semantics.
 
-## MuMu Player multi-instance integration (in progress)
+**Exit:** Windows can load/save config and run platform-appropriate diagnostics without touching Android-only services; Termux behavior remains intact.
 
-The user has confirmed that managing multiple MuMu instances independently is a desired feature. This is separate from the existing ability to save multiple Roblox game profiles and separate from the current `start --all` mode.
+## 5. Priority 1 — MuMu and ADB adapter
 
-- [x] Add a Windows-only MuMu CLI wrapper foundation with automatic common-path discovery and an explicit `HOHO_MUMU_CLI` override.
-- [x] Add host commands to inspect MuMu's instance inventory and request start/shutdown by VM index.
-- [x] Give Windows builds Windows-appropriate per-user configuration/data paths.
-- [ ] Verify the wrapper against the user's installed MuMu Player 15 CLI and its exact output/exit behavior.
-- [ ] Parse the inventory into typed instance records and refresh ADB host/port data dynamically.
-- [ ] Add a separate Windows controller configuration that maps game profiles to MuMu VM indexes.
-- [ ] Make Windows `rejoiner start` start a mapped offline instance, wait for Android/ADB readiness, then launch and monitor the assigned Roblox profile.
-- [ ] Add ADB discovery, connection, optional root request/identity verification, package launch, process monitoring, and safe shutdown.
-- [ ] Verify two-instance isolation using different Roblox accounts before claiming independent session behavior.
+- [ ] Discover mumu-cli.exe and the matching ADB executable independently; support explicit path overrides and actionable discovery errors.
+- [ ] Parse the actual output of mumu-cli.exe info --vmindex all into typed instance records.
+- [ ] Capture sanitized MuMu 15 output fixtures and test valid, empty, malformed, partial, and changed output.
+- [ ] Keep stdout, stderr, exit code, elapsed time, and timeout state separate; bound captured output and avoid blindly printing raw command output.
+- [ ] Determine the strongest stable MuMu instance identity available. Treat VM index and ADB endpoint as refreshable until their stability is proven.
+- [ ] Refresh ADB host/port from live inventory after every launch, restart, or reconnect. Never derive ports from VM indexes or hard-code observed values.
+- [ ] Implement ADB connect/device discovery; require the exact selected serial to appear as device before shell operations.
+- [ ] Scope every ADB command with -s SERIAL. Refuse ambiguous/unscoped operations when multiple devices exist.
+- [ ] Implement bounded readiness stages: MuMu started/ready, ADB connected, Android boot completed, package installed, Roblox process available.
+- [ ] Request ADB root only after explicit user configuration; verify each instance with shell id. Empty adb root output is inconclusive.
+- [ ] Keep ADB local; do not expose an unauthenticated ADB server to the LAN.
 
-See [MuMu Windows controller](MUMU-WINDOWS-CONTROLLER.md) for the staged architecture and current limitations.
+**Exit:** typed inventory and ADB adapter reliably identify and query each selected emulator after cold boot and restart.
 
-- [ ] Integrate MuMu's local management CLI (`mumu-cli.exe info --vmindex all`) to discover instance indexes, runtime state, and current ADB host/ports; do not hard-code ports.
-- [ ] Verify each instance's online state and ADB shell identity independently.
-- [ ] Support explicit, verified per-instance ADB root requests where MuMu permits them.
-- [ ] Bind each selected emulator instance to its own Roblox package/profile and runtime state.
-- [ ] Scope every process, force-stop, and launch command to an explicit ADB serial.
-- [ ] Verify two-instance isolation: stopping or launching Roblox in one instance must not affect the other.
-- [ ] Handle offline instances, emulator restarts, and serial changes safely.
-- [ ] Add independent per-instance logs, cooldowns, retries, and stop controls.
-- [ ] Review the host/controller security boundary; do not expose an unauthenticated ADB TCP server.
+## 6. Priority 2 — Windows configuration and setup
 
-Two-instance discovery is now manually verified on MuMu Player 15: VM indexes 0 and 1 reported ADB endpoints `127.0.0.1:16384` and `127.0.0.1:16416`. Both endpoints were connected explicitly, independently targeted, and separately elevated to ADB root (`uid=0`). The instances reported identical Android product/model/device properties after the user enabled Copy Info. A later process check found Roblox PIDs independently on both endpoints (2802 on VM 0 and 2419 on VM 1). A VM-0 force-stop was issued, but both instances used the same Roblox account and the other session was also kicked. Independent Roblox session isolation therefore remains unverified; repeat with different accounts. Port stability after restart is also unverified. Termux-side root is also unconfirmed. See [Device Testing Record and MuMu ADB Integration](DEVICE-TESTING-AND-MUMU-ADB.md) for commands, output, environment details, and the staged test plan.
+- [ ] Add a versioned Windows controller config and explicit migration behavior.
+- [ ] Keep a Roblox game profile separate from its emulator assignment. Reuse the existing profile data; do not duplicate private URLs, access codes, or webhook credentials.
+- [ ] Add a Windows setup wizard that lists MuMu instances and saved Roblox profiles.
+- [ ] Assign profiles to MuMu instances with explicit duplicate-assignment rules.
+- [ ] Add an auto-start setting per assignment, controlling whether rejoiner start launches a stopped emulator.
+- [ ] Persist a stable MuMu identity, not a port; resolve current VM index and ADB endpoint from live inventory each run.
+- [ ] Validate missing/renamed instances, disabled profiles, duplicate assignments, missing packages, unsupported destinations, and invalid paths.
+- [ ] Keep private values hidden in prompts, lists, diagnostics, logs, and errors.
+- [ ] Add commands to list, assign, unassign, and inspect mappings without manual JSON editing.
 
-A host-side Windows controller is the leading architecture to investigate because the tested ADB executable and ADB server are on the Windows host. A Termux-to-host reverse-forwarding experiment was discussed but is not verified. Do not implement it as an assumed-working bridge.
+**Exit:** a user can map any saved Roblox experience to a discovered MuMu instance and safely review the mapping.
+
+## 7. Priority 3 — automatic MuMu startup in Windows rejoiner start
+
+Target flow:
+1. Select a saved profile and resolve its MuMu assignment.
+2. Query fresh MuMu inventory.
+3. If stopped and auto-start is enabled, launch only the assigned VM.
+4. Wait for MuMu readiness with a bounded timeout.
+5. Refresh its ADB endpoint and connect to the exact serial.
+6. Wait for ADB and Android boot readiness.
+7. Confirm the Roblox package is installed.
+8. Send the profile's saved destination through a package-scoped Android VIEW intent on that serial.
+9. Confirm process appearance; count a cold launch only when the process was absent, the request was accepted, and the process later appears.
+10. Enter the monitor for that instance.
+
+- [ ] Implement an orchestration state machine with cancellation, deadlines, and explicit stage states.
+- [ ] Never launch Roblox before validating the selected ADB serial.
+- [ ] Distinguish VM launch accepted, VM ready, ADB connected, Android booted, Roblox launch accepted, process observed, and actual session health.
+- [ ] Avoid duplicate launches when Roblox is already running.
+- [ ] Handle launch failure, boot timeout, offline/unauthorized ADB, missing package, rejected intent, process timeout, and cancellation.
+- [ ] Ensure failure in one instance cannot redirect commands to another.
+- [ ] Preserve current Termux start, --target, and --all behavior.
+
+**Exit:** Windows rejoiner start --target PROFILE can cold-start its assigned MuMu instance, wait for readiness, launch the selected Roblox experience, and begin monitoring without manual emulator startup.
+
+## 8. Priority 4 — independent multi-instance monitor
+
+- [ ] Reuse the existing recovery state-machine concepts while separating Android command execution from host orchestration.
+- [ ] Maintain independent process state, launch count, cooldown, retry/backoff, last error, timestamps, and logs per instance.
+- [ ] Support multiple assigned MuMu instances concurrently without cross-instance state leakage.
+- [ ] Scope process detection, launch, force-stop, package checks, and root requests to the exact ADB serial every time.
+- [ ] Implement per-instance stop/restart and global controller shutdown.
+- [ ] Stopping Rejoiner should leave MuMu running by default; emulator shutdown is a separate explicit action.
+- [ ] Recover from emulator closure, ADB disconnect/server restart, VM restart, changed ports, and Windows sleep/resume.
+- [ ] Bound retries and prevent rapid restart loops.
+- [ ] Add a Windows-native controller lock and authenticated local control channel; do not assume Unix sockets work on Windows.
+- [ ] Persist status atomically; distinguish stale snapshots from a live monitor.
+- [ ] Add per-instance logs with secret redaction.
+
+**Exit:** two or more instances can be monitored concurrently; actions and failures in one instance cannot affect another controller's state.
+
+## 9. Priority 5 — shared infrastructure fixes
+
+These are review items to investigate and test, not claims that every issue is already reproduced.
+
+- [ ] Review command::run for bounded stdout/stderr capture, child-process-tree termination, pipe-reader completion, and timeout behavior on Windows and Unix.
+- [ ] Test a child that spawns a descendant which keeps output pipes open after the parent exits or is killed.
+- [ ] Review config temp-file naming, cleanup, replacement, and preservation of the previous config on failed writes.
+- [ ] Make diagnostic reports and status writes consistently atomic and restrictive where supported.
+- [ ] Add log rotation size limits and robust handling of partial/corrupt status snapshots.
+- [ ] Review URL parsing, control characters, Unicode/profile-name normalization, and schema migration.
+- [ ] Add explicit schema migrations before introducing Windows assignments; never silently reinterpret schema version 1.
+- [ ] Review webhook response-size limits, rate-limit handling, duplicate suppression, and failure observability without exposing URLs.
+- [ ] Review update-check behavior for malformed releases, prereleases, rate limits, and API errors.
+- [ ] Keep subprocess calls argument-based; never interpolate profile data into shell command strings.
+- [ ] Propagate cancellation through startup and monitoring.
+
+## 10. Priority 6 — tests and manual verification
+
+No CI or GitHub Actions. Use local builds and manual device verification only.
+
+- [ ] Unit-test MuMu parsing with sanitized fixtures from the installed MuMu 15.
+- [ ] Test instance identity, duplicate assignments, serial selection, offline/unauthorized devices, readiness timeouts, and port changes.
+- [ ] Add fake MuMu/ADB executables for orchestration tests without real emulators.
+- [ ] Add Windows tests for path discovery, config replacement, process timeouts, controller locking, and shutdown.
+- [ ] Preserve existing Rust tests and manually test Termux install/setup/start/stop/restart/update/uninstall.
+- [ ] Verify mumu list/start/stop on MuMu 15, including inventory changes and exit behavior.
+- [ ] Verify one-instance automatic startup before multi-instance testing.
+- [ ] Repeat two-instance process isolation with different Roblox accounts; the same-account kick test is inconclusive.
+- [ ] Test ADB endpoint refresh after MuMu cold restart and ADB server restart.
+- [ ] Test multiple profiles and different Roblox experiences.
+- [ ] Record exact toolchain, commands, results, and remaining limitations.
+
+## 11. Priority 7 — documentation and release
+
+- [ ] Keep README claims aligned with actual platform and command support.
+- [ ] Document separate Android/Termux and Windows/MuMu installation/setup.
+- [ ] Document Windows config, assignments, auto-start policy, ADB discovery, recovery, and troubleshooting.
+- [ ] Update MUMU-WINDOWS-CONTROLLER.md, CONFIGURATION.md, TROUBLESHOOTING.md, and DEVELOPMENT.md as behavior lands.
+- [ ] Keep APK documentation separate and state its Accessibility limitations.
+- [ ] Update changelog/version metadata when implementation changes warrant it.
+- [ ] Never describe process presence as session health or launch acceptance as a successful game join.
+- [ ] Do not claim multi-instance isolation until the separate-account test succeeds.
+
+## 12. Non-goals and invariants
+
+- No APK rewrite or APK feature expansion in this workstream.
+- No anti-AFK, macros, synthetic taps, movement, or gameplay automation.
+- No game-specific assumptions.
+- No hard-coded ADB ports, VM-index-to-port formula, or copied Android identifiers as instance IDs.
+- No unauthenticated LAN ADB exposure.
+- No automatic emulator shutdown when stopping the monitor unless explicitly requested.
+- No CI, GitHub Actions, branches, or pull requests.
+- Never log private server URLs, access codes, or webhook credentials.
+
+## 13. Technical references
+
+- MuMu Player developer essentials / ADB manual: https://www.mumuplayer.com/help/win/developers-essentials-manual.html
+- Android Debug Bridge documentation: https://developer.android.com/tools/adb — multiple connected devices require explicit -s SERIAL targeting.
+- MuMu CLI syntax in this project is recorded in MUMU-WINDOWS-CONTROLLER.md and was tested on the user's MuMu Player 15 installation.
+
+## Working rules
+
+Work in small verified stages. Inspect current source before each implementation phase. Update documentation alongside behavior. Code being written is not completion: require a successful local build and relevant manual/device test.
