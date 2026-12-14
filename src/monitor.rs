@@ -1,8 +1,9 @@
 use crate::{
     config::{AppConfig, GlobalConfig, TargetConfig},
     control::ControlServer,
+    device::DeviceBackend,
     paths::AppPaths,
-    device::DeviceBackend, ui,
+    ui,
     webhook::WebhookClient,
 };
 use anyhow::{Context, Result};
@@ -67,9 +68,13 @@ pub fn run(
     let running = Arc::new(AtomicBool::new(true));
     let _control_server = {
         #[cfg(unix)]
-        { Some(ControlServer::start(paths, Arc::clone(&running))?) }
+        {
+            Some(ControlServer::start(paths, Arc::clone(&running))?)
+        }
         #[cfg(not(unix))]
-        { None::<ControlServer> }
+        {
+            None::<ControlServer>
+        }
     };
     let signal_flag = Arc::clone(&running);
     let monitor_thread = thread::current();
