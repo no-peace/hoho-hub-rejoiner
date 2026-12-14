@@ -117,6 +117,22 @@ fn find_adb() -> Result<PathBuf> {
     if let Some(path) = std::env::var_os("PATH") {
         for directory in std::env::split_paths(&path) { let candidate = directory.join(executable); if candidate.is_file() { return Ok(candidate); } }
     }
+    #[cfg(windows)]
+    {
+        for variable in ["ProgramFiles", "ProgramFiles(x86)"] {
+            if let Some(root) = std::env::var_os(variable) {
+                let install = PathBuf::from(root).join("Netease/MuMuPlayer");
+                let main_adb = install.join("nx_main/adb.exe");
+                if main_adb.is_file() { return Ok(main_adb); }
+                if let Ok(versions) = std::fs::read_dir(install.join("nx_device")) {
+                    for version in versions.flatten() {
+                        let candidate = version.path().join("shell/adb.exe");
+                        if candidate.is_file() { return Ok(candidate); }
+                    }
+                }
+            }
+        }
+    }
     bail!("ADB executable was not found. Install Android platform-tools, add adb to PATH, or set HOHO_ADB to its full path.")
 }
 
