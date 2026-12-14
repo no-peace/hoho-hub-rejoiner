@@ -46,11 +46,22 @@ The foreground command owns the terminal. Ctrl+C is the default, visible, and re
 
 Background mode may be added later as an explicit opt-in, but it is not the default and must reuse the same authenticated control protocol.
 
-### Shell command availability — user decision required
+### Optional, user-configurable shell aliases
 
-The installer must put the executable in Termux's `$PREFIX/bin`, which is normally already on PATH. That means users can type `rejoiner start` without `./` or changing directory. Do not add aliases or edit shell startup files by default.
+The installer must put the executable in Termux's `$PREFIX/bin`, which is normally already on PATH. Users can therefore type `rejoiner start` without `./`, aliases, or changing directory. Do not add aliases or edit shell startup files by default.
 
-**Before implementation of shell customization, ask whether the user wants an optional installer step that configures shell shortcuts/aliases.** If approved, make it opt-in, detect Bash/Zsh/Fish safely, back up any file before editing, add a clearly marked managed block, and provide an uninstall path. The standard PATH installation must work without aliases.
+Offer an optional alias setup flow and let users choose, rename, change, or remove their shortcuts later. Before writing any alias, perform a collision check:
+
+- Reject names that resolve to an existing executable or command anywhere on the active PATH, including commands outside the current directory.
+- Reject shell built-ins, reserved keywords, functions, and aliases already discoverable from the supported shell configuration.
+- Check for duplicate names inside Rejoiner's own managed alias block and across the startup files being considered.
+- Treat names case-sensitively, validate shell identifier/alias syntax, and reject empty names, whitespace, metacharacters, and unsafe command fragments.
+- Never overwrite, shadow, or silently replace another program, user alias, function, or built-in. If a collision exists, explain what owns the name and ask the user to choose another.
+- Do not evaluate arbitrary shell startup files merely to discover aliases. Where dynamically-created aliases/functions cannot be inspected safely from the installer subprocess, explain that limitation, perform the available checks, and require a post-reload `command -v`/shell-resolution verification before reporting setup complete. Prefer failing closed over claiming uniqueness without evidence.
+- Back up every file before editing, write one clearly marked managed block, make updates idempotent, and remove only Rejoiner's own block during uninstall. Preserve all user content outside that block.
+- Re-check collisions whenever an alias is added or changed, not only during initial installation.
+
+Alias setup is opt-in and requires explicit confirmation before shell startup files are changed. Support Bash, Zsh, and Fish with shell-appropriate syntax. The standard `rejoiner` command must remain fully usable without aliases.
 
 ## 3. Modern terminal experience
 
