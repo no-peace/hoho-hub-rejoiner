@@ -64,9 +64,14 @@ pub fn run(config: AppConfig, paths: &AppPaths) -> Result<()> {
     let mut last_dashboard = String::new();
     while running.load(Ordering::SeqCst) {
         let now = Instant::now();
+        let packages: Vec<String> = targets.iter()
+            .filter(|runtime| runtime.target.enabled && runtime.state.state != "unavailable")
+            .map(|runtime| runtime.target.package.clone())
+            .collect();
+        let running_packages = platform::running_packages(&packages);
         for runtime in &mut targets {
             if !runtime.target.enabled || runtime.state.state == "unavailable" { continue; }
-            let alive = platform::is_process_running(&runtime.target.package);
+            let alive = running_packages.contains(&runtime.target.package);
             if alive {
                 if runtime.pending_launch_accepted {
                     let previous_total = runtime.state.launches_started;
