@@ -324,7 +324,14 @@ fn start_monitor(paths: &AppPaths, requested_target: Option<&str>, all: bool) ->
             anyhow::bail!("Profile '{}' is disabled. Enable it with 'rejoiner target enable \"{}\"", target.name, target.name);
         }
         config.targets = vec![target.clone()];
-    } else if !all {
+    } else if all {
+        let mut packages = std::collections::HashSet::new();
+        for target in config.targets.iter().filter(|target| target.enabled) {
+            if !packages.insert(target.package.to_ascii_lowercase()) {
+                anyhow::bail!("'rejoiner start --all' cannot monitor multiple profiles that use the same Roblox app package. Choose one profile with 'rejoiner start' or 'rejoiner start --target NAME'.");
+            }
+        }
+    } else {
         let target = select_profile(&config)?;
         config.targets = vec![target];
     }
