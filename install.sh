@@ -1,6 +1,8 @@
 #!/data/data/com.termux/files/usr/bin/bash
 set -Eeuo pipefail
 
+PREFIX="${PREFIX:-}"
+[[ -n "$PREFIX" && "$PREFIX" == *com.termux* ]] || { printf 'Run this installer inside the official Termux app.\n' >&2; exit 1; }
 REPO_URL="https://github.com/no-peace/hoho-hub-rejoiner.git"
 REF="${HOHO_REJOINER_REF:-rust-termux-rewrite}"
 APP_BIN="$PREFIX/bin/rejoiner"
