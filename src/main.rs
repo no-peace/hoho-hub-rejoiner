@@ -63,7 +63,7 @@ enum TargetCommands {
     /// Disable a saved game profile.
     Disable { name: String },
     /// Assign an ADB serial to a profile.
-    Device { name: String, serial: String },
+    Device { name: String, serial: Option<String> },
 }
 #[derive(Debug, Subcommand)]
 enum Commands {
@@ -349,8 +349,8 @@ fn manage_target(paths: &AppPaths, command: TargetCommands) -> Result<()> {
         TargetCommands::List => {
             let config = AppConfig::load(&paths.config_file)?;
             println!(
-                "{:<22} {:<36} {:<30} STATE",
-                "PROFILE", "PACKAGE", "DESTINATION"
+                "{:<22} {:<36} {:<30} {:<28} STATE",
+                "PROFILE", "PACKAGE", "DESTINATION", "ADB SERIAL"
             );
             for target in config.targets {
                 let destination = if !target.private_link.is_empty() {
@@ -398,7 +398,7 @@ fn manage_target(paths: &AppPaths, command: TargetCommands) -> Result<()> {
         }
         TargetCommands::Enable { name } => set_target_enabled(paths, &name, true),
         TargetCommands::Disable { name } => set_target_enabled(paths, &name, false),
-        TargetCommands::Device { name, serial } => set_target_device(paths, &name, &serial),
+        TargetCommands::Device { name, serial } => set_target_device(paths, &name, serial.as_deref()),
     }
 }
 
@@ -464,15 +464,20 @@ fn set_target_enabled(paths: &AppPaths, name: &str, enabled: bool) -> Result<()>
     Ok(())
 }
 
-fn set_target_device(paths: &AppPaths, name: &str, serial: &str) -> Result<()> {
-    if serial.is_empty() || serial.len() > 256 || serial.chars().any(|c| c.is_whitespace() || c.is_control()) { anyhow::bail!("ADB serial is invalid."); }
+fn set_target_device(paths: &AppPaths, name: &str, serial: Option<&str>) -> Result<()> {
+    if serial.is_some_and(|value| value.is_empty() || value.len() > 256 || value.chars().any(|c| c.is_whitespace() || c.is_control())) {
+        anyhow::bail!("ADB serial is invalid.");
+    }
     let mut config = AppConfig::load(&paths.config_file)?;
     let index = find_target_index(&config, name)?;
-    config.targets[index].adb_serial = Some(serial.to_owned());
+    config.targets[index].adb_serial = serial.map(str::to_owned);
     let label = config.targets[index].name.clone();
     config.validate()?;
     config.save(&paths.config_file)?;
-    ui::success(&format!("Profile '{}' now uses ADB device {}.", label, serial));
+    match serial {
+        Some(value) => ui::success(&format!("Profile '{}' now uses ADB device {}.", label, value)),
+        None => ui::success(&format!("Profile '{}' now uses local Termux mode.", label)),
+    }
     Ok(())
 }
 fn validate_config(paths: &AppPaths) -> Result<()> {
