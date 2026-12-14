@@ -1,6 +1,6 @@
 # MuMu Windows controller
 
-**Status:** Initial Rust host-management scaffold committed; automatic Roblox monitoring through MuMu is not implemented yet.
+**Status:** Sprint 1 adds a serial-scoped ADB backend and one-device foreground monitoring for an already-running MuMu instance. Build/device verification is pending. Automatic MuMu boot, assignments UI, and multi-instance orchestration are not implemented.
 
 ## Separation of responsibilities
 
@@ -25,6 +25,28 @@ rejoiner mumu stop 0
 The wrapper searches common MuMu installation locations and supports an explicit executable path through `HOHO_MUMU_CLI`. It does not calculate ADB ports from VM indexes. The next implementation stage must parse the live MuMu inventory and use the ADB host/port reported for each instance.
 
 These commands are a first host-management layer, not a complete controller. A successful CLI exit means only that MuMu accepted the management command; it does not prove Android boot completion, ADB readiness, Roblox launch, or a successful game join.
+
+## Sprint 1 ADB commands
+
+The Rust CLI now provides these source-level commands:
+
+```powershell
+rejoiner mumu endpoints
+rejoiner adb list
+rejoiner adb connect HOST:PORT
+rejoiner target device "Profile name" SERIAL
+rejoiner target device "Profile name"
+rejoiner start --target "Profile name"
+```
+
+- `mumu endpoints` parses ADB host/port values from the current `mumu-cli info --vmindex all` output. It does not derive ports from VM indexes.
+- `adb list` lists ADB serials and their states.
+- `adb connect` connects a Wi-Fi/cloud-phone/MuMu endpoint.
+- `target device PROFILE SERIAL` saves the exact serial on that profile. Omitting SERIAL clears the assignment and returns the profile to local Termux mode.
+- `start --target PROFILE` uses the saved ADB serial when present; otherwise it uses the local Termux backend. An ADB-assigned profile can run on a Windows host when its device is already online.
+- A selected serial is checked with `adb -s SERIAL get-state` before monitoring. All subsequent device shell commands include `-s SERIAL`.
+
+Root is not required for package detection, process detection, or VIEW-intent relaunch. The optional backend force-stop capability tries `adb -s SERIAL root` with a short timeout and verifies `id`; if root is unavailable it skips force-stop rather than failing normal recovery. The normal absence-based recovery path does not require force-stop.
 
 ## Planned `rejoiner start` flow on Windows
 
