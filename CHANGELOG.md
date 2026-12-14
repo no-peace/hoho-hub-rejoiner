@@ -22,8 +22,8 @@ This project follows Semantic Versioning. While the major version is zero, compa
 - Added authenticated cross-session stop using a permission-restricted local Unix socket and a random per-run token.
 - Added a restrained live dashboard that refreshes only when target state changes.
 - Added Android process inspection and package-scoped Roblox launch intents.
-- Added launch accounting that increments only after Android accepts a launch request for a target confirmed absent immediately before launch.
+- Added launch accounting that increments only after Android accepts a cold-launch request for a target confirmed absent and the process is subsequently observed.
 
 ### Notes
-- This is an initial development release. Cross-session control, accessibility-based screen detection, notifications, and installer workflows remain in progress. The current monitor detects process presence only.
+- This is an initial development release. Accessibility-based disconnect/kick detection and notification delivery remain in progress. The current monitor detects process presence only.
 - No CI workflows are part of the development process.
