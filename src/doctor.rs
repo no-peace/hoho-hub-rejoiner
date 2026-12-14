@@ -134,8 +134,9 @@ fn command_output(program: &str, args: &[&str], timeout: Duration) -> Option<Str
     (!text.is_empty()).then_some(text)
 }
 fn find_on_path(program: &str) -> bool {
-    env::var_os("PATH").into_iter().flat_map(|paths| env::split_paths(&paths))
-        .any(|directory| directory.join(program).is_file())
+    env::var_os("PATH")
+        .map(|paths| env::split_paths(&paths).any(|directory| directory.join(program).is_file()))
+        .unwrap_or(false)
 }
 fn free_storage_mb() -> Option<u64> {
     let home = env::var("HOME").ok()?;
