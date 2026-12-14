@@ -24,7 +24,10 @@ pub fn launch_target(target: &TargetConfig) -> Result<()> {
     if !valid_package(&target.package) { bail!("Invalid Android package identifier"); }
     let link = target_link(target)?;
     let output = Command::new("am")
-        .args(["start", "-a", "android.intent.action.VIEW", "-d", &link, "-p", &target.package])
+        .args(["start", "-a", "android.intent.action.VIEW", "-d"])
+        .arg(&link)
+        .arg("-p")
+        .arg(&target.package)
         .output()
         .context("Could not execute Android Activity Manager (am)")?;
     let stdout = String::from_utf8_lossy(&output.stdout);
