@@ -69,12 +69,19 @@ pub fn run(config: AppConfig, paths: &AppPaths) -> Result<()> {
             let alive = platform::is_process_running(&runtime.target.package);
             if alive {
                 if runtime.pending_launch_accepted {
+                    let previous_total = runtime.state.launches_started;
                     runtime.state.launches_started = counted_launch_total(
                         runtime.state.launches_started,
                         runtime.pending_launch_was_cold,
                         true,
                         true,
                     );
+                    if runtime.state.launches_started > previous_total {
+                        let detail = format!("{} ({}) was confirmed running after a cold launch request. Confirmed cold starts: {}.",
+                            runtime.target.name, runtime.target.package, runtime.state.launches_started);
+                        let _ = webhook.notify("Cold start confirmed", &detail, &format!("cold-start:{}", runtime.target.package));
+                        let _ = append_event(paths, &format!("{}: confirmed cold start; counter {}", runtime.target.name, runtime.state.launches_started));
+                    }
                     runtime.pending_launch_accepted = false;
                     runtime.pending_launch_was_cold = false;
                 }
@@ -95,6 +102,10 @@ pub fn run(config: AppConfig, paths: &AppPaths) -> Result<()> {
                 runtime.state.last_error = "Roblox process was not detected before the launch timeout".into();
                 runtime.state.state = "cooldown".into();
                 runtime.cooldown_until = Some(now + retry_delay(&config.global, runtime.state.consecutive_failures));
+                let detail = format!("{} ({}) did not start before the verification timeout.",
+                    runtime.target.name, runtime.target.package);
+                let _ = webhook.notify("Launch verification timed out", &detail, &format!("stuck:{}", runtime.target.package));
+                let _ = append_event(paths, &format!("{}: launch verification timed out", runtime.target.name));
                 continue;
             }
             if let Some(deadline) = runtime.cooldown_until {
