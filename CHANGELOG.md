@@ -26,7 +26,7 @@ This project follows Semantic Versioning. The 0.x series is under active develop
 ### Limitations
 - The monitor currently detects Android process presence only; it cannot detect a disconnect or kick overlay while Roblox remains open.
 - A launch request accepted by Android is not proof of a successful Roblox server join.
-- The optional Android accessibility bridge and device-level verification remain outstanding.
+- The Android APK's AccessibilityService is implemented as a separate component; a CLI-to-APK state bridge is not integrated, and real-device verification remains outstanding.
 - The release is not marked stable until local Rust checks and real-device Termux verification are completed.
 - No CI workflows are used or triggered.
 
