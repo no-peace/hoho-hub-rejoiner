@@ -329,7 +329,7 @@ fn start_monitor(paths: &AppPaths, requested_target: Option<&str>, all: bool) ->
     let selected = if let Some(query) = requested_target {
         let target = &config.targets[find_target_index(&config, query)?];
         if !target.enabled {
-            anyhow::bail!("Profile '{}' is disabled. Enable it with: rejoiner target enable \\"{}\\"", target.name, target.name);
+            anyhow::bail!("Profile '{}' is disabled. Enable it with: rejoiner target enable \"{}\"", target.name, target.name);
         }
         Some(target.clone())
     } else if all {
