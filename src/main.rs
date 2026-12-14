@@ -205,6 +205,11 @@ fn manage_target(paths: &AppPaths, command: TargetCommands) -> Result<()> {
                 return Ok(());
             }
             config.targets.remove(index);
+            if config.targets.is_empty() {
+                std::fs::remove_file(&paths.config_file)?;
+                ui::success("Removed the final target and cleared the configuration. Run rejoiner setup to add targets again.");
+                return Ok(());
+            }
             config.validate()?;
             config.save(&paths.config_file)?;
             ui::success(&format!("Removed target '{}'.", label));
