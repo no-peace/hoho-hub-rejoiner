@@ -1,7 +1,7 @@
 use anyhow::{Context, Result};
 use serde::Serialize;
 use std::{fs, io::{self, Write}, path::PathBuf, sync::{atomic::{AtomicBool, Ordering}, Arc}, thread, time::{Duration, Instant, SystemTime, UNIX_EPOCH}};
-use crate::{config::{AppConfig, GlobalConfig, TargetConfig}, control::ControlServer, paths::AppPaths, platform, ui};
+use crate::{config::{AppConfig, GlobalConfig, TargetConfig}, control::ControlServer, paths::AppPaths, platform, ui, webhook::WebhookClient};
 
 #[derive(Clone, Serialize)]
 struct TargetStatus {
@@ -21,6 +21,7 @@ struct Runtime {
 
 pub fn run(config: AppConfig, paths: &AppPaths) -> Result<()> {
     paths.ensure_directories()?;
+    let mut webhook = WebhookClient::new(config.global.webhook_url.clone(), Duration::from_secs(4));
     let running = Arc::new(AtomicBool::new(true));
     let _control_server = ControlServer::start(paths, Arc::clone(&running))?;
     let signal_flag = Arc::clone(&running);
@@ -55,6 +56,9 @@ pub fn run(config: AppConfig, paths: &AppPaths) -> Result<()> {
     println!("  Stop       Ctrl+C or rejoiner stop from a second Termux session");
     println!("  Detection  Android process state (not session/UI state)");
     println!();
+    let enabled_count = targets.iter().filter(|item| item.target.enabled).count();
+    let _ = webhook.notify("Monitor started", &format!("Monitoring {enabled_count} configured Roblox target(s). Detection is process-level only."), "monitor-started");
+    let _ = append_event(paths, &format!("Monitor started; enabled targets: {enabled_count}"));
 
     let mut last_status = Instant::now();
     let mut last_dashboard = String::new();
@@ -124,6 +128,9 @@ pub fn run(config: AppConfig, paths: &AppPaths) -> Result<()> {
                     runtime.loading_until = Some(Instant::now() + Duration::from_secs(config.global.loading_timeout_seconds));
                     runtime.state.last_error.clear();
                     ui::success(&format!("{} · Android accepted cold-launch request", runtime.target.name));
+                    let detail = format!("{} ({})\nAndroid accepted the launch request. A process observation is still required; this does not confirm a server join.", runtime.target.name, runtime.target.package);
+                    let _ = webhook.notify("Launch request accepted", &detail, &format!("launch:{}", runtime.target.package));
+                    let _ = append_event(paths, &format!("{}: Android accepted a cold-launch request", runtime.target.name));
                 }
                 Err(error) => {
                     runtime.state.consecutive_failures = runtime.state.consecutive_failures.saturating_add(1);
@@ -131,6 +138,9 @@ pub fn run(config: AppConfig, paths: &AppPaths) -> Result<()> {
                     runtime.state.state = "cooldown".into();
                     runtime.cooldown_until = Some(Instant::now() + retry_delay(&config.global, runtime.state.consecutive_failures));
                     ui::warning(&format!("{} · {}", runtime.target.name, runtime.state.last_error));
+                    let detail = format!("{} ({})\n{}", runtime.target.name, runtime.target.package, runtime.state.last_error);
+                    let _ = webhook.notify("Launch request failed", &detail, &format!("launch-failed:{}", runtime.target.package));
+                    let _ = append_event(paths, &format!("{}: launch request failed: {}", runtime.target.name, runtime.state.last_error));
                 }
             }
         }
@@ -151,7 +161,23 @@ pub fn run(config: AppConfig, paths: &AppPaths) -> Result<()> {
     }
     write_snapshot(&paths.data_dir.join("status.json"), &targets, false)?;
     println!();
+    let total_launches: u64 = targets.iter().map(|item| item.state.launches_started).sum();
+    let _ = webhook.notify("Monitor stopped", &format!("Session ended. Confirmed cold starts: {total_launches}."), "monitor-stopped");
+    let _ = append_event(paths, &format!("Monitor stopped; confirmed cold starts: {total_launches}"));
     ui::success("Monitoring stopped.");
+    Ok(())
+}
+
+fn append_event(paths: &AppPaths, message: &str) -> Result<()> {
+    let path = paths.log_dir.join("rejoiner.log");
+    let timestamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+    let mut file = fs::OpenOptions::new().create(true).append(true).open(&path)?;
+    writeln!(file, "[{timestamp}] {message}")?;
+    file.flush()?;
+    #[cfg(unix)] {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+    }
     Ok(())
 }
 
