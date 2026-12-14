@@ -90,7 +90,9 @@ pub fn run(config: AppConfig, paths: &AppPaths) -> Result<()> {
             runtime.state.state = "launching".into();
             match platform::launch_target(&runtime.target) {
                 Ok(()) => {
-                    if !was_running { runtime.state.launches_started = runtime.state.launches_started.saturating_add(1); }
+                    runtime.state.launches_started = counted_launch_total(
+                        runtime.state.launches_started, was_running, true
+                    );
                     runtime.missed_checks = 0;
                     runtime.loading_until = Some(Instant::now() + Duration::from_secs(config.global.loading_timeout_seconds));
                     runtime.state.last_error.clear();
@@ -122,6 +124,10 @@ pub fn run(config: AppConfig, paths: &AppPaths) -> Result<()> {
     Ok(())
 }
 
+fn counted_launch_total(current: u64, was_running: bool, request_accepted: bool) -> u64 {
+    if !was_running && request_accepted { current.saturating_add(1) } else { current }
+}
+
 fn print_status(targets: &[Runtime]) {
     for runtime in targets {
         let state = &runtime.state;
@@ -141,4 +147,22 @@ fn write_snapshot(path: &PathBuf, targets: &[Runtime], running: bool) -> Result<
     fs::write(&temp, serde_json::to_vec_pretty(&snapshot)?)?;
     fs::rename(&temp, path).with_context(|| format!("Could not update status snapshot {}", path.display()))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::counted_launch_total;
+
+    #[test]
+    fn accepted_cold_launch_increments_counter() {
+        assert_eq!(counted_launch_total(4, false, true), 5);
+    }
+    #[test]
+    fn already_running_target_does_not_increment_counter() {
+        assert_eq!(counted_launch_total(4, true, true), 4);
+    }
+    #[test]
+    fn rejected_launch_does_not_increment_counter() {
+        assert_eq!(counted_launch_total(4, false, false), 4);
+    }
 }
