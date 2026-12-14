@@ -1,30 +1,20 @@
 # Changelog
 
-All notable changes to Hoho Rejoiner are documented here.
-
-This project follows Semantic Versioning. The 0.x series is under active development and does not guarantee a stable configuration or command interface.
+All notable changes to Hoho Rejoiner are documented here. The 0.x series is under active development.
 
 ## [0.1.0] - Unreleased
 
 ### Added
-- Initial Rust command-line application named `rejoiner`.
-- Versioned configuration model supporting multiple Roblox Android app targets.
-- Multi-target setup wizard with hidden secret entry and configurable polling/retry settings.
-- Complete versioned configuration example.
-- Validation for package identifiers, duplicate targets, Place IDs, Roblox links, polling intervals, and recovery limits.
-- Interactive first-run target setup with protection against accidental configuration replacement.
-- Termux and Android environment diagnostics covering device properties, architecture, storage, command availability, and installed Roblox package identifiers.
-- Timestamped JSON device reports.
-- Human-readable and JSON status output.
-- Foreground process monitor with repeated absence checks, launch verification waits, cooldowns, configurable hysteresis, exponential retry backoff, and bounded failure counts.
-- Android process inspection and package-scoped Roblox launch intents.
-- Launch accounting that increments only after an accepted cold-launch request is followed by process detection; already-running targets and unconfirmed launches do not count.
-- Centralized configuration, data, log, report, and runtime path discovery with owner-only directory permissions.
-- Restricted configuration, diagnostic report, and monitor snapshot files to owner-only access.
-- Authenticated cross-session stop using a private Unix socket and per-run token.
-- Termux installer/uninstaller with optional collision-checked shell aliases, backups, and user-data preservation.
-- Initial development and release policy.
+- Rust CLI with setup, validation, diagnostics, status, paths, foreground monitoring, cross-session stop, manual target test, logs, and update-check commands.
+- Versioned multi-target configuration with strict validation and hidden prompts for private values.
+- Android package/process inspection and package-scoped Roblox launch requests.
+- Launch verification and conservative cold-start accounting.
+- Bounded Discord webhook event notifications with rate limiting and duplicate suppression.
+- Timestamped device reports and operational logs with restrictive permissions.
+- Termux-native installer/uninstaller with safe binary replacement, optional shell aliases, backups, and user-data preservation.
 
-### In progress
-- Reliable UI-level disconnect and kick detection.
-- Notification delivery and additional configuration-management commands.
+### Limitations
+- Monitoring is process-level and does not detect disconnect/kick UI while the app process remains alive.
+- Android launch acceptance is not confirmation of a successful server join.
+- A companion accessibility bridge and real-device validation are not complete.
+- No CI or GitHub Actions are run.
