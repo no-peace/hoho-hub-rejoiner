@@ -72,7 +72,7 @@ The report does not include target access codes or private server links. Root ac
 - Process presence alone does not prove that a Roblox session is connected.
 - Disconnect/kick-screen detection must be validated using an actual UI observation capability before it can be considered reliable.
 - Foreground operation is the default; Ctrl+C is the normal stop method.
-- The current monitor detects whether the configured Android app process exists and can request a cold launch when it is absent. It does not yet detect disconnect or kick overlays while Roblox remains open. Cross-session control, accessibility observation, notifications, and the managed installer are being implemented in stages.
+- The current monitor detects whether the configured Android app process exists and can request a cold launch when it is absent. It does not yet detect disconnect or kick overlays while Roblox remains open. Cross-session stop and managed installation are available. Accessibility observation and notification delivery are still in progress.
 
 ## Development
 
