@@ -156,6 +156,7 @@ fn show_status(paths: &AppPaths, json: bool) -> Result<()> {
             for target in value.targets {
                 let runtime = snapshot_targets.and_then(|items| items.iter().find(|item|
                     item.get("package").and_then(serde_json::Value::as_str) == Some(target.package.as_str())
+                        && item.get("name").and_then(serde_json::Value::as_str) == Some(target.name.as_str())
                 ));
                 let state = runtime.and_then(|item| item.get("state")).and_then(serde_json::Value::as_str).unwrap_or("not observed");
                 let launches = runtime.and_then(|item| item.get("launches_started")).and_then(serde_json::Value::as_u64).unwrap_or(0);
