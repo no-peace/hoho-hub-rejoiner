@@ -116,10 +116,7 @@ fn valid_package(value: &str) -> bool {
         && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
 }
 fn valid_discord_webhook(value: &str) -> bool {
-    value.starts_with("https://") && ["discord.com/api/webhooks/", "discordapp.com/api/webhooks/",
-        "canary.discord.com/api/webhooks/", "ptb.discord.com/api/webhooks/"].iter()
-        .any(|prefix| value.strip_prefix("https://").is_some_and(|rest| rest.starts_with(prefix)))
-        && !value.contains('@') && !value.chars().any(char::is_whitespace)
+    crate::webhook::valid_webhook_url(value)
 }
 fn valid_roblox_link(value: &str) -> bool {
     if value.len() > 4096 || value.chars().any(|character| character.is_whitespace() || character.is_control()) {
