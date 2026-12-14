@@ -136,6 +136,11 @@ fn show_status(paths: &AppPaths, json: bool) -> Result<()> {
     if json { println!("{}", serde_json::to_string_pretty(&snapshot)?); return Ok(()); }
     ui::header("Hoho Rejoiner", VERSION);
     println!("  Monitor        {monitor_state}");
+    if monitor_active {
+        if let Some(uptime) = monitor_snapshot.as_ref().and_then(|value| value.get("uptime_seconds")).and_then(serde_json::Value::as_u64) {
+            println!("  Uptime         {}", format_uptime(uptime));
+        }
+    }
     match config {
         Some(value) => {
             ui::success(&format!("Configuration valid · {} target(s)", value.targets.len()));
@@ -300,4 +305,11 @@ fn restart_monitor(paths: &AppPaths) -> Result<()> {
         }
     }
     start_monitor(paths)
+}
+
+fn format_uptime(seconds: u64) -> String {
+    let hours = seconds / 3600;
+    let minutes = (seconds % 3600) / 60;
+    let remaining = seconds % 60;
+    format!("{hours:02}h {minutes:02}m {remaining:02}s")
 }
