@@ -74,7 +74,7 @@ No synthetic gameplay input is sent.
 
 The user has confirmed that managing multiple MuMu instances independently is a desired feature. This is separate from the existing ability to save multiple Roblox game profiles and separate from the current `start --all` mode.
 
-- [ ] Discover MuMu ADB devices dynamically; never hard-code serials or ports.
+- [ ] Integrate MuMu's local management CLI (`mumu-cli.exe info --vmindex all`) to discover instance indexes, runtime state, and current ADB host/ports; do not hard-code ports.
 - [ ] Verify each instance's online state and ADB shell identity independently.
 - [ ] Support explicit, verified per-instance ADB root requests where MuMu permits them.
 - [ ] Bind each selected emulator instance to its own Roblox package/profile and runtime state.
@@ -84,6 +84,6 @@ The user has confirmed that managing multiple MuMu instances independently is a 
 - [ ] Add independent per-instance logs, cooldowns, retries, and stop controls.
 - [ ] Review the host/controller security boundary; do not expose an unauthenticated ADB TCP server.
 
-One-instance MuMu ADB root, Roblox process detection, force-stop, and relaunch have been manually verified. Multi-instance discovery and isolation have not yet been tested. Termux-side root is also unconfirmed. See [Device Testing Record and MuMu ADB Integration](DEVICE-TESTING-AND-MUMU-ADB.md) for commands, output, environment details, and the staged test plan.
+Two-instance discovery is now manually verified on MuMu Player 15: VM indexes 0 and 1 reported ADB endpoints `127.0.0.1:16384` and `127.0.0.1:16416`. Both endpoints were connected explicitly, independently targeted, and separately elevated to ADB root (`uid=0`). The instances reported identical Android product/model/device properties after the user enabled Copy Info. The latest `pidof com.roblox.client` check returned no output on both instances, so Roblox was not confirmed running and stop/launch isolation remains untested. Termux-side root is also unconfirmed. See [Device Testing Record and MuMu ADB Integration](DEVICE-TESTING-AND-MUMU-ADB.md) for commands, output, environment details, and the staged test plan.
 
 A host-side Windows controller is the leading architecture to investigate because the tested ADB executable and ADB server are on the Windows host. A Termux-to-host reverse-forwarding experiment was discussed but is not verified. Do not implement it as an assumed-working bridge.
