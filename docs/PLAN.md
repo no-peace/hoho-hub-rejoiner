@@ -33,6 +33,19 @@
 - Path lookup + `HOHO_MUMU_CLI`.
 - **Does not** implement Windows `rejoiner start` monitoring or ADB-backed recovery.
 
+## Sprint 1 implementation snapshot (2026-12-15)
+
+The first shared-device-backend implementation has been written to the Rust source:
+
+- `DeviceBackend` abstraction with local and ADB implementations.
+- Existing Termux `pm` / `pidof` / `ps` / `am` behavior remains in `platform.rs` and is wrapped by `LocalBackend`.
+- ADB backend uses a selected serial for every device operation, bounded command timeouts, package-scoped VIEW launch, and process detection.
+- Optional force-stop attempts ADB root with a short timeout and verifies `uid=0`; inability to obtain root returns a safe skip.
+- ADB device listing, endpoint connection, profile serial assignment, and MuMu live-endpoint parsing commands are present.
+- The monitor accepts a backend and can run against a selected ADB profile on Windows; the Windows control channel / cross-session stop is still unsupported.
+
+**Verification status:** local Rust verification has not yet been run for this snapshot. Do not mark Sprint 1 complete until all four requested Cargo checks pass and the one-device smoke test succeeds.
+
 ## 2. Current Windows / MuMu boundary (do not oversell)
 
 | Exists | Does not exist |
