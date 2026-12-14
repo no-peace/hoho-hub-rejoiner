@@ -68,6 +68,12 @@ The installer runs initial device diagnostics, then offers first-time configurat
 
 To upgrade, run `bash install.sh` again from the repository checkout. The installer builds and verifies the new binary before replacing the current one.
 
+## Prebuilt Android downloads
+
+When a compiled Android/Termux binary is attached to a GitHub Release, download the asset matching your device architecture from the [Releases page](https://github.com/no-peace/hoho-hub-rejoiner/releases). The executable is named `rejoiner-android-<architecture>` and does not use a Windows `.exe` extension. Do not download an asset for a different architecture.
+
+The source installer below remains available and builds the executable locally in Termux. A prebuilt download is optional; it is not required to install from source.
+
 ## First-time setup
 
 Run:
