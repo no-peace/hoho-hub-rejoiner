@@ -135,20 +135,15 @@ pub fn parse_adb_endpoints(output: &str) -> Vec<String> {
     for line in output.lines() {
         let lower = line.to_ascii_lowercase();
         if lower.contains("adb") && lower.contains("host") {
-            let value = if line.contains('|') {
-                line.split('|').skip(2).collect::<Vec<_>>().join(" ")
-            } else {
-                line.split_once(':')
-                    .or_else(|| line.split_once('='))
-                    .map(|(_, value)| value)
-                    .unwrap_or("")
-                    .to_owned()
-            };
+            let value = lower
+                .find("host")
+                .map(|index| &line[index + 4..])
+                .unwrap_or("");
             for token in value.split(|character: char| {
                 character.is_whitespace() || matches!(character, '|' | ',' | '"' | '{' | '}')
             }) {
                 let host = token.trim();
-                if !host.is_empty()
+                if (host.contains('.') || host.contains(':'))
                     && host.chars().all(|character| {
                         character.is_ascii_alphanumeric() || matches!(character, '.' | '-' | ':')
                     })
@@ -158,15 +153,10 @@ pub fn parse_adb_endpoints(output: &str) -> Vec<String> {
             }
         }
         if lower.contains("adb") && lower.contains("port") {
-            let value = if line.contains('|') {
-                line.split('|').skip(2).collect::<Vec<_>>().join(" ")
-            } else {
-                line.split_once(':')
-                    .or_else(|| line.split_once('='))
-                    .map(|(_, value)| value)
-                    .unwrap_or("")
-                    .to_owned()
-            };
+            let value = lower
+                .find("port")
+                .map(|index| &line[index + 4..])
+                .unwrap_or("");
             for token in value.split(|character: char| !character.is_ascii_digit()) {
                 if token.parse::<u16>().is_ok_and(|port| port > 0) {
                     ports.push(token.to_owned());
