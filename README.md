@@ -187,3 +187,7 @@ bash -n uninstall.sh
 ```
 
 A successful host build does not replace physical-device testing of Android process visibility, launch intents, battery behavior, root-manager behavior, and Roblox UI detection. The APK and CLI are independent; do not run both against the same Roblox package at the same time.
+
+## MuMu Player and ADB testing
+
+The Windows-hosted MuMu ADB investigation, reproducible commands, verified one-instance results, ARM64 build record, Termux smoke test, root-status caveats, and proposed multi-instance design are documented in [Device Testing Record and MuMu ADB Integration](docs/DEVICE-TESTING-AND-MUMU-ADB.md). Multi-instance MuMu control is a planned integration, not a feature of the current Termux CLI. Do not assume a fixed ADB serial or that Termux root is available.
