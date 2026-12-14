@@ -121,32 +121,35 @@ pub fn stop(vm_index: u32) -> Result<()> {
 /// from the current inventory; no VM-index-to-port assumptions are made.
 pub fn parse_adb_endpoints(output: &str) -> Vec<String> {
     let mut endpoints = Vec::new();
-    let mut host: Option<String> = None;
-    let mut port: Option<String> = None;
+    let mut hosts = Vec::new();
+    let mut ports = Vec::new();
     for line in output.lines() {
         let lower = line.to_ascii_lowercase();
-        if let Some((_, value)) = line.split_once(':') {
-            let key = lower.split(':').next().unwrap_or("").trim().trim_matches(|character| character == '"' || character == '{');
-            let value = value.trim().trim_matches(|character| character == '"' || character == ',' || character == '}').trim();
-            if key.contains("adb") && key.contains("host") { host = Some(value.to_owned()); }
-            if key.contains("adb") && key.contains("port") { port = Some(value.to_owned()); }
-        }
-        for token in line.split_whitespace() {
-            let candidate = token.trim_matches(|character| matches!(character, '"' | ',' | ';' | '(' | ')' | '[' | ']'));
-            if let Some((candidate_host, candidate_port)) = candidate.rsplit_once(':') {
-                if candidate_port.parse::<u16>().is_ok_and(|value| value > 0) && !candidate_host.is_empty() {
-                    endpoints.push(format!("{candidate_host}:{candidate_port}"));
-                }
+        if lower.contains("adb") && lower.contains("host") {
+            let value = line.split_once(':').or_else(|| line.split_once('=')).or_else(|| line.split_once('|')).map(|(_, value)| value).unwrap_or("");
+            for token in value.split(|character: char| character.is_whitespace() || matches!(character, '|' | ',' | '"' | '{' | '}')) {
+                let host = token.trim();
+                if !host.is_empty() && host.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':')) { hosts.push(host.to_owned()); }
             }
         }
-        if let (Some(found_host), Some(found_port)) = (host.as_ref(), port.as_ref()) {
-            if found_port.parse::<u16>().is_ok_and(|value| value > 0) { endpoints.push(format!("{found_host}:{found_port}")); }
-            host = None; port = None;
+        if lower.contains("adb") && lower.contains("port") {
+            let value = line.split_once(':').or_else(|| line.split_once('=')).or_else(|| line.split_once('|')).map(|(_, value)| value).unwrap_or("");
+            for token in value.split(|character: char| !character.is_ascii_digit()) {
+                if token.parse::<u16>().is_ok_and(|port| port > 0) { ports.push(token.to_owned()); }
+            }
+        }
+        for token in line.split_whitespace() {
+            let candidate = token.trim_matches(|character| matches!(character, '"' | ',' | ';' | '(' | ')' | '[' | ']' | '|'));
+            if let Some((host, port)) = candidate.rsplit_once(':') {
+                if port.parse::<u16>().is_ok_and(|value| value > 0) && !host.is_empty() { endpoints.push(format!("{host}:{port}")); }
+            }
         }
     }
-    endpoints.sort(); endpoints.dedup(); endpoints
+    for (host, port) in hosts.iter().zip(ports.iter()) { endpoints.push(format!("{host}:{port}")); }
+    endpoints.sort();
+    endpoints.dedup();
+    endpoints
 }
-
 /// Query MuMu's current inventory and return its reported ADB host:port values.
 pub fn adb_endpoints() -> Result<Vec<String>> {
     #[cfg(windows)]
