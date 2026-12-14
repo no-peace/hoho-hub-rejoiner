@@ -60,7 +60,7 @@ rejoiner setup
 rejoiner validate
 ```
 
-The setup wizard supports multiple targets. For each target, provide:
+The setup wizard supports multiple targets. When the new configuration file is missing, the application also checks the standard previous checkout locations for an existing configuration and imports supported settings into the new schema. The source file is left unchanged. Set `HOHO_REJOINER_IMPORT_CONFIG` to import from a custom path. For each target, provide:
 - A unique friendly name.
 - The Android package identifier installed on your device.
 - A Place ID, or a supported Roblox HTTPS share/private-server link.
@@ -81,6 +81,11 @@ Private links, access codes, and the Discord webhook URL are entered without ter
 | `rejoiner paths` | Show configuration, data, log, report, and runtime paths |
 | `rejoiner start` | Start foreground monitoring; Ctrl+C stops it |
 | `rejoiner stop` | Request graceful shutdown from another Termux session |
+| `rejoiner target list` | List configured targets without exposing private values |
+| `rejoiner target add` | Add a target through guided, secret-safe prompts |
+| `rejoiner target remove NAME` | Remove a target after explicit confirmation |
+| `rejoiner target enable NAME` | Enable a configured target |
+| `rejoiner target disable NAME` | Disable a configured target |
 | `rejoiner test TARGET` | Send one manual launch request for a configured target |
 | `rejoiner logs` | Show the latest operational log entries |
 | `rejoiner logs --lines 250` | Show a chosen number of recent log entries |
@@ -99,7 +104,7 @@ $HOME/.config/hoho-rejoiner/config.json
 
 A complete example is available in [config.example.json](config.example.json). The file can contain private server access details and a Discord webhook URL. Do not commit your real configuration or share it publicly.
 
-The main settings control:
+Use `rejoiner target add/list/remove/enable/disable` to manage targets without replacing the entire configuration. Target removal requires typing `REMOVE` to confirm. The main settings control:
 - Detection strictness: aggressive, balanced, or conservative.
 - Normal and suspect polling intervals.
 - Launch verification timeout.
