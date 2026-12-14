@@ -79,7 +79,8 @@ When a configuration already exists, setup offers:
 - Consider a profile rename/edit command without requiring manual JSON changes.
 - Consider a profile-specific launch test that clearly separates “Android accepted intent” from “server joined”.
 - Test long profile names and large profile counts in narrow Termux terminal widths.
-- Add automated tests for ambiguous package selection and `--all` duplicate-package rejection.
+- [x] Add unit tests for public URL normalization, private-link rejection from the public path, same-package profiles, ambiguous package selection, and `--all` duplicate-package rejection.
+- Add interactive Termux tests for keyboard selection, disabled-profile handling, and cancellation.
 - Preserve the distinction between process presence and actual session health; do not add claims of successful joining without observable evidence.
 
 Do not add CI or trigger GitHub Actions for this work. Record local and physical-device verification separately.
