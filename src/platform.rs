@@ -8,6 +8,22 @@ use anyhow::{bail, Context, Result};
 use std::time::Duration;
 use crate::{command, config::TargetConfig};
 
+pub fn installed_roblox_packages() -> Vec<String> {
+    let Ok(output) = command::run("pm", &["list", "packages"], Duration::from_secs(12)) else {
+        return Vec::new();
+    };
+    if !output.success() { return Vec::new(); }
+    let mut packages: Vec<String> = output.stdout.lines()
+        .filter_map(|line| line.strip_prefix("package:"))
+        .map(str::trim)
+        .filter(|name| name.to_ascii_lowercase().contains("roblox"))
+        .map(str::to_owned)
+        .collect();
+    packages.sort();
+    packages.dedup();
+    packages
+}
+
 pub fn is_package_installed(package: &str) -> bool {
     if !valid_package(package) { return false; }
     command::run("pm", &["path", package], Duration::from_secs(5))
