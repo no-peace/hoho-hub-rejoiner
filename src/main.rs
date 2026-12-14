@@ -117,12 +117,17 @@ fn show_status(paths: &AppPaths, json: bool) -> Result<()> {
     let config = AppConfig::load(&paths.config_file).ok();
     let monitor_snapshot = std::fs::read(paths.data_dir.join("status.json")).ok()
         .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok());
-    let monitor_state = monitor_snapshot.as_ref().and_then(|value| value.get("running"))
-        .and_then(serde_json::Value::as_bool).map(|running| if running { "running (last snapshot; may be stale)" } else { "stopped" })
-        .unwrap_or("no monitor snapshot");
+    let monitor_active = control::is_monitor_active(paths);
+    let monitor_state = if monitor_active {
+        "running"
+    } else {
+        monitor_snapshot.as_ref().and_then(|value| value.get("running"))
+            .and_then(serde_json::Value::as_bool).map(|running| if running { "stopped (last snapshot was running)" } else { "stopped" })
+            .unwrap_or("no monitor snapshot")
+    };
     let snapshot = serde_json::json!({
         "application": "Hoho Rejoiner", "version": VERSION, "monitor": monitor_state,
-        "last_monitor_snapshot": monitor_snapshot,
+        "monitor_active": monitor_active, "last_monitor_snapshot": monitor_snapshot,
         "configuration": if config.is_some() { "valid" } else { "not_configured_or_invalid" },
         "targets": config.as_ref().map(|value| value.targets.iter().map(|target| serde_json::json!({
             "name": target.name, "package": target.package, "enabled": target.enabled
@@ -285,7 +290,7 @@ fn restart_monitor(paths: &AppPaths) -> Result<()> {
         anyhow::bail!("Hoho Rejoiner must be restarted inside Termux on Android.");
     }
     let socket = paths.runtime_dir.join("control.sock");
-    if socket.exists() {
+    if control::is_monitor_active(paths) {
         control::request_stop(paths)?;
         for _ in 0..250 {
             if !socket.exists() { break; }
