@@ -21,6 +21,19 @@ struct Cli {
     #[arg(long, global = true)] no_color: bool,
 }
 #[derive(Debug, Subcommand)]
+enum TargetCommands {
+    /// List configured targets without displaying private values.
+    List,
+    /// Add a target using hidden prompts for private values.
+    Add,
+    /// Remove a target by its name or package identifier.
+    Remove { name: String },
+    /// Enable a configured target.
+    Enable { name: String },
+    /// Disable a configured target.
+    Disable { name: String },
+}
+#[derive(Debug, Subcommand)]
 enum Commands {
     /// Check Termux, Android, permissions, and required commands.
     Doctor,
@@ -42,6 +55,8 @@ enum Commands {
     Update,
     /// Print the most recent monitor log entries.
     Logs { #[arg(long, default_value_t = 100)] lines: usize },
+    /// Manage configured Roblox targets.
+    Target { #[command(subcommand)] command: TargetCommands },
     /// Print application and configuration paths.
     Paths,
 }
@@ -78,6 +93,7 @@ fn run() -> Result<()> {
         Commands::Test { target } => test_target(&paths, &target),
         Commands::Logs { lines } => show_logs(&paths, lines),
         Commands::Update => update::run(),
+        Commands::Target { command } => manage_target(&paths, command),
         Commands::Paths => {
             println!("Config   : {}", paths.config_file.display());
             println!("Data     : {}", paths.data_dir.display());
@@ -157,4 +173,57 @@ fn show_logs(paths: &AppPaths, requested_lines: usize) -> Result<()> {
         println!("{line}");
     }
     Ok(())
+}
+
+fn manage_target(paths: &AppPaths, command: TargetCommands) -> Result<()> {
+    match command {
+        TargetCommands::Add => config::run_add_target(paths),
+        TargetCommands::List => {
+            let config = AppConfig::load(&paths.config_file)?;
+            println!("{:<22} {:<36} {}", "NAME", "PACKAGE", "STATE");
+            for target in config.targets {
+                println!("{:<22} {:<36} {}", target.name, target.package,
+                    if target.enabled { "enabled" } else { "disabled" });
+            }
+            Ok(())
+        }
+        TargetCommands::Remove { name } => {
+            let mut config = AppConfig::load(&paths.config_file)?;
+            let Some(index) = config.targets.iter().position(|target|
+                target.name.eq_ignore_ascii_case(&name) || target.package.eq_ignore_ascii_case(&name)
+            ) else { anyhow::bail!("No configured target matches '{}'.", name); };
+            let label = config.targets[index].name.clone();
+            if prompt_confirmation(&format!("Type REMOVE to delete target '{}': ", label))? != "REMOVE" {
+                ui::info("Target removal cancelled.");
+                return Ok(());
+            }
+            config.targets.remove(index);
+            config.validate()?;
+            config.save(&paths.config_file)?;
+            ui::success(&format!("Removed target '{}'.", label));
+            Ok(())
+        }
+        TargetCommands::Enable { name } | TargetCommands::Disable { name } => {
+            let enabled = matches!(command, TargetCommands::Enable { .. });
+            let mut config = AppConfig::load(&paths.config_file)?;
+            let target = config.targets.iter_mut().find(|target|
+                target.name.eq_ignore_ascii_case(&name) || target.package.eq_ignore_ascii_case(&name)
+            ).ok_or_else(|| anyhow::anyhow!("No configured target matches '{}'.", name))?;
+            target.enabled = enabled;
+            let label = target.name.clone();
+            config.validate()?;
+            config.save(&paths.config_file)?;
+            ui::success(&format!("Target '{}' {}.", label, if enabled { "enabled" } else { "disabled" }));
+            Ok(())
+        }
+    }
+}
+
+fn prompt_confirmation(label: &str) -> Result<String> {
+    use std::io::Write;
+    print!("{label}");
+    std::io::stdout().flush()?;
+    let mut value = String::new();
+    std::io::stdin().read_line(&mut value)?;
+    Ok(value.trim().to_owned())
 }
