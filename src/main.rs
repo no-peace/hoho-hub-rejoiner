@@ -87,7 +87,7 @@ fn run() -> Result<()> {
         Commands::Config { command } => match command {
             ConfigCommands::Validate => validate_config(&paths),
             ConfigCommands::Show => show_config(&paths),
-        }
+        },
         Commands::Status { json } => show_status(&paths, json),
         Commands::Start => start_monitor(&paths),
         Commands::Restart => restart_monitor(&paths),
