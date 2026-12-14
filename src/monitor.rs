@@ -180,9 +180,8 @@ mod tests {
     fn rejected_launch_does_not_increment_counter() {
         assert_eq!(counted_launch_total(4, true, false, true), 4);
     }
-}
-
     #[test]
     fn accepted_intent_without_observed_process_does_not_increment_counter() {
         assert_eq!(counted_launch_total(4, true, true, false), 4);
     }
+}
