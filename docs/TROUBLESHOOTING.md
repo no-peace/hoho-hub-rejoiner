@@ -19,7 +19,7 @@ Use `rejoiner doctor --check-root` only when you explicitly want to request a ro
 
 ### The profile picker does not show the game I want
 
-Run `rejoiner target list` to see all saved profiles and whether each is enabled. Add a missing profile with `rejoiner target add`. A disabled profile is shown in the picker but cannot be started; enable it with `rejoiner target enable "Profile name"`. Use `rejoiner start --target "Profile name"` to select a profile directly, or `rejoiner start --all` to monitor every enabled profile.
+Run `rejoiner target list` to see all saved profiles and whether each is enabled. Add a missing profile with `rejoiner target add`. A disabled profile is shown in the picker but cannot be started; enable it with `rejoiner target enable "Profile name"`. Use `rejoiner start --target "Profile name"` to select a profile directly, or `rejoiner start --all` to monitor every enabled profile with distinct package IDs. If multiple enabled profiles use the same Roblox package, `--all` stops with an explanation; choose one profile from the picker instead.
 
 ### Setup rejects a public Roblox game URL
 
