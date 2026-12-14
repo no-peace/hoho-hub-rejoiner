@@ -38,6 +38,8 @@ pub struct TargetConfig {
     pub access_code: String,
     pub job_id: String,
     pub private_link: String,
+    /// Optional ADB serial for host/emulator/phone monitoring. None means local Termux.
+    pub adb_serial: Option<String>,
 }
 impl Default for AppConfig {
     fn default() -> Self {
@@ -73,6 +75,7 @@ impl Default for TargetConfig {
             access_code: String::new(),
             job_id: String::new(),
             private_link: String::new(),
+            adb_serial: None,
         }
     }
 }
@@ -243,6 +246,11 @@ impl AppConfig {
                     "{label}.private_link must be an HTTPS Roblox URL or supported roblox:// URL"
                 );
             }
+            if let Some(serial) = &target.adb_serial {
+                if serial.is_empty() || serial.len() > 256 || serial.chars().any(|c| c.is_whitespace() || c.is_control()) {
+                    bail!("{label}.adb_serial is invalid");
+                }
+            }
             if target.enabled && target.place_id.is_empty() && target.private_link.is_empty() {
                 bail!("{label} needs a Place ID or private/share link");
             }
@@ -331,6 +339,7 @@ fn migrate_legacy_config(raw: &str) -> Result<AppConfig> {
                 string(object, "job_id")
             },
             private_link,
+            adb_serial: None,
         });
     }
 
