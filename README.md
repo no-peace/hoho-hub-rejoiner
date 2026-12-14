@@ -1,164 +1,181 @@
-# Hoho Hub Rejoiner
+# Hoho Rejoiner
 
-Hoho Hub Rejoiner is a configurable Roblox experience/server relaunch helper for Android. It has two separate implementations:
+Hoho Rejoiner is an Android recovery tool for any Roblox experience. It has two independent components: an Android APK that observes visible disconnect UI through Accessibility, and a Rust/Termux CLI that monitors configured Roblox app processes. Both support configurable Roblox Place IDs and share/private-server links.
 
-- **Python / Termux (0.6.0):** monitors Android app processes and requests relaunches when a configured process is no longer detected.
-- **Accessibility APK (Android source):** Android-native implementation that watches accessibility events and can attempt to interact with visible reconnect UI. Root is optional.
+**Rust CLI version:** `0.1.0`  
+**Android APK version:** `0.6.0`  
+**CLI command:** `rejoiner`  
+**Runtime:** Android; Termux is required only for the CLI.
 
-It is intended for **any Roblox experience**, not a particular game.
+Root is optional. The APK can use an explicitly enabled, verified root shell for force-stop. The Rust CLI does not request root during normal operation.
 
-## Supported platforms and free prerequisites
+## What it does
 
-| Environment | Supported | What to install |
-|---|---|---|
-| Android 7.0+ APK | Yes | Roblox Android + Hoho Rejoiner APK. No root or terminal app required. |
-| Android / Termux Python | Yes | Termux from [F-Droid](https://f-droid.org/packages/com.termux/) or [official GitHub releases](https://github.com/termux/termux-app/releases), plus Python. |
-| Windows / macOS / desktop Linux | Build tools only | Android Studio is free and can build the APK, but the Python monitor does not control desktop Roblox clients. |
-| Android emulator / cloud phone | Device-dependent | Android/Termux or APK mode; test process visibility, accessibility and battery restrictions on that image. |
+- Configures multiple Roblox Android app targets.
+- Validates package identifiers, Place IDs, supported Roblox links, and retry settings.
+- Detects whether each configured Android app process is present.
+- Requests a package-scoped Roblox launch when the process remains absent after the configured checks.
+- Verifies a requested cold launch by waiting for the process to appear.
+- Counts only confirmed cold starts. An already-running app, a rejected request, or a request that never produces an observed process does not increment the counter.
+- Supports optional Discord webhook event notifications with bounded retries and duplicate suppression.
+- Saves device diagnostics, monitor status, and operational logs with restrictive file permissions.
+- Enforces a single active CLI monitor, with graceful shutdown through Ctrl+C or `rejoiner stop` from another Termux session.
+- Provides an Android AccessibilityService that can detect selected disconnect/error UI and click visible reconnect controls.
+- Offers optional root force-stop in the APK, with root checks and shell operations performed off the UI thread.
 
-Install Termux and its add-ons from the **same distribution source**; F-Droid and GitHub APK signatures are not interchangeable. The Termux app itself is free. The optional [Termux:Boot](https://f-droid.org/packages/com.termux.boot/) add-on can start a Python script after reboot; it is not required for normal use. Review the official [Termux installation notes](https://github.com/termux/termux-app#installation).
+## Android APK
 
-For APK users, Android Studio is only needed if you are building from source: [download Android Studio](https://developer.android.com/studio). Gradle downloads the project's dependencies automatically, including libsu. You do not need to install libsu, RootBeer, Shizuku, Magisk, or Termux just to use the APK. Root is optional; do not root a device solely for this app.
+The APK is the graphical Android component. It supports one configured Roblox package and provides:
 
-> **Important: Python cannot detect every disconnect.** It checks whether the configured Android app process exists. A disconnect screen may remain open while that process is alive, and a successful Android launch request does not prove that Roblox joined a server. The APK has a different set of limitations; see [Accessibility APK](#accessibility-apk).
+- Accessibility-based detection of selected disconnect/error messages.
+- Bounded accessibility-tree traversal and reconnect-button matching.
+- Automatic launch fallback when no supported reconnect control can be clicked.
+- Explicit Start monitoring / Stop monitoring controls.
+- Optional Discord webhook notifications.
+- Optional libsu-based root force-stop; root is disabled by default.
+- First-run guidance for Accessibility and battery settings.
 
-## Python / Termux quick start
+See the [Android APK guide](android/README.md) for installation, setup, build instructions, and limitations.
 
-Install Termux from [F-Droid](https://f-droid.org/packages/com.termux/) or the [official GitHub releases](https://github.com/termux/termux-app/releases). Open Termux and run:
+## Detection limitations
 
-```bash
-pkg update && pkg upgrade
-pkg install git python
+The Rust/Termux CLI detects process presence only. It cannot detect a disconnect or kick screen while the Roblox process remains alive. The APK adds UI-level detection, but only for text and controls Roblox exposes through Android Accessibility. Neither component can prove that Roblox successfully joined a server merely because Android accepted a launch request.
+
+## Installation
+
+Install Termux from a trusted distribution source and keep Termux add-ons from the same source. Open Termux and run:
+
+```sh
+pkg update
+pkg install git
 git clone https://github.com/no-peace/hoho-hub-rejoiner.git
 cd hoho-hub-rejoiner
-python main.py install
-python main.py setup
-python main.py start
+bash install.sh
 ```
 
-The setup wizard asks for your Roblox package and experience target. Keep the optional Discord webhook blank if you do not need notifications. Root is not required for link launching; without root, Python mode cannot force-stop Roblox.
+The installer:
+1. Verifies that it is running inside Termux.
+2. Checks device architecture and available storage.
+3. Installs the Termux Rust toolchain and build requirements using `pkg`.
+4. Fetches the selected repository ref and builds the release executable.
+5. Verifies the executable before replacing the installed command.
+6. Installs `rejoiner` into `$PREFIX/bin`.
 
-Python 3.10 or newer is required. The installer downloads the Python modules and supporting files from one resolved Git commit, stages the downloads, and attempts to restore replaced files if an installation step fails. It also refreshes `main.py`. The installer installs `requests` with pip if it is missing.
+No upstream `rustup` installer is used. The installer uses Termux's packaged Rust toolchain.
 
-You can install the dependency manually instead:
+The installer runs initial device diagnostics, then offers first-time configuration if no configuration exists. It may also offer optional shell alias setup. It never edits shell startup files without your confirmation. It checks known command and alias conflicts, backs up the file, and edits only its own managed block.
 
-```bash
-python -m pip install -r requirements.txt
+To upgrade, run `bash install.sh` again from the repository checkout. The installer builds and verifies the new binary before replacing the current one.
+
+## First-time setup
+
+Run:
+
+```sh
+rejoiner doctor
+rejoiner setup
+rejoiner validate
 ```
 
-The setup wizard detects common Roblox Android package IDs. For each package you choose to configure, it asks for a Place ID or a private-server/share link. You must provide at least one valid target. If no package is detected, it offers a generic Roblox package entry; check that the package ID matches the Roblox app installed on your device.
+The setup wizard supports multiple targets. When the new configuration file is missing, the application also checks the standard previous checkout locations for an existing configuration and imports supported settings into the new schema. The source file is left unchanged. Set `HOHO_REJOINER_IMPORT_CONFIG` to import from a custom path. For each target, provide:
+- A unique friendly name.
+- The Android package identifier installed on your device.
+- A Place ID, or a supported Roblox HTTPS share/private-server link.
+- Optional access code and Job ID when using a Place ID.
 
-## Updating an existing 0.5.x installation
-
-The old bootstrapper did not update its own `main.py`. Before using the 0.6.0 installer for the first time, refresh that file manually:
-
-```bash
-pkg install curl
-curl -fL https://raw.githubusercontent.com/no-peace/hoho-hub-rejoiner/main/main.py -o main.py
-python main.py install
-```
-
-If you installed by cloning the repository, run `git pull` in the repository instead, then run `python main.py install`. The 0.6.0 installer refreshes the bootstrapper on subsequent installs.
+Private links, access codes, and the Discord webhook URL are entered without terminal echo. Keep the configuration file private.
 
 ## Commands
 
-Run these commands from the directory containing `main.py`.
-
-| Command | Purpose |
+| Command | Description |
 |---|---|
-| `python main.py install` | Download or refresh the Python modules and supporting files |
-| `python main.py setup` | Run the setup wizard and write `config.json` |
-| `python main.py start` | Start the monitor |
-| `python main.py stop` | Send a stop signal to the matching running instance |
-| `python main.py status` | Show process state and the last saved status snapshot |
-| `python main.py test NAME` | Send one manual launch request for a configured name or package ID |
-| `python main.py update` | Check for a newer version and offer to install it |
-| `python main.py uninstall` | Remove Python-mode files after confirmation |
+| `rejoiner` | Show current status and setup guidance |
+| `rejoiner setup` | Create or replace the configuration |
+| `rejoiner config show` | Show settings with private values redacted |
+| `rejoiner config validate` | Validate the saved configuration |
+| `rejoiner validate` | Validate the saved configuration |
+| `rejoiner doctor` | Check Termux/device readiness and save a diagnostic report |
+| `rejoiner doctor --check-root` | Explicitly request a root availability check |
+| `rejoiner status` | Show monitor and configured-target status |
+| `rejoiner status --json` | Print machine-readable status |
+| `rejoiner paths` | Show configuration, data, log, report, and runtime paths |
+| `rejoiner start` | Start foreground monitoring; Ctrl+C stops it |
+| `rejoiner restart` | Gracefully stop the active monitor and start it again in the foreground |
+| `rejoiner stop` | Request graceful shutdown from another Termux session |
+| `rejoiner target list` | List configured targets without exposing private values |
+| `rejoiner target add` | Add a target through guided, secret-safe prompts |
+| `rejoiner target remove NAME` | Remove a target after explicit confirmation |
+| `rejoiner target enable NAME` | Enable a configured target |
+| `rejoiner target disable NAME` | Disable a configured target |
+| `rejoiner test TARGET` | Send one manual launch request for a configured target |
+| `rejoiner logs` | Show the latest operational log entries |
+| `rejoiner logs --lines 250` | Show a chosen number of recent log entries |
+| `rejoiner update` | Check the latest published version and show upgrade instructions |
+| `rejoiner version` | Show the installed version |
+| `rejoiner --version` | Show the installed version |
 
-The `test` command sends a launch request; it does not verify that Roblox joined the experience.
+A manual `test` launch is not counted by the monitor and does not prove that a server join succeeded.
 
-### Running the regression tests
+## Configuration
 
-From the repository directory on a desktop Python environment:
+The configuration is stored at:
 
-```bash
-python -m pip install -r requirements.txt
-python -m unittest discover -v
+```
+$HOME/.config/hoho-rejoiner/config.json
 ```
 
-These are manual regression tests. No CI workflow is configured for this repository.
+A complete example is available in [config.example.json](config.example.json). The file can contain private server access details and a Discord webhook URL. Do not commit your real configuration or share it publicly.
 
-## Python mode: what it does
+Use `rejoiner target add/list/remove/enable/disable` to manage targets without replacing the entire configuration. Target removal requires typing `REMOVE` to confirm. The main settings control:
+- Detection strictness: aggressive, balanced, or conservative.
+- Normal and suspect polling intervals.
+- Launch verification timeout.
+- Recovery cooldown and maximum backoff.
+- Maximum consecutive failures.
+- Exponential backoff multiplier.
+- Optional Discord webhook notifications.
 
-- Supports rooted and non-rooted Android devices, subject to Android/OEM restrictions.
-- Monitors multiple configured Android package IDs sequentially.
-- Supports Place IDs, private-server/share links, access codes, and Job IDs.
-- Uses repeated checks before recovery, a loading wait, cooldowns, and capped failure backoff.
-- Sends optional Discord webhook notifications, including handling for rate limits.
-- Writes configuration and status snapshots atomically.
-- Uses a single-instance lock and PID identity checks.
-- Installs Python modules from a pinned Git commit and stages downloads before replacement.
-- Offers optional anti-AFK input. It is disabled by default and only attempts taps when a root shell is available; ordinary Termux input injection is not assumed to work.
+## Diagnostics and files
 
-### Python recovery behaviour
+Run `rejoiner doctor` to inspect the Termux environment, Android properties, available storage, required commands, installed package identifiers containing `roblox`, and configuration validity. Use `rejoiner doctor --check-root` only if you explicitly want to request a root availability check. The command writes a timestamped JSON report without including private target links, access codes, or webhook credentials.
 
-- **Rooted device:** attempts `am force-stop` for the configured package, then requests the configured Roblox link.
-- **Non-rooted device:** cannot normally force-stop another app. Python mode does not send HOME because Android may deny input injection and HOME would only interrupt the foreground app. It requests the configured Roblox link without claiming to stop Roblox.
-- If Android accepts the `am start` launch intent, the program records an accepted launch request. This is **not** confirmation of a successful server join.
-- Recovery is sequential. The legacy `max_concurrent_rejoins` setting is accepted for compatibility but does not enable parallel recovery.
+`rejoiner paths` prints the exact locations used by the application:
 
-## Roblox experience configuration
+- Configuration: `$HOME/.config/hoho-rejoiner/config.json`
+- Data/status: `$HOME/.local/share/hoho-rejoiner/`
+- Logs: `$HOME/.local/state/hoho-rejoiner/logs/rejoiner.log`
+- Reports: `$HOME/.local/state/hoho-rejoiner/reports/`
+- Runtime control: `$HOME/.cache/hoho-rejoiner/`
 
-The project is game-agnostic. Configure the Android package ID and a valid target for the experience you want to launch:
+Application directories use owner-only permissions on Unix-like systems. Configuration, reports, status, and logs are restricted to the current Termux user.
 
-- **Place ID:** the numeric Place ID for the Roblox experience.
-- **Private-server/share link:** a supported Roblox HTTPS share link, or a supported `roblox://` URI.
-- **Access code / Job ID:** optional direct-launch parameters when using a Place ID.
+## Background operation
 
-The `name` field is only a label for your configuration entry; it does not choose a game.
+Foreground monitoring is the default. Android and device manufacturers may stop background processes; battery-unrestricted settings and an optional Termux wake lock can improve reliability but cannot guarantee uninterrupted operation. Termux:Boot is not required for normal foreground use.
 
-### Manual configuration
+## Uninstall
 
-You can use `config.example.json` as a template, but **do not use the untouched example as `config.json`**. Its Place ID and private link are intentionally blank. Before starting, edit the package entry and provide a valid Place ID or private link for every enabled package. The configuration validator rejects an enabled package with no target.
+Run from the repository checkout:
 
-For example, replace the blank `place_id` value with the numeric Place ID for your chosen Roblox experience:
-
-```json
-"place_id": "1234567890"
+```sh
+bash uninstall.sh
 ```
 
-If you use a private-server/share link instead, fill in `private_link`. Keep `config.json` private: it may contain a Discord webhook URL or private-server access information.
+The uninstaller attempts a graceful stop, removes the installed executable and the managed shell alias block, and preserves configuration, logs, and reports by default. User data deletion requires a separate explicit confirmation.
 
-Roblox's older direct-app deep-link process is deprecated in its documentation; prefer supported Roblox share links where available. The Python implementation still builds the legacy `roblox://placeId=...` URI when you configure a Place ID without a private link.
+## Development and verification
 
-- [Roblox deep links documentation](https://create.roblox.com/docs/production/promotion/deeplinks)
-- [Android Debug Bridge documentation](https://developer.android.com/tools/adb)
+See the [installation guide](docs/INSTALLATION.md), [configuration guide](docs/CONFIGURATION.md), [troubleshooting guide](docs/TROUBLESHOOTING.md), [development guide](docs/DEVELOPMENT.md), [implementation specification](docs/RUST-TERMUX-REWRITE.md), and [engineering plan](docs/PLAN.md).
 
-## Accessibility APK
+Manual checks (do not run CI):
 
-The Android project in `android/` is a separate Android-only implementation. It has been updated with asynchronous libsu root handling, safer configuration validation, a start/pause control, and bounded background accessibility scans. It remains unverified on physical devices and across Android/OEM versions.
+```sh
+cargo fmt --check
+cargo check
+cargo clippy --all-targets -- -D warnings
+cargo test
+bash -n install.sh
+bash -n uninstall.sh
+```
 
-The current source:
-- Stores one configured Android package, not a list of packages.
-- Listens for accessibility window-state and window-content events from that configured package.
-- Looks for a limited set of disconnect/error text phrases.
-- After repeated matching events, tries to click a visible **Reconnect**, **Retry**, or **Try Again** control.
-- If no matching control is clicked, it attempts to launch the configured Roblox link.
-- Does not currently detect a dead Roblox process or independently determine that the app is stuck.
-- Requires both Android Accessibility to be enabled in system settings and the app-level Start Monitoring control to be enabled.
-
-Accessibility detection depends on what Roblox exposes through Android's accessibility tree. It may miss dialogs or text that are not exposed as accessible nodes. The Android source still needs physical-device and OEM testing; treat automatic recovery as best-effort rather than guaranteed. See [android/README.md](android/README.md) for the current source-level setup notes and limitations.
-
-Do not assume that running the APK and Python monitor together is safe: both can send launch requests for the same Roblox app.
-
-## Audit and engineering notes
-
-- [Full audit report](docs/audit/2026-12-08-full-audit.md)
-- [Python remediation status](docs/audit/PYTHON-REMEDIATION.md)
-- [Audit folder index](docs/audit/README.md)
-- [Runtime modes guide](docs/MODES.md)
-- [Changelog](docs/CHANGELOG.md)
-
-## License
-
-See [LICENSE](LICENSE). The existing license text is community-specific and should not be assumed to be an OSI-approved open-source license.
+A successful host build does not replace physical-device testing of Android process visibility, launch intents, battery behavior, root-manager behavior, and Roblox UI detection. The APK and CLI are independent; do not run both against the same Roblox package at the same time.
