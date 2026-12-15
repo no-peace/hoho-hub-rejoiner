@@ -101,7 +101,10 @@ pub fn run(
             .get(target_index)
             .context("No device backend is assigned to the selected account")?;
         if !backend.is_package_installed(&target.package)? {
-            anyhow::bail!("Roblox package '{}' is not installed or cannot be queried on the selected device.", target.package);
+            anyhow::bail!(
+                "Roblox package '{}' is not installed or cannot be queried on the selected device.",
+                target.package
+            );
         }
         let was_running = backend.is_process_running(&target.package)?;
         ui::info(&format!("Opening saved experience '{}'...", target.name));
@@ -160,7 +163,11 @@ pub fn run(
         .collect();
 
     for runtime in &mut targets {
-        if runtime.target.enabled && !runtime.backend.is_package_installed(&runtime.target.package)? {
+        if runtime.target.enabled
+            && !runtime
+                .backend
+                .is_package_installed(&runtime.target.package)?
+        {
             runtime.state.state = "unavailable".into();
             runtime.state.last_error =
                 "Configured Android package is not installed or cannot be queried".into();
@@ -172,7 +179,13 @@ pub fn run(
     }
 
     ui::header("Hoho Rejoiner · Monitor", env!("CARGO_PKG_VERSION"));
-    println!("  Mode       Foreground · {}", backends.first().map(|backend| backend.name()).unwrap_or("no device"));
+    println!(
+        "  Mode       Foreground · {}",
+        backends
+            .first()
+            .map(|backend| backend.name())
+            .unwrap_or("no device")
+    );
     println!(
         "  Targets    {}",
         targets.iter().filter(|item| item.target.enabled).count()
@@ -200,7 +213,9 @@ pub fn run(
             if !runtime.target.enabled || runtime.state.state == "unavailable" {
                 continue;
             }
-            let alive = runtime.backend.is_process_running(&runtime.target.package)?;
+            let alive = runtime
+                .backend
+                .is_process_running(&runtime.target.package)?;
             if alive {
                 if runtime.pending_launch_accepted {
                     let previous_total = runtime.state.launches_started;
@@ -307,7 +322,9 @@ pub fn run(
 
             // Re-check immediately before launch. Only a confirmed absent process
             // can produce a counted cold-start request.
-            let was_running = runtime.backend.is_process_running(&runtime.target.package)?;
+            let was_running = runtime
+                .backend
+                .is_process_running(&runtime.target.package)?;
             if was_running {
                 runtime.state.state = "running".into();
                 runtime.missed_checks = 0;
@@ -590,4 +607,3 @@ mod tests {
         assert_eq!(retry_delay(&config, 3), Duration::from_secs(25));
     }
 }
-
