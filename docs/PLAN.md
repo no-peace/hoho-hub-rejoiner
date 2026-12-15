@@ -8,7 +8,7 @@
 ## Product scope and constraints
 
 - Support **any** Roblox experience (no single-game hard-coding).
-- Runtimes: Android/Termux (primary, shipped), Windows + MuMu host controller (in progress), Android APK (separate product).
+- Runtimes: Android/Termux (primary, shipped), Windows ADB host mode (in progress; MuMu first, generic ADB phones/cloud phones also required), Android APK (separate product).
 - APK feature expansion is **out of scope** for the Windows/MuMu workstream unless a task explicitly includes it.
 - **No** anti-AFK, macros, synthetic taps/movement, or gameplay input in CLI/Windows.
 - **No** CI, GitHub Actions, or required PR workflow.
@@ -33,7 +33,7 @@
 - `rejoiner adb list|connect`; ADB discovery and endpoint connection.
 - Per-profile optional `adb_serial`; old schema-v1 profiles default to local mode.
 - `DeviceBackend`, `LocalBackend`, and `AdbBackend`; existing monitor state machine can run against one already-online ADB device.
-- Windows config replacement uses `MoveFileExW(REPLACE_EXISTING | WRITE_THROUGH)` instead of relying on `fs::rename`.
+- Windows config and status-snapshot replacement use the shared `MoveFileExW(REPLACE_EXISTING | WRITE_THROUGH)` helper instead of relying on `fs::rename`.
 - **Not verified:** Windows build, cargo checks, one-device smoke test, or real MuMu inventory parser against a fresh local capture.
 
 ## Sprint 1 implementation snapshot (2026-12-15)
@@ -79,7 +79,7 @@ Details: `DEVICE-TESTING-AND-MUMU-ADB.md`, `MUMU-WINDOWS-CONTROLLER.md`.
 - [ ] Split Android/Termux dispatch from Windows host-controller dispatch.
 - [ ] Mark each command cross-platform / android-only / windows-mumu-only; clear errors on mismatch.
 - [ ] Audit Windows paths, config write/replace, doctor, status, logging, update.
-- [x] Add a Windows atomic config replacement implementation; Windows build/runtime verification is still pending.
+- [x] Add a shared Windows-safe atomic replacement helper used by config writes and monitor status snapshots; Windows build/runtime verification is still pending.
 - [ ] Canonical Windows config/data/log/runtime paths.
 - [ ] Platform-aware doctor.
 - [ ] Preserve Termux Unix socket + permission semantics.
@@ -137,7 +137,7 @@ Flow: resolve assignment → inventory → optional VM launch → readiness → 
 ## 9. Priority 5 — shared infrastructure
 
 - [ ] Bounded command capture + timeout + process-tree kill on Windows and Unix.
-- [ ] Config/status atomicity and restrictive permissions where supported.
+- [x] Use atomic replacement for config writes and monitor status snapshots in source; Windows runtime verification is pending.\n- [ ] Restrictive permissions for Windows user data where supported.
 - [ ] Log rotation; corrupt snapshot handling.
 - [ ] Schema migration discipline before Windows fields.
 - [ ] Webhook limits/observability without leaking URLs.
