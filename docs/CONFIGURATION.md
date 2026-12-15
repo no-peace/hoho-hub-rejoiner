@@ -5,7 +5,7 @@
 The active configuration is stored at:
 
 - Termux: `$HOME/.config/hoho-rejoiner/config.json`
-- Windows: `%APPDATA%\\hoho-rejoiner\\config.json` by default
+- Windows: `%APPDATA%\hoho-rejoiner\config.json` by default
 
 Use `rejoiner paths` to print the exact active paths.
 
