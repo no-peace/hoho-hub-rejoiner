@@ -316,132 +316,8 @@ pub fn stop(_vm_index: u32) -> Result<()> {
 
 /// Extract live ADB endpoints from MuMu's info output. Ports are always read
 /// from the current inventory; no VM-index-to-port assumptions are made.
-pub fn parse_adb_endpoints(output: &str) -> Vec<String> {
-    if let Ok(value) = serde_json::from_str::<serde_json::Value>(output) {
-        let mut parsed = Vec::new();
-        collect_json_endpoints(&value, &mut parsed);
-        if !parsed.is_empty() {
-            parsed.sort();
-            parsed.dedup();
-            return parsed;
-        }
-    }
-    let mut endpoints = Vec::new();
-    let mut hosts = Vec::new();
-    let mut ports = Vec::new();
-    for line in output.lines() {
-        let lower = line.to_ascii_lowercase();
-        if lower.contains("adb") && lower.contains("host") {
-            let value = lower
-                .find("host")
-                .map(|index| &line[index + 4..])
-                .unwrap_or("")
-                .trim_start_matches(|character: char| {
-                    character.is_whitespace() || matches!(character, ':' | '=')
-                });
-            for token in value.split(|character: char| {
-                character.is_whitespace() || matches!(character, '|' | ',' | '"' | '{' | '}')
-            }) {
-                let host = token.trim();
-                if (host.contains('.') || host.contains(':'))
-                    && host.chars().all(|character| {
-                        character.is_ascii_alphanumeric() || matches!(character, '.' | '-' | ':')
-                    })
-                {
-                    hosts.push(host.to_owned());
-                }
-            }
-        }
-        if lower.contains("adb") && lower.contains("port") {
-            let value = lower
-                .find("port")
-                .map(|index| &line[index + 4..])
-                .unwrap_or("");
-            for token in value.split(|character: char| !character.is_ascii_digit()) {
-                if token.parse::<u16>().is_ok_and(|port| port > 0) {
-                    ports.push(token.to_owned());
-                }
-            }
-        }
-        for token in line.split_whitespace() {
-            let candidate = token.trim_matches(|character| {
-                matches!(character, '"' | ',' | ';' | '(' | ')' | '[' | ']' | '|')
-            });
-            if let Some((host, port)) = candidate.rsplit_once(':') {
-                if port.parse::<u16>().is_ok_and(|value| value > 0) && !host.is_empty() {
-                    endpoints.push(format!("{host}:{port}"));
-                }
-            }
-        }
-    }
-    for (host, port) in hosts.iter().zip(ports.iter()) {
-        endpoints.push(format!("{host}:{port}"));
-    }
-    endpoints.sort();
-    endpoints.dedup();
-    endpoints
-}
-
-fn collect_json_endpoints(value: &serde_json::Value, endpoints: &mut Vec<String>) {
-    match value {
-        serde_json::Value::Object(object) => {
-            let mut host = None;
-            let mut port = None;
-            for (key, value) in object {
-                let normalized: String = key
-                    .chars()
-                    .filter(|character| character.is_ascii_alphanumeric())
-                    .flat_map(char::to_lowercase)
-                    .collect();
-                if normalized == "adbhost" {
-                    host = value.as_str();
-                }
-                if normalized == "adbport" {
-                    port = value
-                        .as_u64()
-                        .map(|number| number.to_string())
-                        .or_else(|| value.as_str().map(str::to_owned));
-                }
-            }
-            if let (Some(host), Some(port)) = (host, port) {
-                if port.parse::<u16>().is_ok_and(|number| number > 0) && !host.is_empty() {
-                    endpoints.push(format!("{host}:{port}"));
-                }
-            }
-            for child in object.values() {
-                collect_json_endpoints(child, endpoints);
-            }
-        }
-        serde_json::Value::Array(items) => {
-            for child in items {
-                collect_json_endpoints(child, endpoints);
-            }
-        }
-        _ => {}
-    }
-}
-
-/// Query MuMu's current inventory and return its reported ADB host:port values.
-#[cfg(windows)]
-pub fn adb_endpoints() -> Result<Vec<String>> {
-    let endpoints: Vec<String> = instances()?
-        .into_iter()
-        .filter_map(|instance| instance.adb_endpoint())
-        .collect();
-    if endpoints.is_empty() {
-        bail!("No running MuMu instance currently reports an ADB endpoint. Start the instance and retry.");
-    }
-    Ok(endpoints)
-}
-
-#[cfg(not(windows))]
-pub fn adb_endpoints() -> Result<Vec<String>> {
-    bail!("MuMu ADB inventory is available only in the Windows build of Rejoiner.");
-}
 #[cfg(test)]
 mod adb_inventory_tests {
-    use super::parse_adb_endpoints;
-
     #[test]
     fn parses_typed_mumu_instances_and_preserves_vm_to_endpoint_mapping() {
         let output = r#"{"0":{"index":"0","name":"Main","is_process_started":true,"is_android_started":true,"adb_host":"127.0.0.1","adb_port":16384,"player_state":"start_finished"},"1":{"index":"1","name":"Alt","is_process_started":false,"is_android_started":false}}"#;
@@ -449,10 +325,7 @@ mod adb_inventory_tests {
         assert_eq!(instances.len(), 2);
         assert_eq!(instances[0].vm_index, 0);
         assert_eq!(instances[0].name, "Main");
-        assert_eq!(
-            instances[0].adb_endpoint().as_deref(),
-            Some("127.0.0.1:16384")
-        );
+        assert_eq!(instances[0].adb_endpoint().as_deref(), Some("127.0.0.1:16384"));
         assert_eq!(instances[1].vm_index, 1);
         assert_eq!(instances[1].name, "Alt");
         assert_eq!(instances[1].adb_endpoint(), None);
@@ -461,55 +334,5 @@ mod adb_inventory_tests {
     #[test]
     fn rejects_unknown_mumu_inventory_shapes_instead_of_guessing() {
         assert!(super::parse_instances(r#"{"message":"not an inventory"}"#).is_err());
-    }
-
-    #[test]
-    fn parses_sanitized_mumu_player_15_inventory_table() {
-        let output = "| Name | Android Device | Android Device-1 |\n| Android version | 15.0 | 15.0 |\n| ADB host | 127.0.0.1 | 127.0.0.1 |\n| ADB port | 16384 | 16416 |\n| Android started | true | true |";
-        assert_eq!(
-            parse_adb_endpoints(output),
-            vec!["127.0.0.1:16384", "127.0.0.1:16416"]
-        );
-    }
-
-    #[test]
-    fn returns_no_endpoints_for_empty_or_unrelated_inventory() {
-        assert!(parse_adb_endpoints("").is_empty());
-        assert!(parse_adb_endpoints("VM index: 0\nPlayer state: start_finished").is_empty());
-    }
-
-    #[test]
-    fn parses_dynamic_host_and_port_fields() {
-        let output = "vm_index: 0\nadb_host: 127.0.0.1\nadb_port: 16384\nvm_index: 1\nadb_host: 127.0.0.1\nadb_port: 16416\n";
-        assert_eq!(
-            parse_adb_endpoints(output),
-            vec!["127.0.0.1:16384", "127.0.0.1:16416"]
-        );
-    }
-
-    #[test]
-    fn parses_table_rows_with_multiple_instances() {
-        let output = "| ADB host | 127.0.0.1 | 127.0.0.1 |\n| ADB port | 16384 | 16416 |";
-        assert_eq!(
-            parse_adb_endpoints(output),
-            vec!["127.0.0.1:16384", "127.0.0.1:16416"]
-        );
-    }
-
-    #[test]
-    fn parses_json_inventory_objects() {
-        let output = r#"{"instances":[{"vm_index":0,"adb_host":"127.0.0.1","adb_port":16384},{"vm_index":1,"adb_host":"127.0.0.1","adb_port":16416}]}"#;
-        assert_eq!(
-            parse_adb_endpoints(output),
-            vec!["127.0.0.1:16384", "127.0.0.1:16416"]
-        );
-    }
-
-    #[test]
-    fn parses_inline_endpoints_without_fixed_port_assumptions() {
-        assert_eq!(
-            parse_adb_endpoints("ADB endpoint = 10.0.0.8:62001"),
-            vec!["10.0.0.8:62001"]
-        );
     }
 }
