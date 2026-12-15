@@ -193,6 +193,7 @@ impl DeviceBackend for AdbBackend {
         Ok(())
     }
 
+    #[allow(dead_code)]
     fn force_stop(&self, package: &str) -> Result<bool> {
         if !platform::valid_package(package) {
             bail!("Invalid Android package identifier");
