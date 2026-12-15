@@ -1,8 +1,8 @@
 use crate::{
     config::{AppConfig, GlobalConfig, TargetConfig},
-    fsutil,
     control::ControlServer,
     device::DeviceBackend,
+    fsutil,
     paths::AppPaths,
     ui,
     webhook::WebhookClient,
@@ -12,7 +12,7 @@ use serde::Serialize;
 use std::{
     fs,
     io::{self, Write},
-    path::PathBuf,
+    path::Path,
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc,
@@ -45,6 +45,7 @@ struct Snapshot {
 }
 struct Runtime {
     target: TargetConfig,
+    backend: Box<dyn DeviceBackend>,
     state: TargetStatus,
     missed_checks: u32,
     loading_until: Option<Instant>,
@@ -54,6 +55,7 @@ struct Runtime {
 }
 
 pub struct InitialLaunch {
+    pub name: String,
     pub package: String,
     pub was_cold: bool,
 }
@@ -62,8 +64,11 @@ pub fn run(
     config: AppConfig,
     paths: &AppPaths,
     initial_target: Option<TargetConfig>,
-    backend: &dyn DeviceBackend,
+    backends: Vec<Box<dyn DeviceBackend>>,
 ) -> Result<()> {
+    if backends.len() != config.targets.len() {
+        anyhow::bail!("The monitor needs exactly one device backend for each configured account.");
+    }
     paths.ensure_directories()?;
     let mut webhook = WebhookClient::new(config.global.webhook_url.clone(), Duration::from_secs(4));
     let running = Arc::new(AtomicBool::new(true));
@@ -87,14 +92,23 @@ pub fn run(
     // On Unix, ControlServer::start above acquires the single-instance lock
     // before launching. Windows does not have a native monitor lock yet.
     let initial_launch = if let Some(target) = initial_target {
+        let target_index = config
+            .targets
+            .iter()
+            .position(|configured| configured.name == target.name)
+            .context("The selected account is not present in the monitor configuration")?;
+        let backend = backends
+            .get(target_index)
+            .context("No device backend is assigned to the selected account")?;
         if !backend.is_package_installed(&target.package)? {
-            anyhow::bail!("Roblox package '{}' is not installed or cannot be queried. Run 'rejoiner doctor' to inspect detected packages.", target.package);
+            anyhow::bail!("Roblox package '{}' is not installed or cannot be queried on the selected device.", target.package);
         }
         let was_running = backend.is_process_running(&target.package)?;
         ui::info(&format!("Opening saved experience '{}'...", target.name));
         backend.launch(&target)?;
         ui::success("Android accepted the selected experience launch request. This does not prove that a server join succeeded.");
         Some(InitialLaunch {
+            name: target.name.clone(),
             package: target.package.clone(),
             was_cold: !was_running,
         })
@@ -106,13 +120,15 @@ pub fn run(
     let mut targets: Vec<Runtime> = config
         .targets
         .into_iter()
-        .map(|target| {
+        .zip(backends)
+        .map(|(target, backend)| {
             let enabled = target.enabled;
             let initial = initial_launch
                 .as_ref()
-                .filter(|launch| launch.package.as_str() == target.package.as_str());
+                .filter(|launch| launch.name == target.name);
             let launch_pending = initial.is_some();
             Runtime {
+                backend,
                 state: TargetStatus {
                     name: target.name.clone(),
                     package: target.package.clone(),
@@ -144,7 +160,7 @@ pub fn run(
         .collect();
 
     for runtime in &mut targets {
-        if runtime.target.enabled && !backend.is_package_installed(&runtime.target.package)? {
+        if runtime.target.enabled && !runtime.backend.is_package_installed(&runtime.target.package)? {
             runtime.state.state = "unavailable".into();
             runtime.state.last_error =
                 "Configured Android package is not installed or cannot be queried".into();
@@ -180,17 +196,11 @@ pub fn run(
     let mut last_dashboard = String::new();
     while running.load(Ordering::SeqCst) {
         let now = Instant::now();
-        let packages: Vec<String> = targets
-            .iter()
-            .filter(|runtime| runtime.target.enabled && runtime.state.state != "unavailable")
-            .map(|runtime| runtime.target.package.clone())
-            .collect();
-        let running_packages = backend.running_packages(&packages)?;
         for runtime in &mut targets {
             if !runtime.target.enabled || runtime.state.state == "unavailable" {
                 continue;
             }
-            let alive = running_packages.contains(&runtime.target.package);
+            let alive = runtime.backend.is_process_running(&runtime.target.package)?;
             if alive {
                 if runtime.pending_launch_accepted {
                     let previous_total = runtime.state.launches_started;
@@ -297,14 +307,14 @@ pub fn run(
 
             // Re-check immediately before launch. Only a confirmed absent process
             // can produce a counted cold-start request.
-            let was_running = backend.is_process_running(&runtime.target.package)?;
+            let was_running = runtime.backend.is_process_running(&runtime.target.package)?;
             if was_running {
                 runtime.state.state = "running".into();
                 runtime.missed_checks = 0;
                 continue;
             }
             runtime.state.state = "launching".into();
-            match backend.launch(&runtime.target) {
+            match runtime.backend.launch(&runtime.target) {
                 Ok(()) => {
                     runtime.pending_launch_accepted = true;
                     runtime.pending_launch_was_cold = !was_running;
@@ -506,7 +516,7 @@ fn render_status(dashboard: &str) {
     let _ = io::stdout().flush();
 }
 fn write_snapshot(
-    path: &PathBuf,
+    path: &Path,
     targets: &[Runtime],
     running: bool,
     started_unix: u64,
@@ -580,3 +590,5 @@ mod tests {
         assert_eq!(retry_delay(&config, 3), Duration::from_secs(25));
     }
 }
+
+[executed on device: LAPTOP-IMF92QBC (efda119c-91a6-4721-8982-4dac3bec9988)]
