@@ -8,6 +8,14 @@ use std::{
 
 use crate::{paths::AppPaths, platform, ui};
 
+#[cfg(windows)]
+#[link(name = "Kernel32")]
+extern "system" {
+    #[link_name = "MoveFileExW"]
+    fn move_file_ex_w(existing: *const u16, new: *const u16, flags: u32) -> i32;
+}
+
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppConfig {
@@ -279,12 +287,6 @@ fn atomic_replace(source: &Path, destination: &Path) -> Result<()> {
 #[cfg(windows)]
 fn atomic_replace(source: &Path, destination: &Path) -> Result<()> {
     use std::{io, os::windows::ffi::OsStrExt};
-
-    #[link(name = "Kernel32")]
-    extern "system" {
-        #[link_name = "MoveFileExW"]
-        fn move_file_ex_w(existing: *const u16, new: *const u16, flags: u32) -> i32;
-    }
 
     const MOVEFILE_REPLACE_EXISTING: u32 = 0x1;
     const MOVEFILE_WRITE_THROUGH: u32 = 0x8;
