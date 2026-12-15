@@ -219,3 +219,39 @@ On Windows, stop the foreground monitor with Ctrl+C. Cross-session `rejoiner sto
 ## MuMu Player and ADB testing
 
 The Windows-hosted MuMu ADB investigation, reproducible commands, verified one-instance results, ARM64 build record, Termux smoke test, root-status caveats, and staged multi-instance design are documented in [Device Testing Record and MuMu ADB Integration](docs/DEVICE-TESTING-AND-MUMU-ADB.md). The Rust source now includes an **experimental single-device Windows/ADB mode** for an already-running emulator, physical Android phone, or cloud phone that exposes ADB. It is not yet a verified release: the Windows build and device smoke test are still pending. It does not automatically boot MuMu or manage multiple instances. See [MuMu Windows Controller](docs/MUMU-WINDOWS-CONTROLLER.md).
+
+
+## Windows / MuMuPlayer controller
+
+The Windows build is a separate host-side controller. It uses MuMu's own CLI to discover and start/stop emulator instances, then uses the ADB serial belonging to each live VM. It does not use Termux paths or require an Android `HOME` directory.
+
+Install the published Windows binary from PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/no-peace/hoho-hub-rejoiner/main/install-windows.ps1 | iex
+```
+
+For multiple Roblox accounts:
+
+1. Create a separate MuMu instance for each account.
+2. Sign into the intended Roblox account normally inside each instance.
+3. Add the corresponding account in Rejoiner's **Manage Accounts** menu.
+4. Choose **Assign MuMu instance** for each account.
+5. Run `rejoiner start --all` to monitor the assigned instances.
+
+Useful commands:
+
+```powershell
+rejoiner mumu list
+rejoiner mumu endpoints
+rejoiner target list
+rejoiner start --all
+rejoiner status
+rejoiner stop
+```
+
+The controller waits for the assigned VM and Android boot to become ready, connects to its current ADB endpoint, verifies Roblox is installed, launches the configured experience, and monitors that VM independently. ADB endpoints are discovered from MuMu inventory and are never inferred from fixed VM-index port formulas.
+
+Roblox sign-in remains user-controlled. Rejoiner does not extract cookies or session tokens, copy private app databases, or automate password/CAPTCHA entry. A cloned MuMu instance can inherit the source instance's Roblox login state, so verify the account shown in each clone before assigning it.
+
+See [Windows MuMu Controller](docs/MUMU-WINDOWS-CONTROLLER.md), [Roblox session research](docs/ROBLOX-SESSION-RESEARCH.md), and [Installation](docs/INSTALLATION.md).
