@@ -1,7 +1,6 @@
-use anyhow::{bail, Result};
-
 #[cfg(windows)]
 use crate::command;
+use anyhow::{bail, Result};
 #[cfg(windows)]
 use anyhow::Context;
 #[cfg(windows)]
