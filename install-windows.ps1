@@ -1,0 +1,89 @@
+$ErrorActionPreference = "Stop"
+
+$Repository = "no-peace/hoho-hub-rejoiner"
+$InstallDirectory = Join-Path $env:LOCALAPPDATA "Programs\HohoRejoiner"
+$Executable = Join-Path $InstallDirectory "rejoiner.exe"
+$AssetName = "rejoiner-windows-x86_64.exe"
+$ManifestUrl = "https://raw.githubusercontent.com/$Repository/main/updates/stable.json"
+$ApiBase = "https://api.github.com/repos/$Repository"
+$Stage = Join-Path $env:TEMP ("hoho-rejoiner-" + [guid]::NewGuid().ToString("N"))
+$Backup = Join-Path $InstallDirectory "rejoiner.rollback.exe"
+
+function Stop-Install([string]$Message) {
+    throw $Message
+}
+
+try {
+    New-Item -ItemType Directory -Force -Path $Stage | Out-Null
+    Write-Host "Checking Hoho Rejoiner stable release..." -ForegroundColor Cyan
+    $manifest = Invoke-RestMethod -Uri $ManifestUrl -Headers @{ "User-Agent" = "Hoho-Rejoiner-Installer" }
+    if ($manifest.schema_version -ne 1 -or $manifest.channel -ne "stable") {
+        Stop-Install "The stable release manifest is invalid."
+    }
+    if ($manifest.version -notmatch '^\d+\.\d+\.\d+([+-][A-Za-z0-9.-]+)?$' -or $manifest.tag -ne "v$($manifest.version)") {
+        Stop-Install "The stable release version or tag is invalid."
+    }
+
+    $release = Invoke-RestMethod -Uri "$ApiBase/releases/tags/$($manifest.tag)" -Headers @{ "User-Agent" = "Hoho-Rejoiner-Installer"; "Accept" = "application/vnd.github+json" }
+    if ($release.tag_name -ne $manifest.tag -or $release.draft -or $release.prerelease) {
+        Stop-Install "The configured tag is not a published stable release."
+    }
+    $asset = $release.assets | Where-Object name -eq $AssetName | Select-Object -First 1
+    $sums = $release.assets | Where-Object name -eq "SHA256SUMS.txt" | Select-Object -First 1
+    if (-not $asset -or -not $sums) {
+        Stop-Install "The release is missing the Windows executable or SHA256SUMS.txt."
+    }
+
+    $binaryPath = Join-Path $Stage $AssetName
+    $sumsPath = Join-Path $Stage "SHA256SUMS.txt"
+    Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $binaryPath
+    Invoke-WebRequest -Uri $sums.browser_download_url -OutFile $sumsPath
+
+    $sumLine = Get-Content $sumsPath | Where-Object { $_ -match ('\s' + [regex]::Escape($AssetName) + '$') } | Select-Object -First 1
+    if (-not $sumLine -or $sumLine -notmatch '^([a-fA-F0-9]{64})\s+') {
+        Stop-Install "The checksum file has no valid entry for the Windows binary."
+    }
+    $expectedHash = $Matches[1].ToLowerInvariant()
+    $actualHash = (Get-FileHash $binaryPath -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($actualHash -ne $expectedHash) {
+        Stop-Install "The downloaded Windows binary failed SHA-256 verification."
+    }
+
+    $reportedVersion = (& $binaryPath --version | Out-String).Trim()
+    if ($LASTEXITCODE -ne 0 -or $reportedVersion -notmatch [regex]::Escape($manifest.version)) {
+        Stop-Install "The downloaded executable failed its version check."
+    }
+
+    New-Item -ItemType Directory -Force -Path $InstallDirectory | Out-Null
+    if (Test-Path $Backup) { Remove-Item $Backup -Force }
+    if (Test-Path $Executable) { Move-Item $Executable $Backup }
+    try {
+        Move-Item $binaryPath $Executable -Force
+        $installedVersion = (& $Executable --version | Out-String).Trim()
+        if ($LASTEXITCODE -ne 0 -or $installedVersion -notmatch [regex]::Escape($manifest.version)) {
+            throw "Installed executable failed its post-install version check."
+        }
+    }
+    catch {
+        if (Test-Path $Executable) { Remove-Item $Executable -Force }
+        if (Test-Path $Backup) { Move-Item $Backup $Executable -Force }
+        throw
+    }
+    if (Test-Path $Backup) { Remove-Item $Backup -Force }
+
+    $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
+    $pathEntries = @($userPath -split ";" | Where-Object { $_ })
+    if ($pathEntries -notcontains $InstallDirectory) {
+        [Environment]::SetEnvironmentVariable("Path", (($pathEntries + $InstallDirectory) -join ";"), "User")
+        Write-Host "Added the Rejoiner install directory to your user PATH. Open a new terminal to use it." -ForegroundColor Yellow
+    }
+
+    Write-Host "Hoho Rejoiner $($manifest.version) installed successfully." -ForegroundColor Green
+    Write-Host "Executable: $Executable"
+    Write-Host "Configuration is preserved at: $env:APPDATA\hoho-rejoiner\config.json"
+    Write-Host "Run: rejoiner"
+}
+finally {
+    if (Test-Path $Backup) { Remove-Item $Backup -Force -ErrorAction SilentlyContinue }
+    if (Test-Path $Stage) { Remove-Item $Stage -Recurse -Force -ErrorAction SilentlyContinue }
+}
