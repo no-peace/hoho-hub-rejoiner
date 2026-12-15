@@ -72,15 +72,15 @@ There are **three separate surfaces**:
 - Required local checks and one-device smoke test remain outstanding; do not claim Sprint 1 complete until they pass.
 
 ### Sprint A — Platform correctness (must be first)
-**Goal:** Windows never enters Android-only monitor code; Termux behavior unchanged.
+**Goal:** The shared monitor uses the selected backend only: LocalBackend for Termux, AdbBackend for an explicitly assigned ADB serial. Windows-only commands must not fall through to Android-local commands; Termux behavior must remain unchanged.
 
-1. Split dispatch: Android/Termux vs Windows host controller.  
+1. Finish command capability dispatch: local Android-only, host ADB, MuMu-only, or cross-platform.  
 2. Tag every CLI command: `cross-platform` | `android-only` | `windows-mumu-only`. Unsupported → clear error.  
-3. Fix / verify Windows config atomic replace (`fs::rename` behavior).  
+3. Verify the new Windows `MoveFileExW` config replacement on an actual Windows build.  
 4. Canonical Windows paths for config/data/log/runtime.  
 5. Platform-aware `doctor` (MuMu/ADB on Windows; Termux/Android on device).  
 
-**Exit:** Windows can load/save config and run diagnostics; `rejoiner start` on Windows does **not** call Termux monitor code.
+**Exit:** Windows loads/saves config, reports platform-appropriate diagnostics, and `start --target` uses AdbBackend only; Termux still uses LocalBackend.
 
 ### Sprint B — MuMu + ADB adapter
 1. Discover `mumu-cli.exe` and matching `adb` (path overrides + clear errors).  
@@ -88,7 +88,7 @@ There are **three separate surfaces**:
 3. Never hard-code ports; refresh inventory after every start/restart.  
 4. Every ADB call uses `-s SERIAL`; refuse unscoped multi-device ops.  
 5. Readiness stages with timeouts: MuMu up → ADB device → boot completed → package present.  
-6. ADB root only if user explicitly enabled it; verify with `id`.  
+6. Keep root disabled in normal recovery. If force-stop is later wired into recovery, make the root preference explicit and verify `id` before force-stop.  
 
 **Exit:** Can list instances, connect to exact serial, query package/process after cold boot.
 
