@@ -78,10 +78,7 @@ enum TargetCommands {
         serial: Option<String>,
     },
     /// Assign a MuMu VM index to an account. Omit the index to clear the assignment.
-    Mumu {
-        name: String,
-        vm_index: Option<u32>,
-    },
+    Mumu { name: String, vm_index: Option<u32> },
 }
 #[derive(Debug, Subcommand)]
 enum Commands {
@@ -230,8 +227,13 @@ fn run() -> Result<()> {
             MumuCommands::Endpoints => {
                 for instance in mumu::instances()? {
                     match instance.adb_endpoint() {
-                        Some(endpoint) => println!("VM {} ({})  {}", instance.vm_index, instance.name, endpoint),
-                        None => println!("VM {} ({})  ADB endpoint unavailable", instance.vm_index, instance.name),
+                        Some(endpoint) => {
+                            println!("VM {} ({})  {}", instance.vm_index, instance.name, endpoint)
+                        }
+                        None => println!(
+                            "VM {} ({})  ADB endpoint unavailable",
+                            instance.vm_index, instance.name
+                        ),
                     }
                 }
                 Ok(())
@@ -455,7 +457,12 @@ fn manage_target(paths: &AppPaths, command: TargetCommands) -> Result<()> {
                 let device = target
                     .mumu_vm_index
                     .map(|index| format!("MuMu VM {index}"))
-                    .or_else(|| target.adb_serial.as_ref().map(|serial| format!("ADB {serial}")))
+                    .or_else(|| {
+                        target
+                            .adb_serial
+                            .as_ref()
+                            .map(|serial| format!("ADB {serial}"))
+                    })
                     .unwrap_or_else(|| "local Android".into());
                 println!(
                     "{:<22} {:<36} {} · {} · {}",
@@ -498,9 +505,7 @@ fn manage_target(paths: &AppPaths, command: TargetCommands) -> Result<()> {
         TargetCommands::Device { name, serial } => {
             set_target_device(paths, &name, serial.as_deref())
         }
-        TargetCommands::Mumu { name, vm_index } => {
-            set_target_mumu(paths, &name, vm_index)
-        }
+        TargetCommands::Mumu { name, vm_index } => set_target_mumu(paths, &name, vm_index),
     }
 }
 
@@ -520,7 +525,9 @@ fn validate_all_profiles(config: &AppConfig) -> Result<()> {
                 );
             };
             if !assigned_devices.insert(device) {
-                anyhow::bail!("Each enabled Windows account must use a different MuMu VM or ADB device.");
+                anyhow::bail!(
+                    "Each enabled Windows account must use a different MuMu VM or ADB device."
+                );
             }
         }
         return Ok(());
@@ -621,9 +628,14 @@ fn set_target_mumu(paths: &AppPaths, name: &str, vm_index: Option<u32>) -> Resul
     let mut config = AppConfig::load(&paths.config_file)?;
     let index = find_target_index(&config, name)?;
     if let Some(vm_index) = vm_index {
-        if config.targets.iter().enumerate().any(|(other_index, target)| {
-            other_index != index && target.mumu_vm_index == Some(vm_index)
-        }) {
+        if config
+            .targets
+            .iter()
+            .enumerate()
+            .any(|(other_index, target)| {
+                other_index != index && target.mumu_vm_index == Some(vm_index)
+            })
+        {
             anyhow::bail!("MuMu VM {vm_index} is already assigned to another account.");
         }
         config.targets[index].adb_serial = None;
@@ -636,8 +648,12 @@ fn set_target_mumu(paths: &AppPaths, name: &str, vm_index: Option<u32>) -> Resul
     config.validate()?;
     config.save(&paths.config_file)?;
     match vm_index {
-        Some(value) => ui::success(&format!("Account '{label}' is assigned to MuMu VM {value}.")),
-        None => ui::success(&format!("Cleared the MuMu VM assignment for account '{label}'.")),
+        Some(value) => ui::success(&format!(
+            "Account '{label}' is assigned to MuMu VM {value}."
+        )),
+        None => ui::success(&format!(
+            "Cleared the MuMu VM assignment for account '{label}'."
+        )),
     }
     Ok(())
 }
@@ -925,4 +941,3 @@ mod tests {
         assert!(validate_all_profiles(&config).is_ok());
     }
 }
-
