@@ -128,9 +128,10 @@ A manual `test` launch is not counted by the monitor and does not prove that a s
 
 The configuration is stored at:
 
-```
-$HOME/.config/hoho-rejoiner/config.json
-```
+- Termux: `$HOME/.config/hoho-rejoiner/config.json`
+- Windows: `%APPDATA%\\hoho-rejoiner\\config.json` by default
+
+Use `rejoiner paths` to print the exact paths selected on the current platform.
 
 A complete example is available in [config.example.json](config.example.json). The file can contain private server access details and a Discord webhook URL. Do not commit your real configuration or share it publicly.
 
