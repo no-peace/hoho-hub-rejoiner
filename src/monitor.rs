@@ -84,9 +84,8 @@ pub fn run(
         monitor_thread.unpark();
     })
     .context("Could not install Ctrl+C handler")?;
-    // Acquire the single-instance control lock before launching the selected
-    // experience. Otherwise a second invocation could launch Roblox and only
-    // then discover that another monitor already owns the session.
+    // On Unix, ControlServer::start above acquires the single-instance lock
+    // before launching. Windows does not have a native monitor lock yet.
     let initial_launch = if let Some(target) = initial_target {
         if !backend.is_package_installed(&target.package)? {
             anyhow::bail!("Roblox package '{}' is not installed or cannot be queried. Run 'rejoiner doctor' to inspect detected packages.", target.package);
@@ -162,7 +161,7 @@ pub fn run(
         "  Targets    {}",
         targets.iter().filter(|item| item.target.enabled).count()
     );
-    println!("  Stop       Ctrl+C or rejoiner stop from a second Termux session");
+    println!("  Stop       {}", stop_hint());
     println!("  Detection  Android process state (not session/UI state)");
     println!();
     let enabled_count = targets.iter().filter(|item| item.target.enabled).count();
@@ -471,6 +470,17 @@ fn counted_launch_total(
     }
 }
 
+fn stop_hint() -> &'static str {
+    #[cfg(unix)]
+    {
+        "Ctrl+C to stop · or run rejoiner stop from another Termux session"
+    }
+    #[cfg(not(unix))]
+    {
+        "Ctrl+C to stop · Windows cross-session stop is not available yet"
+    }
+}
+
 fn status_text(targets: &[Runtime]) -> String {
     let mut lines = vec![format!(
         "Hoho Rejoiner v{} · Live monitor",
@@ -488,7 +498,7 @@ fn status_text(targets: &[Runtime]) -> String {
         }
     }
     lines.push("────────────────────────────────────────────────────".into());
-    lines.push("Ctrl+C to stop · or run rejoiner stop from another Termux session".into());
+    lines.push(stop_hint().into());
     lines.join("\n")
 }
 fn render_status(dashboard: &str) {
