@@ -20,7 +20,7 @@ use anyhow::Result;
 use clap::{Parser, Subcommand};
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 #[derive(Debug, Parser)]
-#[command(name = "rejoiner", version = VERSION, about = "Roblox experience recovery for Android/Termux and Windows MuMu Player")]
+#[command(name = "rejoiner", version = VERSION, about = "Roblox experience recovery for Android/Termux and ADB-connected devices")]
 #[command(styles = ui::clap_styles())]
 struct Cli {
     #[command(subcommand)]
@@ -164,7 +164,9 @@ fn run() -> Result<()> {
             AdbCommands::List => {
                 let devices = adb::AdbBackend::list_devices()?;
                 if devices.is_empty() {
-                    println!("No ADB devices found. Connect a device or run rejoiner adb connect HOST:PORT.");
+                    println!(
+                        "No ADB devices found. Connect a device or run rejoiner adb connect HOST:PORT."
+                    );
                 }
                 for device in devices {
                     println!(
@@ -181,7 +183,9 @@ fn run() -> Result<()> {
             MumuCommands::Start { vm_index } => mumu::start(vm_index),
             MumuCommands::Stop { vm_index } => mumu::stop(vm_index),
             MumuCommands::Endpoints => {
-                for endpoint in mumu::adb_endpoints()? { println!("{endpoint}"); }
+                for endpoint in mumu::adb_endpoints()? {
+                    println!("{endpoint}");
+                }
                 Ok(())
             },
         },
@@ -493,6 +497,7 @@ fn set_target_device(paths: &AppPaths, name: &str, serial: Option<&str>) -> Resu
     if serial.is_some_and(|value| {
         value.is_empty()
             || value.len() > 256
+            || value.starts_with('-')
             || value.chars().any(|c| c.is_whitespace() || c.is_control())
     }) {
         anyhow::bail!("ADB serial is invalid.");
@@ -504,8 +509,14 @@ fn set_target_device(paths: &AppPaths, name: &str, serial: Option<&str>) -> Resu
     config.validate()?;
     config.save(&paths.config_file)?;
     match serial {
-        Some(value) => ui::success(&format!("Profile '{}' now uses ADB device {}.", label, value)),
-        None => ui::success(&format!("Profile '{}' now uses local Termux mode.", label)),
+        Some(value) => ui::success(&format!(
+            "Profile '{}' now uses ADB device {}.",
+            label, value
+        )),
+        None => ui::success(&format!(
+            "Profile '{}' now uses local Termux mode.",
+            label
+        )),
     }
     Ok(())
 }
