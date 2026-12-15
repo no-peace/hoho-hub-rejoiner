@@ -83,7 +83,7 @@ Check that the intended MuMu instance is running, Roblox is installed and open i
 
 ### Multi-instance behavior
 
-Multi-instance management is not implemented yet. Do not assume that `rejoiner start --all` means multiple MuMu instances; it currently concerns configured profiles in one Android runtime. Follow the staged isolation tests in the device-testing document before relying on multi-instance control.
+MuMu VM listing/start/stop and live endpoint display are available, but multi-instance Roblox monitoring and profile-to-VM assignment are not implemented. Do not assume that `rejoiner start --all` means multiple MuMu instances; it concerns profiles in one runtime. Follow the staged isolation tests in the device-testing document before relying on multi-instance control.
 
 ## MuMu Player multi-instance ADB troubleshooting
 
@@ -122,4 +122,4 @@ This means no PID was returned at that moment. Confirm Roblox is installed in th
 
 ### Multi-instance behavior
 
-MuMu multi-instance management is not implemented in the current Rejoiner CLI. The current `rejoiner setup` creates game profiles for one Android/Termux runtime; it does not assign profiles to MuMu instances. `rejoiner start --all` is not multi-instance MuMu control.
+MuMu VM management commands and live ADB endpoint display are present, but the current `rejoiner setup` does not assign profiles to MuMu instances. `rejoiner start --all` is not multi-instance MuMu control.
