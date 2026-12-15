@@ -172,7 +172,7 @@ pub fn run(
     }
 
     ui::header("Hoho Rejoiner · Monitor", env!("CARGO_PKG_VERSION"));
-    println!("  Mode       Foreground · {}", backend.name());
+    println!("  Mode       Foreground · {}", backends.first().map(|backend| backend.name()).unwrap_or("no device"));
     println!(
         "  Targets    {}",
         targets.iter().filter(|item| item.target.enabled).count()
