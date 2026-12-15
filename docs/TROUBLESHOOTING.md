@@ -43,7 +43,7 @@ Process inspection can be restricted or vary across Android versions. The monito
 
 ### Roblox shows a disconnect or kick screen while the app remains open
 
-The Termux CLI currently detects process presence only. It cannot inspect the Roblox accessibility tree or determine that a visible disconnect/kick overlay is present. Screen-level recovery requires a separately integrated and device-verified Android AccessibilityService bridge.
+The Rust CLI detects process presence only in both local Termux and ADB host modes. It cannot inspect the Roblox accessibility tree or determine that a visible disconnect/kick overlay is present. Screen-level recovery requires a separately integrated and device-verified Android AccessibilityService bridge.
 
 ### Discord notifications do not arrive
 
