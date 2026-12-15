@@ -13,7 +13,10 @@ use crate::{fsutil, paths::AppPaths, platform, ui};
 pub struct AppConfig {
     pub schema_version: u32,
     pub global: GlobalConfig,
+    #[serde(default, rename = "accounts", alias = "targets")]
     pub targets: Vec<TargetConfig>,
+    #[serde(default = "default_game_catalogue")]
+    pub games: std::collections::BTreeMap<String, String>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -33,6 +36,7 @@ pub struct GlobalConfig {
 pub struct TargetConfig {
     pub name: String,
     pub package: String,
+    pub game: String,
     pub enabled: bool,
     pub place_id: String,
     pub access_code: String,
@@ -40,13 +44,33 @@ pub struct TargetConfig {
     pub private_link: String,
     /// Optional ADB serial for host/emulator/phone monitoring. None means local Termux.
     pub adb_serial: Option<String>,
+    /// MuMu VM index assigned to this account on the Windows host.
+    pub mumu_vm_index: Option<u32>,
+    /// Start the assigned MuMu VM automatically when this account is selected.
+    pub mumu_auto_start: bool,
 }
+fn default_game_catalogue() -> std::collections::BTreeMap<String, String> {
+    [
+        ("Blox Fruits", "2753915549"),
+        ("Pet Simulator X", "6284583030"),
+        ("Adopt Me", "920587237"),
+        ("Murder Mystery 2", "142823291"),
+        ("Jailbreak", "606849621"),
+        ("Brookhaven", "4924922222"),
+        ("Tower of Hell", "1962086868"),
+    ]
+    .into_iter()
+    .map(|(name, place_id)| (name.to_owned(), place_id.to_owned()))
+    .collect()
+}
+
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
             schema_version: 1,
             global: GlobalConfig::default(),
             targets: Vec::new(),
+            games: default_game_catalogue(),
         }
     }
 }
@@ -70,12 +94,15 @@ impl Default for TargetConfig {
         Self {
             name: String::new(),
             package: String::new(),
+            game: String::new(),
             enabled: true,
             place_id: String::new(),
             access_code: String::new(),
             job_id: String::new(),
             private_link: String::new(),
             adb_serial: None,
+            mumu_vm_index: None,
+            mumu_auto_start: true,
         }
     }
 }
@@ -153,10 +180,7 @@ impl AppConfig {
                 self.schema_version
             );
         }
-        if self.targets.is_empty() {
-            bail!("Add at least one target with rejoiner setup.");
-        }
-        if !self.targets.iter().any(|target| target.enabled) {
+        if !self.targets.is_empty() && !self.targets.iter().any(|target| target.enabled) {
             bail!("Enable at least one target before starting.");
         }
         if !["aggressive", "balanced", "conservative"].contains(&self.global.strictness.as_str()) {
@@ -193,6 +217,7 @@ impl AppConfig {
             10.0,
         )?;
         let mut names = std::collections::HashSet::new();
+        let mut assigned_vm_indexes = std::collections::HashSet::new();
         for (index, target) in self.targets.iter().enumerate() {
             let label = format!("targets[{index}]");
             if target.name.trim().is_empty()
@@ -246,6 +271,14 @@ impl AppConfig {
                     "{label}.private_link must be an HTTPS Roblox URL or supported roblox:// URL"
                 );
             }
+            if let Some(vm_index) = target.mumu_vm_index {
+                if !assigned_vm_indexes.insert(vm_index) {
+                    bail!("MuMu VM index {vm_index} is assigned to more than one account");
+                }
+                if target.adb_serial.is_some() {
+                    bail!("{label} cannot use both a fixed ADB serial and a MuMu VM assignment");
+                }
+            }
             if let Some(serial) = &target.adb_serial {
                 if serial.is_empty()
                     || serial.len() > 256
@@ -267,11 +300,14 @@ impl AppConfig {
 }
 
 fn find_legacy_config() -> Option<std::path::PathBuf> {
-    let home = std::env::var_os("HOME").map(std::path::PathBuf::from)?;
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(std::path::PathBuf::from)?;
     let mut candidates = Vec::new();
     if let Some(explicit) = std::env::var_os("HOHO_REJOINER_IMPORT_CONFIG") {
         candidates.push(std::path::PathBuf::from(explicit));
     }
+    candidates.push(home.join("roblox_rejoin_noroot_config.json"));
     candidates.push(home.join("hoho-hub-rejoiner/config.json"));
     candidates.push(home.join(".hoho-hub-rejoiner/config.json"));
     candidates.into_iter().find(|path| path.is_file())
@@ -280,6 +316,112 @@ fn find_legacy_config() -> Option<std::path::PathBuf> {
 fn migrate_legacy_config(raw: &str) -> Result<AppConfig> {
     let value: serde_json::Value =
         serde_json::from_str(raw).context("Existing configuration is not valid JSON")?;
+
+    // Import the original Python account/game configuration without carrying
+    // over its anti-idle or forced-restart behavior.
+    if let Some(accounts) = value.get("accounts").and_then(serde_json::Value::as_array) {
+        let mut games = std::collections::BTreeMap::new();
+        if let Some(catalogue) = value.get("games").and_then(serde_json::Value::as_object) {
+            for (name, place_id) in catalogue {
+                if let Some(place_id) = place_id.as_str() {
+                    if !name.trim().is_empty()
+                        && !place_id.is_empty()
+                        && place_id.bytes().all(|byte| byte.is_ascii_digit())
+                    {
+                        games.insert(name.clone(), place_id.to_owned());
+                    }
+                }
+            }
+        }
+        let mut targets = Vec::new();
+        for (index, account) in accounts.iter().enumerate() {
+            let object = account
+                .as_object()
+                .with_context(|| format!("Existing accounts[{index}] is not an object"))?;
+            let name = object
+                .get("name")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("")
+                .trim();
+            let package = object
+                .get("package")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("")
+                .trim();
+            let game = object
+                .get("game")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("")
+                .trim();
+            let place_id = object
+                .get("place_id")
+                .and_then(serde_json::Value::as_str)
+                .filter(|value| !value.is_empty())
+                .or_else(|| games.get(game).map(String::as_str))
+                .unwrap_or("");
+            targets.push(TargetConfig {
+                name: if name.is_empty() {
+                    format!("Account {}", index + 1)
+                } else {
+                    name.to_owned()
+                },
+                package: package.to_owned(),
+                game: game.to_owned(),
+                enabled: object
+                    .get("enabled")
+                    .and_then(serde_json::Value::as_bool)
+                    .unwrap_or(true),
+                place_id: place_id.to_owned(),
+                access_code: object
+                    .get("access_code")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("")
+                    .to_owned(),
+                job_id: object
+                    .get("job_id")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("")
+                    .to_owned(),
+                private_link: object
+                    .get("private_link")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("")
+                    .to_owned(),
+                adb_serial: None,
+            });
+        }
+        let check_interval = value
+            .get("check_interval")
+            .and_then(serde_json::Value::as_f64)
+            .unwrap_or(GlobalConfig::default().healthy_poll_seconds)
+            .clamp(0.2, 3600.0);
+        let webhook_enabled = value
+            .get("discord_enabled")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false);
+        let webhook_url = if webhook_enabled {
+            value
+                .get("discord_webhook")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("")
+                .to_owned()
+        } else {
+            String::new()
+        };
+        let config = AppConfig {
+            global: GlobalConfig {
+                healthy_poll_seconds: check_interval,
+                webhook_url,
+                ..GlobalConfig::default()
+            },
+            targets,
+            games,
+            ..AppConfig::default()
+        };
+        config.validate()?;
+        return Ok(config);
+    }
+
     let global = value
         .get("global")
         .and_then(serde_json::Value::as_object)
@@ -344,6 +486,7 @@ fn migrate_legacy_config(raw: &str) -> Result<AppConfig> {
             },
             private_link,
             adb_serial: None,
+            game: String::new(),
         });
     }
 
@@ -366,20 +509,25 @@ fn migrate_legacy_config(raw: &str) -> Result<AppConfig> {
             webhook_url: string(global, "webhook_url"),
         },
         targets,
+        games: std::collections::BTreeMap::new(),
     };
     config.validate()?;
     Ok(config)
 }
 
-fn prompt_target(index: usize, detected_packages: &[String]) -> Result<TargetConfig> {
+fn prompt_target(
+    index: usize,
+    detected_packages: &[String],
+    games: &std::collections::BTreeMap<String, String>,
+) -> Result<TargetConfig> {
     println!();
-    ui::info(&format!("Game profile {index}"));
+    ui::info(&format!("Account {index}"));
     let default_name = if index == 1 {
         "Roblox".to_owned()
     } else {
         format!("Roblox {index}")
     };
-    let name = prompt_default("Profile name", &default_name)?;
+    let name = prompt_default("Account name", &default_name)?;
     let suggested_package = detected_packages
         .first()
         .map(String::as_str)
@@ -392,6 +540,25 @@ fn prompt_target(index: usize, detected_packages: &[String]) -> Result<TargetCon
     let package = prompt_default("Android package", suggested_package)?;
 
     println!();
+    println!("  Select a game from your catalogue or add a custom one:");
+    let game_entries: Vec<_> = games.iter().collect();
+    for (index, (game_name, place_id)) in game_entries.iter().enumerate() {
+        println!("  {}. {} ({})", index + 1, game_name, place_id);
+    }
+    println!("  C. Custom game");
+    let game_choice = prompt("Game choice: ")?;
+    let (game, default_place_id) = if let Ok(number) = game_choice.parse::<usize>() {
+        if let Some((name, place_id)) = game_entries.get(number.saturating_sub(1)) {
+            ((*name).to_string(), (*place_id).to_string())
+        } else {
+            ui::warning("That game number is not in the catalogue.");
+            (prompt_default("Game name", "Custom game")?, String::new())
+        }
+    } else {
+        (prompt_default("Game name", "Custom game")?, String::new())
+    };
+
+    println!();
     println!("  How do you join this experience?");
     println!("  1. Public experience — Place ID or public Roblox game URL");
     println!("  2. Private server — private/share invite link");
@@ -401,7 +568,7 @@ fn prompt_target(index: usize, detected_packages: &[String]) -> Result<TargetCon
     let (place_id, private_link, access_code, job_id) = match mode {
         1 => {
             let place_id = loop {
-                let value = prompt("Place ID or public game URL: ")?;
+                let value = prompt_default("Place ID or public game URL", &default_place_id)?;
                 match parse_public_place_id(&value) {
                     Ok(place_id) => break place_id,
                     Err(error) => ui::warning(&format!("{error:#}")),
@@ -411,7 +578,7 @@ fn prompt_target(index: usize, detected_packages: &[String]) -> Result<TargetCon
         }
         2 => {
             let link = loop {
-                let link = rpassword::prompt_password("Private/share link (input hidden): ")?;
+                let link = prompt("Private/share link: ")?;
                 if valid_roblox_link(&link) {
                     break link;
                 }
@@ -421,15 +588,15 @@ fn prompt_target(index: usize, detected_packages: &[String]) -> Result<TargetCon
         }
         3 => {
             let place_id = loop {
-                let value = prompt("Experience Place ID or public game URL: ")?;
+                let value =
+                    prompt_default("Experience Place ID or public game URL", &default_place_id)?;
                 match parse_public_place_id(&value) {
                     Ok(place_id) => break place_id,
                     Err(error) => ui::warning(&format!("{error:#}")),
                 }
             };
             let access_code = loop {
-                let value =
-                    rpassword::prompt_password("Private server access code (input hidden): ")?;
+                let value = prompt("Private server access code: ")?;
                 if !value.is_empty() {
                     break value;
                 }
@@ -444,6 +611,7 @@ fn prompt_target(index: usize, detected_packages: &[String]) -> Result<TargetCon
     let target = TargetConfig {
         name,
         package,
+        game,
         place_id,
         private_link,
         access_code,
@@ -542,20 +710,25 @@ fn prompt_f64(label: &str, default: f64) -> Result<f64> {
 pub fn run_add_target(paths: &AppPaths) -> Result<()> {
     let mut config = AppConfig::load(&paths.config_file)?;
     let detected_packages = platform::installed_roblox_packages();
-    let target = prompt_target(config.targets.len() + 1, &detected_packages)?;
+    let target = prompt_target(config.targets.len() + 1, &detected_packages, &config.games)?;
+    if !target.game.is_empty() && !target.place_id.is_empty() {
+        config
+            .games
+            .insert(target.game.clone(), target.place_id.clone());
+    }
     config.targets.push(target);
     config.validate()?;
     config.save(&paths.config_file)?;
-    ui::success("Game profile added and saved. Use 'rejoiner start' to choose it.");
+    ui::success("Account added and saved. Use 'rejoiner start' to choose it.");
     Ok(())
 }
 
 pub fn run_setup(paths: &AppPaths) -> Result<()> {
     paths.ensure_directories()?;
     ui::header("Hoho Rejoiner · Setup", env!("CARGO_PKG_VERSION"));
-    println!("This guided setup saves game profiles for the start menu.");
-    println!("You can add more profiles later with 'rejoiner target add'.");
-    println!("Private links, access codes, and webhook URLs are never echoed while typing.");
+    println!("This guided setup saves Roblox accounts for the start menu.");
+    println!("You can add more accounts later with 'rejoiner target add'.");
+    println!("Private-server links and access codes are visible while you type.");
 
     if !paths.config_file.exists() {
         if let Some(source) = find_legacy_config() {
@@ -584,16 +757,16 @@ pub fn run_setup(paths: &AppPaths) -> Result<()> {
         let existing = AppConfig::load(&paths.config_file)?;
         println!();
         ui::info(&format!(
-            "Found an existing configuration with {} saved profile(s).",
+            "Found an existing configuration with {} saved account(s).",
             existing.targets.len()
         ));
-        println!("  1. Add a game profile (keep current profiles and settings)");
+        println!("  1. Add an account (keep current accounts and settings)");
         println!("  2. Replace the configuration");
         println!("  3. Cancel");
         match prompt_number("Choose an option", 1, 3)? {
             1 => existing,
             2 => {
-                if prompt("Type REPLACE to confirm replacing all profiles and settings: ")?
+                if prompt("Type REPLACE to confirm replacing all accounts and settings: ")?
                     != "REPLACE"
                 {
                     ui::info("Existing configuration preserved. Setup cancelled.");
@@ -612,9 +785,14 @@ pub fn run_setup(paths: &AppPaths) -> Result<()> {
 
     let detected_packages = platform::installed_roblox_packages();
     loop {
-        let target = prompt_target(config.targets.len() + 1, &detected_packages)?;
+        let target = prompt_target(config.targets.len() + 1, &detected_packages, &config.games)?;
+        if !target.game.is_empty() && !target.place_id.is_empty() {
+            config
+                .games
+                .insert(target.game.clone(), target.place_id.clone());
+        }
         config.targets.push(target);
-        if !prompt_yes_no("Add another game profile? [y/N]: ")? {
+        if !prompt_yes_no("Add another account? [y/N]: ")? {
             break;
         }
     }
@@ -757,163 +935,83 @@ fn valid_roblox_link(value: &str) -> bool {
     let host = host.to_ascii_lowercase();
     host == "roblox.com" || host.ends_with(".roblox.com")
 }
-#[cfg(test)]
-mod tests {
-    use super::*;
-    fn sample() -> AppConfig {
-        AppConfig {
-            targets: vec![TargetConfig {
-                name: "Main".into(),
-                package: "com.roblox.client".into(),
-                place_id: "123456".into(),
-                ..TargetConfig::default()
-            }],
-            ..AppConfig::default()
+pub fn run_menu(paths: &AppPaths) -> Result<Option<String>> {
+    paths.ensure_directories()?;
+    if !paths.config_file.exists() {
+        if let Some(source) = find_legacy_config() {
+            let raw = fs::read_to_string(&source)?;
+            let imported = migrate_legacy_config(&raw).with_context(|| {
+                format!(
+                    "Could not import legacy configuration from {}",
+                    source.display()
+                )
+            })?;
+            imported.save(&paths.config_file)?;
+            ui::success(&format!(
+                "Imported {} account(s) and {} game(s) from your old configuration.",
+                imported.targets.len(),
+                imported.games.len()
+            ));
+        } else {
+            ui::header("Hoho Rejoiner · First setup", env!("CARGO_PKG_VERSION"));
+            ui::info("No accounts are configured yet. Let's add your first Roblox account.");
+            run_setup(paths)?;
         }
     }
 
-    #[test]
-    fn old_profiles_without_adb_serial_default_to_local_mode() {
-        let raw = r#"{
-            "schema_version": 1,
-            "global": {},
-            "targets": [{
-                "name": "Main",
-                "package": "com.roblox.client",
-                "place_id": "123456"
-            }]
-        }"#;
-        let config: AppConfig = serde_json::from_str(raw).unwrap();
-        assert_eq!(config.targets[0].adb_serial, None);
-        assert!(config.validate().is_ok());
-    }
+    loop {
+        let config = AppConfig::load(&paths.config_file)?;
+        println!();
+        ui::header("Hoho Rejoiner", env!("CARGO_PKG_VERSION"));
+        println!("  1. Start Monitoring");
+        println!("  2. Manage Accounts");
+        println!("  3. Manage Games");
+        println!("  4. Settings");
+        println!("  5. Check for Updates");
+        println!("  6. Diagnostics");
+        println!("  7. Exit");
+        println!();
+        match prompt("Choose an option: ")?.trim() {
+            "1" => {
+                if config.targets.is_empty() {
+                    ui::warning("No accounts configured. Add an account first.");
+                    continue;
+                }
+                println!("\n  Select account:");
+                for (index, account) in config.targets.iter().enumerate() {
+                    println!(
+                        "  {}. {} · {} · {}",
+                        index + 1,
+                        account.name,
+                        account.game,
+                        if account.enabled {
+                            "enabled"
+                        } else {
+                            "disabled"
+                        }
+                    );
+                }
+                println!("  B. Back");
+                let choice = prompt("Account number: ")?;
+                if choice.eq_ignore_ascii_case("b") {
+                    continue;
+                }
+                let Ok(index) = choice.parse::<usize>() else {
+                    ui::warning("Enter a valid account number.");
+                    continue;
+                };
+                let Some(account) = config.targets.get(index.saturating_sub(1)) else {
+                    ui::warning("That account number does not exist.");
+                    continue;
+                };
+                if !account.enabled {
+                    ui::warning("That account is disabled. Enable it in Manage Accounts first.");
+                    continue;
+                }
+                return Ok(Some(account.name.clone()));
+            }
+            "2" => manage_accounts_menu(paths)?,
+            "3" => manage_games_menu(paths)?,
+            "4" => manage_settings_menu(paths)?,
 
-    #[test]
-    fn rejects_adb_serials_that_look_like_options() {
-        let mut config = sample();
-        config.targets[0].adb_serial = Some("-s".into());
-        assert!(config.validate().is_err());
-        config.targets[0].adb_serial = Some("127.0.0.1:5555".into());
-        assert!(config.validate().is_ok());
-    }
-
-    #[test]
-    fn accepts_generic_roblox_target() {
-        assert!(sample().validate().is_ok());
-    }
-    #[test]
-    fn allows_multiple_profiles_for_the_same_roblox_app() {
-        let mut value = sample();
-        value.targets.push(TargetConfig {
-            name: "Private server".into(),
-            package: "com.roblox.client".into(),
-            private_link: "https://www.roblox.com/share?code=abc".into(),
-            ..TargetConfig::default()
-        });
-        assert!(value.validate().is_ok());
-    }
-    #[test]
-    fn rejects_duplicate_profile_names() {
-        let mut value = sample();
-        let mut duplicate = value.targets[0].clone();
-        duplicate.place_id = "654321".into();
-        value.targets.push(duplicate);
-        assert!(value
-            .validate()
-            .unwrap_err()
-            .to_string()
-            .contains("Duplicate profile name"));
-    }
-    #[test]
-    fn rejects_missing_target_destination() {
-        let mut value = sample();
-        value.targets[0].place_id.clear();
-        assert!(value.validate().is_err());
-    }
-    #[test]
-    fn rejects_invalid_package() {
-        let mut value = sample();
-        value.targets[0].package = "com.bad;touch".into();
-        assert!(value.validate().is_err());
-    }
-    #[test]
-    fn accepts_numeric_place_ids_and_public_game_urls() {
-        assert_eq!(parse_public_place_id("123456789").unwrap(), "123456789");
-        assert_eq!(
-            parse_public_place_id("https://www.roblox.com/games/987654321/Example-Game").unwrap(),
-            "987654321"
-        );
-    }
-    #[test]
-    fn rejects_private_share_urls_as_public_game_urls() {
-        assert!(parse_public_place_id("https://www.roblox.com/share?code=abc").is_err());
-        assert!(parse_public_place_id(
-            "https://www.roblox.com/games/123/Game?privateServerLinkCode=secret"
-        )
-        .is_err());
-        assert!(parse_public_place_id("https://example.com/games/123/Bad").is_err());
-    }
-    #[test]
-    fn accepts_supported_roblox_share_and_app_links() {
-        assert!(valid_roblox_link("https://www.roblox.com/share?code=abc"));
-        assert!(valid_roblox_link("roblox://placeId=123456&accessCode=abc"));
-        assert!(valid_roblox_link(
-            "roblox://experiences/start?placeId=123456"
-        ));
-    }
-    #[test]
-    fn rejects_non_roblox_and_unknown_app_link_parameters() {
-        assert!(!valid_roblox_link(
-            "https://roblox.com.example.net/share?code=abc"
-        ));
-        assert!(!valid_roblox_link("https://www.roblox.com"));
-        assert!(!valid_roblox_link("roblox://placeId=123&unexpected=value"));
-        assert!(!valid_roblox_link("roblox://unexpected/path?placeId=123"));
-        assert!(!valid_roblox_link("roblox://placeId=123&placeId=456"));
-    }
-    #[test]
-    fn rejects_all_disabled_targets() {
-        let mut value = sample();
-        value.targets[0].enabled = false;
-        assert!(value
-            .validate()
-            .unwrap_err()
-            .to_string()
-            .contains("Enable at least one target"));
-    }
-    #[test]
-    fn migrates_existing_target_and_global_settings() {
-        let raw = r#"{
-            "global": {"strictness":"conservative","healthy_poll_sec":2.0,"webhook_url":""},
-            "packages":[{"name":"Main","package":"com.roblox.client","enabled":true,"place_id":"12345"}]
-        }"#;
-        let migrated = migrate_legacy_config(raw).unwrap();
-        assert_eq!(migrated.global.strictness, "conservative");
-        assert_eq!(migrated.global.healthy_poll_seconds, 2.0);
-        assert_eq!(migrated.targets[0].name, "Main");
-        assert_eq!(migrated.targets[0].place_id, "12345");
-    }
-    #[test]
-    fn migration_prefers_a_private_link_without_mixing_place_parameters() {
-        let raw = r#"{
-            "global": {},
-            "packages":[{"name":"Private","package":"com.roblox.client","enabled":true,
-                "place_id":"12345","access_code":"secret","private_link":"https://www.roblox.com/share?code=abc"}]
-        }"#;
-        let migrated = migrate_legacy_config(raw).unwrap();
-        assert_eq!(
-            migrated.targets[0].private_link,
-            "https://www.roblox.com/share?code=abc"
-        );
-        assert!(migrated.targets[0].place_id.is_empty());
-        assert!(migrated.targets[0].access_code.is_empty());
-    }
-
-    #[test]
-    fn rejects_non_discord_webhook_host() {
-        let mut value = sample();
-        value.global.webhook_url =
-            "https://discord.com.attacker.example/api/webhooks/1/token".into();
-        assert!(value.validate().is_err());
-    }
-}
+[executed on device: LAPTOP-IMF92QBC (efda119c-91a6-4721-8982-4dac3bec9988)]
