@@ -185,7 +185,7 @@ pub fn run(
             .filter(|runtime| runtime.target.enabled && runtime.state.state != "unavailable")
             .map(|runtime| runtime.target.package.clone())
             .collect();
-        let running_packages = backend.running_packages(&packages);
+        let running_packages = backend.running_packages(&packages)?;
         for runtime in &mut targets {
             if !runtime.target.enabled || runtime.state.state == "unavailable" {
                 continue;
