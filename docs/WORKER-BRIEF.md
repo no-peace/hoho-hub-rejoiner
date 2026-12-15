@@ -86,7 +86,7 @@ There are **three separate surfaces**:
 1. Discover `mumu-cli.exe` and matching `adb` (path overrides + clear errors).  
 2. Parse `mumu-cli.exe info --vmindex all` into **typed** records (fixtures + tests).  
 3. Never hard-code ports; refresh inventory after every start/restart.  
-4. Every ADB call uses `-s SERIAL`; refuse unscoped multi-device ops.  
+4. Every device-specific ADB operation uses `-s SERIAL`; only device discovery (`adb devices`) and endpoint connection (`adb connect`) are intentionally unscoped.  
 5. Readiness stages with timeouts: MuMu up → ADB device → boot completed → package present.  
 6. Keep root disabled in normal recovery. If force-stop is later wired into recovery, make the root preference explicit and verify `id` before force-stop.  
 
