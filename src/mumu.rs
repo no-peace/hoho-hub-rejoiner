@@ -213,6 +213,11 @@ pub fn list() -> Result<()> {
     bail!("MuMu host management is available only in the Windows build of Rejoiner.")
 }
 
+#[cfg(not(windows))]
+pub fn instances() -> Result<Vec<MumuInstance>> {
+    bail!("MuMu host management is available only in the Windows build of Rejoiner.")
+}
+
 /// Ask MuMu to start one explicitly selected VM. This reports command
 /// acceptance only; readiness and ADB connectivity are verified separately.
 #[cfg(windows)]
