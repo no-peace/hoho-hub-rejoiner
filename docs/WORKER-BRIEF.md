@@ -18,7 +18,7 @@ There are **three separate surfaces**:
 |---------|--------|-----|
 | **Rust CLI on Termux** (`rejoiner`) | Implemented baseline v0.1.0 | Process monitor + launch intent recovery |
 | **Android APK** | Separate product ~0.6.0 | Accessibility UI detect + optional root force-stop |
-| **Windows + ADB host monitor** | Sprint 1 implementation written; verification pending | One selected ADB device monitor; MuMu inventory endpoint parsing |
+| **Windows + ADB host monitor** | Sprint 1 source implementation written; verification pending | One selected ADB device monitor; MuMu-first, generic ADB phones/cloud phones |
 
 **Hard truths (never violate in docs or code comments):**
 
