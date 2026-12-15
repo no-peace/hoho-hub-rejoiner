@@ -55,7 +55,7 @@ info "Stable release: $VERSION ($TAG)"
 info "Downloading the prebuilt Android binary; no Rust toolchain is required..."
 curl --fail --silent --show-error --location "$RELEASE_URL/$ASSET" -o "$STAGE/$ASSET" ||
     fail "The release does not contain $ASSET. Ask the maintainer to publish this architecture."
-curl --fail --silent --show-error --location "$RELEASE_URL/SHA256SUMS" -o "$STAGE/SHA256SUMS" ||
+curl --fail --silent --show-error --location "$RELEASE_URL/SHA256SUMS.txt" -o "$STAGE/SHA256SUMS" ||
     fail "The release is missing SHA256SUMS."
 
 EXPECTED_HASH="$(awk -v name="$ASSET" '$2 == name {print $1}' "$STAGE/SHA256SUMS")"
