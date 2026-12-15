@@ -1,6 +1,6 @@
 use crate::{command, config::TargetConfig, device::DeviceBackend, platform};
 use anyhow::{bail, Context, Result};
-use std::{path::PathBuf, time::Duration};
+use std::{net::Ipv6Addr, path::PathBuf, time::Duration};
 
 const ADB_TIMEOUT: Duration = Duration::from_secs(8);
 const ROOT_TIMEOUT: Duration = Duration::from_secs(5);
@@ -72,7 +72,10 @@ impl AdbBackend {
     pub fn list_devices() -> Result<Vec<AdbDevice>> {
         let adb = find_adb()?;
         let output = command::run(&adb.to_string_lossy(), &["devices", "-l"], ADB_TIMEOUT)?;
-        if !output.success() {
+        if output.timed_out {
+            bail!("ADB device discovery timed out.");
+        }
+        if !output.status.success() {
             bail!(
                 "ADB device discovery failed (exit status {}).",
                 output.status.code().unwrap_or(-1)
@@ -86,7 +89,8 @@ impl AdbBackend {
         let adb = find_adb()?;
         let output = command::run(&adb.to_string_lossy(), &["connect", endpoint], ADB_TIMEOUT)?;
         let text = format!("{} {}", output.stdout, output.stderr).to_ascii_lowercase();
-        if !output.success()
+        if output.timed_out
+            || !output.status.success()
             || text.contains("unable to connect")
             || text.contains("failed to connect")
         {
@@ -109,34 +113,39 @@ impl DeviceBackend for AdbBackend {
             bail!("Invalid Android package identifier");
         }
         let output = self.shell(&["pm", "path", package])?;
-        Ok(output.success()
-            && output
-                .stdout
-                .lines()
-                .any(|line| line.trim().starts_with("package:")))
+        if output.timed_out {
+            bail!("ADB package lookup timed out on the selected device.");
+        }
+        if !output.status.success() {
+            bail!("ADB package lookup failed on the selected device.");
+        }
+        Ok(output
+            .stdout
+            .lines()
+            .any(|line| line.trim().starts_with("package:")))
     }
 
     fn is_process_running(&self, package: &str) -> Result<bool> {
         if !platform::valid_package(package) {
             bail!("Invalid Android package identifier");
         }
+
         let pid = self.shell(&["pidof", package])?;
+        if pid.timed_out {
+            bail!("ADB process lookup timed out on the selected device.");
+        }
         if pid.success() && !pid.stdout.trim().is_empty() {
             return Ok(true);
         }
+
         let ps = self.shell(&["ps", "-A"])?;
-        if !ps.success() {
-            return Ok(false);
+        if ps.timed_out {
+            bail!("ADB process-list lookup timed out on the selected device.");
         }
-        Ok(ps.stdout.lines().skip(1).any(|line| {
-            line.split_whitespace().any(|column| {
-                let name = column.rsplit('/').next().unwrap_or(column);
-                name == package
-                    || name
-                        .strip_prefix(package)
-                        .is_some_and(|suffix| suffix.starts_with(':'))
-            })
-        }))
+        if !ps.status.success() {
+            bail!("ADB could not read the process list on the selected device.");
+        }
+        Ok(process_list_contains(&ps.stdout, package))
     }
 
     fn launch(&self, target: &TargetConfig) -> Result<()> {
@@ -154,10 +163,14 @@ impl DeviceBackend for AdbBackend {
             "-p",
             &target.package,
         ])?;
-        if !output.success()
-            || format!("{}{}", output.stdout, output.stderr)
-                .to_ascii_lowercase()
-                .contains("error:")
+        let response = format!("{} {}", output.stdout, output.stderr).to_ascii_lowercase();
+        if output.timed_out {
+            bail!("Android launch request timed out on the selected device.");
+        }
+        if !output.status.success()
+            || response.contains("error:")
+            || response.contains("exception")
+            || response.contains("unable to resolve intent")
         {
             // Android may echo private links. Never include raw ADB output in errors or logs.
             bail!(
@@ -176,20 +189,33 @@ impl DeviceBackend for AdbBackend {
             return Ok(false);
         }
         let output = self.shell(&["am", "force-stop", package])?;
-        if !output.success() {
+        if output.timed_out || !output.status.success() {
             bail!("Android force-stop failed on the selected ADB device.");
         }
         Ok(true)
+    }
+
+    fn running_packages(&self, packages: &[String]) -> Result<std::collections::HashSet<String>> {
+        let mut running = std::collections::HashSet::new();
+        for package in packages {
+            if self.is_process_running(package)? {
+                running.insert(package.clone());
+            }
+        }
+        Ok(running)
     }
 }
 
 pub fn parse_devices(output: &str) -> Vec<AdbDevice> {
     let lines: Vec<&str> = output.lines().collect();
-    let start = lines
+    let Some(start) = lines
         .iter()
         .position(|line| line.trim() == "List of devices attached")
         .map(|index| index + 1)
-        .unwrap_or(0);
+    else {
+        return Vec::new();
+    };
+
     lines
         .iter()
         .skip(start)
@@ -197,7 +223,7 @@ pub fn parse_devices(output: &str) -> Vec<AdbDevice> {
             let mut columns = line.split_whitespace();
             let serial = columns.next()?;
             let state = columns.next()?;
-            if serial.is_empty() || state.is_empty() || line.starts_with('*') || serial == "List" {
+            if line.starts_with('*') {
                 return None;
             }
             Some(AdbDevice {
@@ -209,11 +235,25 @@ pub fn parse_devices(output: &str) -> Vec<AdbDevice> {
         .collect()
 }
 
+fn process_list_contains(output: &str, package: &str) -> bool {
+    output.lines().skip(1).any(|line| {
+        line.split_whitespace().any(|column| {
+            let name = column.rsplit('/').next().unwrap_or(column);
+            name == package
+                || name
+                    .strip_prefix(package)
+                    .is_some_and(|suffix| suffix.starts_with(':'))
+        })
+    })
+}
+
 fn validate_serial(value: &str) -> Result<()> {
     if value.is_empty()
         || value.len() > 256
         || value.starts_with('-')
-        || value.chars().any(|character| character.is_whitespace() || character.is_control())
+        || value
+            .chars()
+            .any(|character| character.is_whitespace() || character.is_control())
     {
         bail!("ADB serial is empty or invalid.");
     }
@@ -221,15 +261,31 @@ fn validate_serial(value: &str) -> Result<()> {
 }
 
 fn validate_endpoint(value: &str) -> Result<()> {
-    let Some((host, port)) = value.rsplit_once(':') else {
-        bail!("ADB endpoint must use host:port format.");
+    let (host, port) = if let Some(rest) = value.strip_prefix('[') {
+        let (host, port) = rest
+            .split_once("]:")
+            .context("Bracketed IPv6 ADB endpoints must use [address]:port format")?;
+        host.parse::<Ipv6Addr>()
+            .context("ADB endpoint IPv6 address is invalid")?;
+        (host, port)
+    } else {
+        let (host, port) = value
+            .rsplit_once(':')
+            .context("ADB endpoint must use host:port format")?;
+        if host.contains(':') {
+            bail!("IPv6 ADB endpoints must use [address]:port format.");
+        }
+        if host.is_empty()
+            || !host.chars().all(|character| {
+                character.is_ascii_alphanumeric() || matches!(character, '.' | '-')
+            })
+        {
+            bail!("ADB endpoint host is invalid.");
+        }
+        (host, port)
     };
-    if host.is_empty()
-        || !host.chars().all(|character| {
-            character.is_ascii_alphanumeric()
-                || matches!(character, '.' | '-' | ':' | '[' | ']')
-        })
-    {
+
+    if host.is_empty() {
         bail!("ADB endpoint host is invalid.");
     }
     let port = port
@@ -249,6 +305,7 @@ fn find_adb() -> Result<PathBuf> {
         }
         bail!("HOHO_ADB does not point to an existing ADB executable.");
     }
+
     let executable = if cfg!(windows) { "adb.exe" } else { "adb" };
     if let Some(path) = std::env::var_os("PATH") {
         for directory in std::env::split_paths(&path) {
@@ -258,18 +315,26 @@ fn find_adb() -> Result<PathBuf> {
             }
         }
     }
+
     #[cfg(windows)]
     {
         for variable in ["ProgramFiles", "ProgramFiles(x86)"] {
             if let Some(root) = std::env::var_os(variable) {
                 let install = PathBuf::from(root).join("Netease/MuMuPlayer");
+                let mut candidates = Vec::new();
                 if let Ok(versions) = std::fs::read_dir(install.join("nx_device")) {
                     for version in versions.flatten() {
                         let candidate = version.path().join("shell/adb.exe");
                         if candidate.is_file() {
-                            return Ok(candidate);
+                            candidates.push(candidate);
                         }
                     }
+                }
+                candidates.sort_by(|left, right| {
+                    adb_version_key(right).cmp(&adb_version_key(left))
+                });
+                if let Some(candidate) = candidates.into_iter().next() {
+                    return Ok(candidate);
                 }
                 let main_adb = install.join("nx_main/adb.exe");
                 if main_adb.is_file() {
@@ -278,9 +343,21 @@ fn find_adb() -> Result<PathBuf> {
             }
         }
     }
+
     bail!(
         "ADB executable was not found. Install Android platform-tools, add adb to PATH, or set HOHO_ADB to its full path."
     )
+}
+
+#[cfg(windows)]
+fn adb_version_key(path: &std::path::Path) -> Vec<u64> {
+    path.parent()
+        .and_then(std::path::Path::file_name)
+        .and_then(std::ffi::OsStr::to_str)
+        .unwrap_or_default()
+        .split('.')
+        .map(|part| part.parse::<u64>().unwrap_or(0))
+        .collect()
 }
 
 #[cfg(test)]
@@ -299,20 +376,37 @@ mod tests {
     }
 
     #[test]
-    fn parses_devices_after_adb_daemon_startup_banner() {
+    fn ignores_adb_startup_banner_and_requires_device_header() {
         let devices = parse_devices(
             "* daemon not running; starting now at tcp:5037 *\nList of devices attached\nphone device\n",
         );
         assert_eq!(devices.len(), 1);
         assert_eq!(devices[0].serial, "phone");
+        assert!(parse_devices("* daemon not running; starting now at tcp:5037 *").is_empty());
     }
 
     #[test]
-    fn rejects_invalid_endpoints() {
+    fn detects_exact_and_secondary_process_names() {
+        let output = "USER PID NAME ARGS\nu0_a60 100 com.roblox.client com.roblox.client\nu0_a60 101 com.roblox.client:network com.roblox.client:network\nu0_a60 102 com.roblox.client2 com.roblox.client2\n";
+        assert!(process_list_contains(output, "com.roblox.client"));
+        assert!(!process_list_contains(output, "com.example.roblox"));
+    }
+
+    #[test]
+    fn validates_host_port_and_bracketed_ipv6_endpoints() {
         assert!(validate_endpoint("127.0.0.1").is_err());
         assert!(validate_endpoint("host:0").is_err());
         assert!(validate_endpoint("host:65536").is_err());
         assert!(validate_endpoint("host:5037;whoami").is_err());
         assert!(validate_endpoint("host:5555").is_ok());
+        assert!(validate_endpoint("[::1]:5555").is_ok());
+        assert!(validate_endpoint("::1:5555").is_err());
+    }
+
+    #[test]
+    fn rejects_serials_that_could_be_parsed_as_adb_options() {
+        assert!(validate_serial("-s").is_err());
+        assert!(validate_serial("127.0.0.1:5555").is_ok());
+        assert!(validate_serial("phone-01").is_ok());
     }
 }
