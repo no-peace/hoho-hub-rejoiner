@@ -240,7 +240,7 @@ fn show_status(paths: &AppPaths, json: bool) -> Result<()> {
         .and_then(serde_json::Value::as_array);
     let snapshot = serde_json::json!({
         "application": "Hoho Rejoiner", "version": VERSION, "monitor": monitor_state,
-        "monitor_active": monitor_active, "last_monitor_snapshot": monitor_snapshot.clone(),
+        "monitor_active": if cfg!(unix) { Some(monitor_active) } else { None::<bool> }, "last_monitor_snapshot": monitor_snapshot.clone(),
         "configuration": if config.is_some() { "valid" } else { "not_configured_or_invalid" },
         "targets": config.as_ref().map(|value| value.targets.iter().map(|target| serde_json::json!({
             "name": target.name, "package": target.package, "enabled": target.enabled
