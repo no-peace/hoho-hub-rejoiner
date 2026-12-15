@@ -4,7 +4,7 @@
 
 ## Separation of responsibilities
 
-The existing Android/Termux build continues to run the current monitor directly on Android. The Windows build is being extended into a host controller that can manage MuMu instances through MuMu's local management CLI and ADB.
+The existing Android/Termux build continues to run the current monitor directly on Android. The Windows build is being extended into a host-side ADB controller: MuMu is the first emulator target, while physical Android phones and cloud phones can use the same backend whenever they expose a normal ADB serial or host:port endpoint.
 
 The Android profile configuration and Windows instance assignments are different concerns. A game profile describes a Roblox destination and package. A Windows assignment will associate that profile with one MuMu VM index. Do not treat `rejoiner start --all` as multi-instance support.
 
