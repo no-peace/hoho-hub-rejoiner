@@ -129,7 +129,7 @@ A manual `test` launch is not counted by the monitor and does not prove that a s
 The configuration is stored at:
 
 - Termux: `$HOME/.config/hoho-rejoiner/config.json`
-- Windows: `%APPDATA%\\hoho-rejoiner\\config.json` by default
+- Windows: `%APPDATA%\hoho-rejoiner\config.json` by default
 
 Use `rejoiner paths` to print the exact paths selected on the current platform.
 
