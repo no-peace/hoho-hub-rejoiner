@@ -145,8 +145,8 @@ fn now_seconds() -> u64 {
 }
 
 fn install_release(paths: &AppPaths, agent: &ureq::Agent, manifest: &UpdateManifest) -> Result<()> {
-    if !cfg!(target_os = "android") {
-        bail!("Automatic binary replacement is currently supported only in Android/Termux. Download the release manually on other platforms.");
+    if !cfg!(any(target_os = "android", windows)) {
+        bail!("Automatic binary updates are supported on Android/Termux and Windows.");
     }
     let api_url = format!(
         "https://api.github.com/repos/no-peace/hoho-hub-rejoiner/releases/tags/{}",
@@ -169,14 +169,21 @@ fn install_release(paths: &AppPaths, agent: &ureq::Agent, manifest: &UpdateManif
         bail!("The enabled update is not a published stable GitHub release.");
     }
 
-    let arch = match std::env::consts::ARCH {
-        "aarch64" => "aarch64",
-        "arm" => "armv7",
-        "x86" => "i686",
-        "x86_64" => "x86_64",
-        other => bail!("Unsupported Android architecture: {other}"),
+    let asset_name = if cfg!(windows) {
+        if std::env::consts::ARCH != "x86_64" {
+            bail!("Automatic Windows updates currently support x86_64 only.");
+        }
+        "rejoiner-windows-x86_64.exe".to_owned()
+    } else {
+        let arch = match std::env::consts::ARCH {
+            "aarch64" => "aarch64",
+            "arm" => "armv7",
+            "x86" => "i686",
+            "x86_64" => "x86_64",
+            other => bail!("Unsupported Android architecture: {other}"),
+        };
+        format!("rejoiner-android-{arch}")
     };
-    let asset_name = format!("rejoiner-android-{arch}");
     let asset = release
         .assets
         .iter()
@@ -240,6 +247,13 @@ fn install_release(paths: &AppPaths, agent: &ureq::Agent, manifest: &UpdateManif
         }
         let current =
             std::env::current_exe().context("Could not locate the installed executable")?;
+        #[cfg(windows)]
+        {
+            schedule_windows_update(&stage_dir, &staged, &current, &manifest.version)?;
+            return Ok(());
+        }
+        #[cfg(target_os = "android")]
+        {
         let previous = stage_dir.join("rejoiner.previous");
         fs::copy(&current, &previous).context("Could not stage the temporary rollback copy")?;
         #[cfg(unix)]
@@ -262,9 +276,73 @@ fn install_release(paths: &AppPaths, agent: &ureq::Agent, manifest: &UpdateManif
             bail!("New binary failed its post-install check; previous version restored.");
         }
         Ok(())
+        }
     })();
+    #[cfg(target_os = "android")]
     let _ = fs::remove_dir_all(&stage_dir);
     result
+}
+
+#[cfg(windows)]
+fn schedule_windows_update(
+    stage_dir: &Path,
+    staged: &Path,
+    current: &Path,
+    version: &str,
+) -> Result<()> {
+    let script = stage_dir.join("apply-update.ps1");
+    let script_body = r#"
+param(
+    [Parameter(Mandatory=$true)][string]$Target,
+    [Parameter(Mandatory=$true)][string]$Staged,
+    [Parameter(Mandatory=$true)][string]$Version,
+    [Parameter(Mandatory=$true)][int]$ParentPid
+)
+$ErrorActionPreference = "Stop"
+$backup = "$Target.rollback"
+try {
+    Wait-Process -Id $ParentPid -ErrorAction SilentlyContinue
+    if (Test-Path $backup) { Remove-Item $backup -Force }
+    Move-Item $Target $backup
+    try {
+        Move-Item $Staged $Target
+        $reported = (& $Target --version | Out-String)
+        if ($LASTEXITCODE -ne 0 -or $reported -notmatch [regex]::Escape($Version)) {
+            throw "Updated executable failed its version check."
+        }
+        Remove-Item $backup -Force
+    }
+    catch {
+        if (Test-Path $Target) { Remove-Item $Target -Force }
+        if (Test-Path $backup) { Move-Item $backup $Target }
+        throw
+    }
+}
+finally {
+    Remove-Item (Split-Path -Parent $Staged) -Recurse -Force -ErrorAction SilentlyContinue
+}
+"#;
+    fs::write(&script, script_body).context("Could not prepare the Windows update helper")?;
+    Command::new("powershell.exe")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+        ])
+        .arg(&script)
+        .arg("-Target")
+        .arg(current)
+        .arg("-Staged")
+        .arg(staged)
+        .arg("-Version")
+        .arg(version)
+        .arg("-ParentPid")
+        .arg(std::process::id().to_string())
+        .spawn()
+        .context("Could not start the Windows update helper")?;
+    Ok(())
 }
 
 fn download_to(agent: &ureq::Agent, url: &str, path: &Path) -> Result<()> {
@@ -295,6 +373,7 @@ fn read_url(agent: &ureq::Agent, url: &str) -> Result<String> {
         .context("Release checksum file is not valid text")
 }
 
+#[cfg(not(windows))]
 fn sha256(path: &Path) -> Result<String> {
     let output = Command::new("sha256sum")
         .arg(path)
@@ -309,4 +388,23 @@ fn sha256(path: &Path) -> Result<String> {
         .next()
         .unwrap_or("")
         .to_ascii_lowercase())
+}
+
+#[cfg(windows)]
+fn sha256(path: &Path) -> Result<String> {
+    let output = Command::new("certutil.exe")
+        .arg("-hashfile")
+        .arg(path)
+        .arg("SHA256")
+        .output()
+        .context("Could not run certutil to verify the downloaded binary")?;
+    if !output.status.success() {
+        bail!("certutil could not calculate the downloaded binary checksum.");
+    }
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .map(str::trim)
+        .find(|line| line.len() == 64 && line.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        .map(str::to_ascii_lowercase)
+        .context("certutil returned an invalid SHA-256 digest")
 }
