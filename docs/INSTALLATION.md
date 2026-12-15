@@ -1,67 +1,113 @@
 # Installation and upgrades
 
-## Requirements
+Hoho Rejoiner ships as two platform-specific builds from one Rust codebase:
 
-- Android device with Termux installed.
-- Internet access for package installation and source download.
-- At least 700 MB free storage is recommended for a release build.
-- The Termux Rust package and native build tools, installed by the installer when needed.
+- **Android / Termux:** runs directly on the Android device, with optional root support.
+- **Windows:** runs on the PC and controls MuMuPlayer instances through MuMu's CLI and ADB.
 
-Install Termux and its add-ons from the same distribution source. Do not mix APK signatures from different distribution channels.
+End users install prebuilt binaries. They do not need Rust, Cargo, Git, Clang, the Android NDK, or a compiler.
 
-## Install
+## Android / Termux
 
-Open Termux and run:
+Install the official Termux app, then run:
 
 ```sh
-pkg update
-pkg install git
-git clone https://github.com/no-peace/hoho-hub-rejoiner.git
-cd hoho-hub-rejoiner
-bash install.sh
+pkg install curl
+curl -fsSL https://raw.githubusercontent.com/no-peace/hoho-hub-rejoiner/main/install.sh | bash
 ```
 
-The installer checks the environment and architecture, confirms the operation, installs build dependencies through `pkg`, fetches the selected Git ref, compiles a release executable, verifies its version output, and only then swaps the installed binary. If no configuration exists, it offers to launch the first-time setup wizard after installation.
+The installer detects the Android ABI, downloads the matching binary from the configured stable GitHub Release, verifies SHA-256 and the executable version, then replaces the installed binary atomically. It does not build from source and does not overwrite the account configuration.
 
-The default source ref is `main`. To install a different branch or tag:
+Supported Android ABIs are published only when matching release assets exist:
+
+- ARM64: `rejoiner-android-aarch64`
+- ARMv7: `rejoiner-android-armv7`
+- x86: `rejoiner-android-i686`
+- x86_64: `rejoiner-android-x86_64`
+
+If the current stable release does not contain the matching asset, installation stops with an error instead of downloading the wrong architecture.
+
+After installation:
 
 ```sh
-HOHO_REJOINER_REF=branch-name bash install.sh
-```
-
-The installer uses Termux's packaged Rust toolchain. It does not invoke the upstream `rustup` installer. After installing the executable, it runs the device doctor to initialize application directories and save a diagnostic report.
-
-## First run
-
-```sh
-rejoiner doctor
 rejoiner setup
-rejoiner validate
+rejoiner doctor
 rejoiner start
 ```
 
-After setup, `rejoiner start` opens the saved-profile picker. Choose the public or private game profile you want Rejoiner to launch and monitor. Use `rejoiner start --target "Profile name"` to skip the picker, or `rejoiner start --all` to monitor every enabled profile. Monitoring runs in the foreground. Press Ctrl+C to stop. From a second Termux session, `rejoiner stop` sends an authenticated shutdown request.
+Root is optional. Non-root mode uses Android's supported launch mechanisms and does not pretend it can force-stop apps when Android denies that permission.
 
-## Optional shell alias
+## Windows / MuMuPlayer
 
-The installer may offer to create a shell alias. This is optional because `$PREFIX/bin` is already on PATH. No shell startup file is changed unless the user explicitly opts in. The installer checks common commands, shell built-ins, aliases, and functions, backs up the selected startup file, and modifies only its managed alias block.
+Open PowerShell and run:
 
-Rerun the installer to change the managed alias. Inspect the resulting shortcut after reloading the shell.
-
-## Upgrade
-
-Run `bash install.sh` again from the checkout. The new executable is built and checked before replacement. The previous binary is backed up under `$PREFIX/share/hoho-rejoiner/`.
-
-`rejoiner update` performs a read-only version check and displays the installer-based upgrade command. It does not replace files by itself.
-
-## Uninstall
-
-```sh
-bash uninstall.sh
+```powershell
+irm https://raw.githubusercontent.com/no-peace/hoho-hub-rejoiner/main/install-windows.ps1 | iex
 ```
 
-The uninstaller attempts a graceful stop, removes the installed executable and managed alias block, and preserves configuration, logs, and diagnostic reports unless the user separately confirms permanent data deletion.
+The installer downloads the Windows x64 release, verifies its SHA-256 checksum and version, and installs it under:
+
+```text
+%LOCALAPPDATA%\Programs\HohoRejoiner
+```
+
+It adds that directory to the current user's PATH. Open a new terminal after installation.
+
+### First-time MuMu setup
+
+1. Install MuMuPlayer and create one emulator instance per Roblox account.
+2. Open Roblox manually in each instance and sign into the intended account through Roblox's normal login UI.
+3. In Rejoiner, open **Manage Accounts** and add an account for each instance.
+4. Select **Assign MuMu instance** and choose the corresponding VM index.
+5. Confirm the account/game/instance mapping with `rejoiner target list`.
+6. Run `rejoiner mumu list` to inspect live MuMu inventory.
+7. Start monitoring with `rejoiner start --all`.
+
+Each enabled Windows account must have a distinct MuMu VM or ADB device assignment. Rejoiner resolves the ADB endpoint from MuMu's current inventory; it does not assume fixed port numbers.
+
+Useful commands:
+
+```powershell
+rejoiner
+rejoiner mumu list
+rejoiner mumu endpoints
+rejoiner target list
+rejoiner start --all
+rejoiner status
+rejoiner stop
+rejoiner doctor
+```
+
+Rejoiner can start an assigned stopped MuMu VM, wait for Android boot completion, connect to that instance's ADB endpoint, verify Roblox is installed, launch the saved destination, and monitor the Roblox process independently. It does not silently log into Roblox or copy authentication sessions between instances.
+
+## Account configuration and migration
+
+The configuration is stored outside the executable and is preserved across upgrades.
+
+- Android: `$HOME/.config/hoho-rejoiner/config.json`
+- Windows: `%APPDATA%\hoho-rejoiner\config.json`
+
+The setup process can import the original Python `roblox_rejoin_noroot_config.json` accounts and game catalogue where compatible. It does not import anti-idle behavior or forced-restart settings.
+
+Private-server links, access codes, and Job IDs are preserved in the account configuration. Keep the configuration file private; it may contain account-specific destination links.
+
+## Updates
+
+The application checks the GitHub stable manifest no more than once per 24 hours. The maintainer controls whether a new stable version is offered by editing `updates/stable.json`:
+
+- `enabled: false`: clients do not offer the new update.
+- `enabled: true`: clients compare the configured version/tag with their installed version and ask before installing.
+
+The matching GitHub Release must be published with the correct platform assets and `SHA256SUMS.txt` before enabling the switch. Users can also run `rejoiner update` for a manual check.
+
+## Troubleshooting
+
+- `rejoiner doctor`: inspect the installation and platform capabilities.
+- `rejoiner mumu list`: inspect the current MuMu VM inventory.
+- `rejoiner adb list`: inspect ADB-connected devices.
+- If a MuMu instance was cloned, verify its Roblox account manually before assigning it. Cloning can copy the source instance's app data and existing login state.
+- If an Android ABI is missing from a release, wait for the maintainer to publish that architecture; do not install a different ABI's executable.
 
 ## Android background behavior
 
-Foreground operation is the supported default. Android and OEM battery managers may stop background processes. Battery-unrestricted settings and a Termux wake lock may improve reliability but cannot guarantee continuous operation. Termux:Boot is optional and not required for normal use.
+Foreground monitoring is the supported default. Android and OEM battery managers may stop background processes. Battery-unrestricted settings and a Termux wake lock may improve reliability but cannot guarantee continuous operation. Termux:Boot is optional and not required for normal use.
