@@ -385,7 +385,7 @@ mod windows_impl {
     fn create_token() -> Result<String> {
         let mut bytes = [0_u8; 32];
         #[link(name = "advapi32")]
-        unsafe extern "system" {
+        extern "system" {
             fn SystemFunction036(buffer: *mut u8, length: u32) -> u8;
         }
         let generated = unsafe { SystemFunction036(bytes.as_mut_ptr(), bytes.len() as u32) };
