@@ -137,7 +137,8 @@ Flow: resolve assignment → inventory → optional VM launch → readiness → 
 ## 9. Priority 5 — shared infrastructure
 
 - [ ] Bounded command capture + timeout + process-tree kill on Windows and Unix.
-- [x] Use atomic replacement for config writes and monitor status snapshots in source; Windows runtime verification is pending.\n- [ ] Restrictive permissions for Windows user data where supported.
+- [x] Use atomic replacement for config writes and monitor status snapshots in source; Windows runtime verification is pending.
+- [ ] Restrictive permissions for Windows user data where supported.
 - [ ] Log rotation; corrupt snapshot handling.
 - [ ] Schema migration discipline before Windows fields.
 - [ ] Webhook limits/observability without leaking URLs.
