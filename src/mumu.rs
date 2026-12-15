@@ -1,11 +1,11 @@
 use anyhow::{bail, Result};
 
 #[cfg(windows)]
+use crate::command;
+#[cfg(windows)]
 use anyhow::Context;
 #[cfg(windows)]
 use std::{path::PathBuf, time::Duration};
-#[cfg(windows)]
-use crate::command;
 
 #[cfg(windows)]
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(90);
@@ -35,7 +35,9 @@ fn find_cli() -> Result<PathBuf> {
     candidates
         .into_iter()
         .find(|candidate| candidate.is_file())
-        .context("Could not find MuMu's mumu-cli.exe. Install MuMu Player or set HOHO_MUMU_CLI to its full path.")
+        .context(
+            "Could not find MuMu's mumu-cli.exe. Install MuMu Player or set HOHO_MUMU_CLI to its full path.",
+        )
 }
 
 #[cfg(windows)]
