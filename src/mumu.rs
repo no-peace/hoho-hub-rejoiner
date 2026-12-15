@@ -222,30 +222,29 @@ fn collect_json_endpoints(value: &serde_json::Value, endpoints: &mut Vec<String>
 }
 
 /// Query MuMu's current inventory and return its reported ADB host:port values.
+#[cfg(windows)]
 pub fn adb_endpoints() -> Result<Vec<String>> {
-    #[cfg(windows)]
-    {
-        let cli = find_cli()?;
-        let output = command::run(
-            &cli.to_string_lossy(),
-            &["info", "--vmindex", "all"],
-            COMMAND_TIMEOUT,
-        )?;
-        if !output.success() {
-            bail!("Could not read MuMu's live instance inventory.");
-        }
-        let endpoints = parse_adb_endpoints(&output.stdout);
-        if endpoints.is_empty() {
-            bail!(
-                "MuMu inventory did not contain a recognizable ADB host:port. Run rejoiner mumu list and inspect the installed MuMu CLI output."
-            );
-        }
-        return Ok(endpoints);
+    let cli = find_cli()?;
+    let output = command::run(
+        &cli.to_string_lossy(),
+        &["info", "--vmindex", "all"],
+        COMMAND_TIMEOUT,
+    )?;
+    if !output.success() {
+        bail!("Could not read MuMu's live instance inventory.");
     }
-    #[cfg(not(windows))]
-    {
-        bail!("MuMu ADB inventory is available only in the Windows build of Rejoiner.");
+    let endpoints = parse_adb_endpoints(&output.stdout);
+    if endpoints.is_empty() {
+        bail!(
+            "MuMu inventory did not contain a recognizable ADB host:port. Run rejoiner mumu list and inspect the installed MuMu CLI output."
+        );
     }
+    Ok(endpoints)
+}
+
+#[cfg(not(windows))]
+pub fn adb_endpoints() -> Result<Vec<String>> {
+    bail!("MuMu ADB inventory is available only in the Windows build of Rejoiner.");
 }
 #[cfg(test)]
 mod adb_inventory_tests {
