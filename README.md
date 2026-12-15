@@ -1,11 +1,11 @@
 # Hoho Rejoiner
 
-Hoho Rejoiner is an Android recovery tool for any Roblox experience. It has two independent components: an Android APK that observes visible disconnect UI through Accessibility, and a Rust/Termux CLI that monitors configured Roblox app processes. Both support configurable Roblox Place IDs and share/private-server links.
+Hoho Rejoiner is a recovery tool for any Roblox experience on Android. It has two independent components: an Android APK that observes visible disconnect UI through Accessibility, and a Rust CLI that monitors configured Roblox app processes. The CLI runs locally in Termux and has an experimental Windows host mode for one already-connected ADB device (emulator, physical phone, or cloud phone). Both support configurable Roblox Place IDs and share/private-server links.
 
 **Rust CLI version:** `0.1.0`  
 **Android APK version:** `0.6.0`  
 **CLI command:** `rejoiner`  
-**Runtime:** Android/Termux for the existing monitor; Windows currently provides preliminary MuMu instance-management commands only.
+**Runtime:** Android/Termux is the established local mode. Windows has experimental single-device ADB monitoring in source, with MuMu as the first emulator target; build and device verification are pending.
 
 Root is optional. The APK can use an explicitly enabled, verified root shell for force-stop. The Rust CLI does not request root during normal operation.
 
