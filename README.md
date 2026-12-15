@@ -20,7 +20,7 @@ Root is optional. The APK can use an explicitly enabled, verified root shell for
 - Counts only confirmed cold starts. An already-running app, a rejected request, or a request that never produces an observed process does not increment the counter.
 - Supports optional Discord webhook event notifications with bounded retries and duplicate suppression.
 - Saves device diagnostics, monitor status, and operational logs with restrictive file permissions.
-- Enforces a single active CLI monitor, with graceful shutdown through Ctrl+C or `rejoiner stop` from another Termux session.
+- Enforces a single active monitor in Termux, with graceful shutdown through Ctrl+C or `rejoiner stop` from another Termux session. The experimental Windows ADB mode is foreground-only and does not yet have a Windows-native single-instance lock.
 - Provides an Android AccessibilityService that can detect selected disconnect/error UI and click visible reconnect controls.
 - Offers optional root force-stop in the APK, with root checks and shell operations performed off the UI thread.
 
@@ -40,7 +40,7 @@ See the [Android APK guide](android/README.md) for installation, setup, build in
 
 ## Detection limitations
 
-The Rust/Termux CLI detects process presence only. It cannot detect a disconnect or kick screen while the Roblox process remains alive. The APK adds UI-level detection, but only for text and controls Roblox exposes through Android Accessibility. Neither component can prove that Roblox successfully joined a server merely because Android accepted a launch request.
+The Rust CLI detects process presence only, both in local Termux mode and through ADB. It cannot detect a disconnect or kick screen while the Roblox process remains alive. The APK adds UI-level detection, but only for text and controls Roblox exposes through Android Accessibility. Neither component can prove that Roblox successfully joined a server merely because Android accepted a launch request.
 
 ## Installation
 
