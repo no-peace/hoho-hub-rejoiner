@@ -407,6 +407,22 @@ mod windows_impl {
     }
 }
 
+    #[cfg(test)]
+    mod tests {
+        use super::constant_time_equal;
+
+        #[test]
+        fn windows_control_token_comparison_accepts_matching_tokens() {
+            assert!(constant_time_equal(b"secure-token", b"secure-token"));
+        }
+
+        #[test]
+        fn windows_control_token_comparison_rejects_mismatches() {
+            assert!(!constant_time_equal(b"secure-token", b"other-token"));
+        }
+    }
+
+
 #[cfg(windows)]
 pub use windows_impl::{is_monitor_active, request_stop, ControlServer};
 
