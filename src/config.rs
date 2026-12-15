@@ -1026,7 +1026,7 @@ pub fn run_menu(paths: &AppPaths) -> Result<Option<String>> {
                     ui::warning("Update check is unavailable.")
                 }
                 Ok(crate::update::CheckResult::Available(version)) => ui::success(&format!(
-                    "Updated to v{version}. Exit and relaunch Rejoiner."
+                    "Downloaded update v{version}. Close Rejoiner so the replacement can complete."
                 )),
                 Ok(crate::update::CheckResult::Declined(version)) => {
                     ui::info(&format!("Update v{version} skipped."))
