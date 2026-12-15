@@ -4,12 +4,12 @@ Hoho Rejoiner targets Android devices through the Android APK and Rust CLI. The 
 
 ## Platform support
 
-| Platform | Android APK | Rust / Termux CLI |
+| Platform | Android APK | Rust CLI |
 |---|---|---|
-| Android 7.0+ | Supported; Accessibility and OEM behavior vary | Target runtime; exact capability depends on Termux and device |
-| Android emulator / cloud phone | Image dependent | Image dependent |
-| Windows | Can build the APK with Android Studio | Not supported by the Unix-socket control layer |
-| macOS / desktop Linux | Not the target runtime | May build for development only; not a supported runtime |
+| Android 7.0+ | Supported; Accessibility and OEM behavior vary | Established local Termux mode; capability depends on Android and Termux |
+| Android emulator / cloud phone | Image dependent | Local Termux mode when available; otherwise generic ADB host mode if the provider exposes ADB |
+| Windows | Can build the APK with Android Studio | Experimental foreground monitor for one already-running ADB device; MuMu is the first emulator target |
+| macOS / desktop Linux | Not the target runtime | May build for development; ADB host mode is not a verified supported runtime |
 | ChromeOS | Android runtime support varies | Not validated |
 
 ## Windows / generic ADB host mode (experimental)
