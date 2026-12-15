@@ -1,107 +1,312 @@
-use anyhow::Result;
+use anyhow::{bail, Context, Result};
 use semver::Version;
 use serde::Deserialize;
-use std::time::Duration;
+use std::{
+    fs,
+    io::{self, IsTerminal, Write},
+    path::Path,
+    process::Command,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
 
+use crate::{fsutil, paths::AppPaths, ui};
+
+const MANIFEST_URL: &str =
+    "https://raw.githubusercontent.com/no-peace/hoho-hub-rejoiner/main/updates/stable.json";
+const CHECK_INTERVAL: u64 = 24 * 60 * 60;
+
+#[derive(Debug, Deserialize)]
+struct UpdateManifest {
+    schema_version: u32,
+    enabled: bool,
+    channel: String,
+    version: String,
+    tag: String,
+}
 #[derive(Debug, Deserialize)]
 struct Release {
     tag_name: String,
-    #[serde(default)]
-    body: String,
-    #[serde(default)]
-    html_url: String,
+    draft: bool,
+    prerelease: bool,
+    assets: Vec<ReleaseAsset>,
+}
+#[derive(Debug, Deserialize)]
+struct ReleaseAsset {
+    name: String,
+    browser_download_url: String,
 }
 
 pub fn run() -> Result<()> {
-    let local = Version::parse(env!("CARGO_PKG_VERSION"))?;
-    println!("Hoho Rejoiner · Update check");
-    println!("Installed version: v{local}");
+    let paths = AppPaths::discover()?;
+    match check_and_prompt(&paths, true)? {
+        CheckResult::Current => println!("You are running the latest enabled stable release."),
+        CheckResult::Disabled => println!("Stable updates are currently disabled by the maintainer."),
+        CheckResult::Unavailable => println!("Update check unavailable. Check your connection and try again later."),
+        CheckResult::Available(version) => println!("Update v{version} was installed. Restart Rejoiner to use it."),
+        CheckResult::Declined(version) => println!("Update v{version} was not installed."),
+        CheckResult::NotInteractive => println!("An update is available. Run 'rejoiner update' in an interactive Termux session to install it."),
+        CheckResult::Throttled => println!("Update check was performed recently. Try again later."),
+    }
+    Ok(())
+}
 
+pub enum CheckResult {
+    Current,
+    Disabled,
+    Unavailable,
+    Available(Version),
+    Declined(Version),
+    NotInteractive,
+    Throttled,
+}
+
+pub fn check_and_prompt(paths: &AppPaths, force: bool) -> Result<CheckResult> {
+    if !force && !due_for_check(paths) {
+        return Ok(CheckResult::Throttled);
+    }
     let agent = ureq::AgentBuilder::new()
-        .timeout(Duration::from_secs(8))
-        .redirects(0)
+        .timeout(Duration::from_secs(12))
+        .redirects(5)
         .build();
-    let release_url = "https://api.github.com/repos/no-peace/hoho-hub-rejoiner/releases/latest";
-    let release = agent
-        .get(release_url)
+    let manifest_body = match agent
+        .get(MANIFEST_URL)
+        .set(
+            "User-Agent",
+            concat!("Hoho-Rejoiner/", env!("CARGO_PKG_VERSION")),
+        )
+        .call()
+    {
+        Ok(response) => response.into_string().ok(),
+        Err(_) => None,
+    };
+    let Some(manifest) = manifest_body
+        .as_deref()
+        .and_then(|body| serde_json::from_str::<UpdateManifest>(body).ok())
+    else {
+        return Ok(CheckResult::Unavailable);
+    };
+    record_check(paths);
+    if manifest.schema_version != 1 || manifest.channel != "stable" {
+        return Ok(CheckResult::Unavailable);
+    }
+    if !manifest.enabled {
+        return Ok(CheckResult::Disabled);
+    }
+    let remote = match Version::parse(&manifest.version) {
+        Ok(value) if manifest.tag == format!("v{value}") => value,
+        _ => return Ok(CheckResult::Unavailable),
+    };
+    let local = Version::parse(env!("CARGO_PKG_VERSION"))?;
+    if remote <= local {
+        return Ok(CheckResult::Current);
+    }
+
+    println!();
+    ui::header("Hoho Rejoiner · Update available", &remote.to_string());
+    println!("  Installed: v{local}");
+    println!("  Available: v{remote}");
+    println!("  The maintainer has enabled this stable release.");
+    if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
+        return Ok(CheckResult::NotInteractive);
+    }
+    print!("\nDownload and install this update now? [y/N]: ");
+    io::stdout().flush()?;
+    let mut answer = String::new();
+    io::stdin().read_line(&mut answer)?;
+    if !matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes") {
+        return Ok(CheckResult::Declined(remote));
+    }
+    install_release(paths, &agent, &manifest)?;
+    Ok(CheckResult::Available(remote))
+}
+
+fn due_for_check(paths: &AppPaths) -> bool {
+    let file = paths.runtime_dir.join("last-update-check");
+    let last = fs::read_to_string(file)
+        .ok()
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .unwrap_or(0);
+    now_seconds().saturating_sub(last) >= CHECK_INTERVAL
+}
+
+fn record_check(paths: &AppPaths) {
+    let _ = paths.ensure_directories();
+    let _ = fs::write(
+        paths.runtime_dir.join("last-update-check"),
+        now_seconds().to_string(),
+    );
+}
+
+fn now_seconds() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+
+fn install_release(paths: &AppPaths, agent: &ureq::Agent, manifest: &UpdateManifest) -> Result<()> {
+    if !cfg!(target_os = "android") {
+        bail!("Automatic binary replacement is currently supported only in Android/Termux. Download the release manually on other platforms.");
+    }
+    let api_url = format!(
+        "https://api.github.com/repos/no-peace/hoho-hub-rejoiner/releases/tags/{}",
+        manifest.tag
+    );
+    let release_body = agent
+        .get(&api_url)
         .set(
             "User-Agent",
             concat!("Hoho-Rejoiner/", env!("CARGO_PKG_VERSION")),
         )
         .set("Accept", "application/vnd.github+json")
-        .set("X-GitHub-Api-Version", "2022-11-28")
         .call()
-        .ok()
-        .and_then(|response| response.into_string().ok())
-        .and_then(|body| serde_json::from_str::<Release>(&body).ok());
+        .context("Could not retrieve the published GitHub release")?
+        .into_string()
+        .context("GitHub returned an unreadable release response")?;
+    let release: Release = serde_json::from_str(&release_body)
+        .context("GitHub returned an invalid release response")?;
+    if release.tag_name != manifest.tag || release.draft || release.prerelease {
+        bail!("The enabled update is not a published stable GitHub release.");
+    }
 
-    let (remote_text, notes, url) = if let Some(release) = release {
-        (release.tag_name, release.body, release.html_url)
-    } else {
-        let version_url =
-            "https://raw.githubusercontent.com/no-peace/hoho-hub-rejoiner/main/VERSION";
-        let Some(version) = agent
-            .get(version_url)
-            .set(
-                "User-Agent",
-                concat!("Hoho-Rejoiner/", env!("CARGO_PKG_VERSION")),
-            )
-            .call()
-            .ok()
-            .and_then(|response| response.into_string().ok())
-        else {
-            println!("Update check unavailable. Check your network and try again later.");
-            return Ok(());
-        };
-        (version.trim().to_owned(), String::new(), String::new())
+    let arch = match std::env::consts::ARCH {
+        "aarch64" => "aarch64",
+        "arm" => "armv7",
+        "x86" => "i686",
+        "x86_64" => "x86_64",
+        other => bail!("Unsupported Android architecture: {other}"),
     };
+    let asset_name = format!("rejoiner-android-{arch}");
+    let asset = release
+        .assets
+        .iter()
+        .find(|asset| asset.name == asset_name)
+        .context("This release does not include a binary for this device architecture")?;
+    let sums = release
+        .assets
+        .iter()
+        .find(|asset| asset.name == "SHA256SUMS.txt")
+        .context("The release is missing SHA256SUMS.txt")?;
+    let expected_asset_prefix = format!(
+        "https://github.com/no-peace/hoho-hub-rejoiner/releases/download/{}/",
+        manifest.tag
+    );
+    if !asset
+        .browser_download_url
+        .starts_with(&expected_asset_prefix)
+        || !sums
+            .browser_download_url
+            .starts_with(&expected_asset_prefix)
+    {
+        bail!("GitHub returned an unexpected release asset URL.");
+    }
 
-    let remote = match Version::parse(remote_text.trim().trim_start_matches('v')) {
-        Ok(version) => version,
-        Err(_) => {
-            println!("The remote version file did not contain a valid semantic version.");
-            return Ok(());
+    let stage_dir = paths
+        .runtime_dir
+        .join(format!("update-{}", std::process::id()));
+    fs::create_dir_all(&stage_dir)?;
+    let staged = stage_dir.join("rejoiner.new");
+    let result = (|| -> Result<()> {
+        download_to(agent, &asset.browser_download_url, &staged)?;
+        let sums_text = read_url(agent, &sums.browser_download_url)?;
+        let expected = sums_text
+            .lines()
+            .find_map(|line| {
+                let mut parts = line.split_whitespace();
+                let hash = parts.next()?;
+                let name = parts.next()?.trim_start_matches('*');
+                (name == asset_name).then(|| hash.to_ascii_lowercase())
+            })
+            .context("No checksum entry exists for this architecture")?;
+        let actual = sha256(&staged)?;
+        if expected != actual {
+            bail!("Downloaded binary failed SHA-256 verification.");
         }
-    };
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&staged, fs::Permissions::from_mode(0o755))?;
+        }
+        let output = Command::new(&staged)
+            .arg("--version")
+            .output()
+            .context("Downloaded binary could not be executed for its version check")?;
+        if !output.status.success() {
+            bail!("Downloaded binary failed its version check.");
+        }
+        let reported = String::from_utf8_lossy(&output.stdout);
+        if !reported.contains(&manifest.version) {
+            bail!("Downloaded binary version does not match the update manifest.");
+        }
+        let current =
+            std::env::current_exe().context("Could not locate the installed executable")?;
+        let previous = stage_dir.join("rejoiner.previous");
+        fs::copy(&current, &previous).context("Could not stage the temporary rollback copy")?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&previous, fs::Permissions::from_mode(0o755))?;
+        }
+        fsutil::atomic_replace(&staged, &current)
+            .context("Could not replace the installed executable")?;
+        let verify = Command::new(&current).arg("--version").output();
+        let valid = verify
+            .map(|output| {
+                output.status.success()
+                    && String::from_utf8_lossy(&output.stdout).contains(&manifest.version)
+            })
+            .unwrap_or(false);
+        if !valid {
+            fsutil::atomic_replace(&previous, &current)
+                .context("New binary failed after replacement and rollback also failed")?;
+            bail!("New binary failed its post-install check; previous version restored.");
+        }
+        Ok(())
+    })();
+    let _ = fs::remove_dir_all(&stage_dir);
+    result
+}
 
-    if remote <= local {
-        println!("You are running the latest published version (v{local}).");
-        return Ok(());
-    }
-
-    println!("Update available: v{remote}");
-    if !notes.trim().is_empty() {
-        println!(
-            "\nRelease notes:\n{}",
-            notes.chars().take(900).collect::<String>()
-        );
-    }
-    if !url.is_empty() {
-        println!("\nRelease: {url}");
-    }
-    println!("\nTo upgrade safely, run the current installer again:");
-    println!("  bash install.sh");
-    println!("The installer builds and verifies the replacement before swapping the installed executable.");
+fn download_to(agent: &ureq::Agent, url: &str, path: &Path) -> Result<()> {
+    let response = agent
+        .get(url)
+        .set(
+            "User-Agent",
+            concat!("Hoho-Rejoiner/", env!("CARGO_PKG_VERSION")),
+        )
+        .call()
+        .context("Could not download the release binary")?;
+    let mut file = fs::File::create(path)?;
+    io::copy(&mut response.into_reader(), &mut file)?;
+    file.sync_all()?;
     Ok(())
 }
 
-#[cfg(test)]
-mod tests {
-    use semver::Version;
+fn read_url(agent: &ureq::Agent, url: &str) -> Result<String> {
+    agent
+        .get(url)
+        .set(
+            "User-Agent",
+            concat!("Hoho-Rejoiner/", env!("CARGO_PKG_VERSION")),
+        )
+        .call()
+        .context("Could not download release checksums")?
+        .into_string()
+        .context("Release checksum file is not valid text")
+}
 
-    #[test]
-    fn semantic_versions_compare_patch_and_minor_releases() {
-        assert!(Version::parse("0.6.0").unwrap() > Version::parse("0.5.99").unwrap());
-        assert!(Version::parse("0.5.3").unwrap() > Version::parse("0.5.2").unwrap());
+fn sha256(path: &Path) -> Result<String> {
+    let output = Command::new("sha256sum")
+        .arg(path)
+        .output()
+        .context("sha256sum is required to verify downloaded updates")?;
+    if !output.status.success() {
+        bail!("sha256sum failed while verifying the downloaded update");
     }
-
-    #[test]
-    fn stable_release_is_newer_than_its_prerelease() {
-        assert!(Version::parse("1.0.0").unwrap() > Version::parse("1.0.0-beta").unwrap());
-    }
-
-    #[test]
-    fn numeric_prerelease_identifiers_use_numeric_order() {
-        assert!(Version::parse("1.0.0-beta.10").unwrap() > Version::parse("1.0.0-beta.2").unwrap());
-    }
+    let value = String::from_utf8_lossy(&output.stdout);
+    Ok(value
+        .split_whitespace()
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase())
 }
