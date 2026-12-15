@@ -377,13 +377,20 @@ fn test_target(paths: &AppPaths, query: &str) -> Result<()> {
             target.name
         );
     }
-    let backend: Box<dyn DeviceBackend> = if let Some(serial) = &target.adb_serial {
+    let backend: Box<dyn DeviceBackend> = if let Some(vm_index) = target.mumu_vm_index {
+        let endpoint = mumu::ensure_instance_ready(
+            vm_index,
+            target.mumu_auto_start,
+            std::time::Duration::from_secs(180),
+        )?;
+        Box::new(adb::AdbBackend::new(endpoint)?)
+    } else if let Some(serial) = &target.adb_serial {
         Box::new(adb::AdbBackend::new(serial.clone())?)
     } else if platform::is_termux() {
         Box::new(LocalBackend)
     } else {
         anyhow::bail!(
-            "No local Android runtime is available. Assign an ADB serial with rejoiner target device PROFILE SERIAL."
+            "This Windows account has no MuMu VM assignment. Run 'rejoiner mumu list', then 'rejoiner target mumu ACCOUNT VM_INDEX'."
         );
     };
     if !backend.is_package_installed(&target.package)? {
@@ -724,17 +731,27 @@ fn start_monitor(paths: &AppPaths, requested_target: Option<&str>, all: bool) ->
             None => return Ok(()),
         }
     };
-    let backend: Box<dyn DeviceBackend> = if let Some(serial) = selected
-        .as_ref()
-        .and_then(|target| target.adb_serial.clone())
-    {
-        Box::new(adb::AdbBackend::new(serial)?)
+    let backend: Box<dyn DeviceBackend> = if let Some(target) = selected.as_ref() {
+        if let Some(vm_index) = target.mumu_vm_index {
+            let endpoint = mumu::ensure_instance_ready(
+                vm_index,
+                target.mumu_auto_start,
+                std::time::Duration::from_secs(180),
+            )?;
+            Box::new(adb::AdbBackend::new(endpoint)?)
+        } else if let Some(serial) = &target.adb_serial {
+            Box::new(adb::AdbBackend::new(serial.clone())?)
+        } else if platform::is_termux() {
+            Box::new(LocalBackend)
+        } else {
+            anyhow::bail!(
+                "This Windows account has no MuMu VM assignment. Run 'rejoiner mumu list', then 'rejoiner target mumu ACCOUNT VM_INDEX'."
+            );
+        }
     } else if platform::is_termux() {
         Box::new(LocalBackend)
     } else {
-        anyhow::bail!(
-            "Host monitoring requires an ADB serial on the selected profile. Run rejoiner adb list, then rejoiner target device PROFILE SERIAL."
-        );
+        anyhow::bail!("Windows multi-instance monitoring requires the account-to-VM coordinator; select one account with --target for now.");
     };
     if let Some(target) = &selected {
         config.targets = vec![target.clone()];
