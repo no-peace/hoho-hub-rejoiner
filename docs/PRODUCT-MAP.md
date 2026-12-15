@@ -9,16 +9,16 @@
           │                           │                           │
           ▼                           ▼                           ▼
  ┌─────────────────┐       ┌─────────────────────┐     ┌──────────────────────┐
- │  Rust CLI       │       │  Android APK        │     │  Windows + MuMu      │
- │  (Termux)       │       │  Accessibility      │     │  host controller     │
- │  v0.1.0         │       │  ~0.6.0             │     │  scaffold            │
+ │  Rust CLI       │       │  Android APK        │     │  Windows + ADB       │
+ │  Termux local   │       │  Accessibility      │     │  host monitor        │
+ │  established    │       │  separate product   │     │  experimental        │
  └────────┬────────┘       └──────────┬──────────┘     └──────────┬───────────┘
           │                           │                           │
           ▼                           ▼                           ▼
-  Process death?              Disconnect UI text?          Emulator up?
-  → VIEW intent rejoin        → click Reconnect            → ADB -s SERIAL
-  Cannot see kick UI          → or deep-link               → then same process
-  while process lives         while process lives            rules as Termux
+  Process death?              Disconnect UI text?          ADB device online?
+  → VIEW intent rejoin        → click Reconnect            → -s SERIAL
+  Cannot see kick UI          → or deep-link               → same monitor rules
+  while process lives         while process lives            as Termux local
  ```
 
 ## Choose a mode
