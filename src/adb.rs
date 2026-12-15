@@ -352,6 +352,7 @@ fn find_adb() -> Result<PathBuf> {
 #[cfg(windows)]
 fn adb_version_key(path: &std::path::Path) -> Vec<u64> {
     path.parent()
+        .and_then(std::path::Path::parent)
         .and_then(std::path::Path::file_name)
         .and_then(std::ffi::OsStr::to_str)
         .unwrap_or_default()
