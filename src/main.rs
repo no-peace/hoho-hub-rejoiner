@@ -159,7 +159,7 @@ fn run() -> Result<()> {
         match update::check_and_prompt(&paths, false) {
             Ok(update::CheckResult::Available(version)) => {
                 ui::success(&format!(
-                    "Updated to v{version}. Exit and relaunch Rejoiner to run the new version."
+                    "Downloaded update v{version}. Close Rejoiner so the replacement can complete, then relaunch it."
                 ));
             }
             Ok(update::CheckResult::Declined(version)) => {
