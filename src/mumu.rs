@@ -1,8 +1,8 @@
 #[cfg(windows)]
 use crate::command;
-use anyhow::{bail, Result};
 #[cfg(windows)]
 use anyhow::Context;
+use anyhow::{bail, Result};
 #[cfg(windows)]
 use std::{path::PathBuf, time::Duration};
 
@@ -76,11 +76,136 @@ fn run_cli(args: &[&str]) -> Result<()> {
     Ok(())
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MumuInstance {
+    pub vm_index: u32,
+    pub name: String,
+    pub player_started: bool,
+    pub android_started: bool,
+    pub player_state: Option<String>,
+    pub adb_host: Option<String>,
+    pub adb_port: Option<u16>,
+}
+
+impl MumuInstance {
+    pub fn adb_endpoint(&self) -> Option<String> {
+        let host = self.adb_host.as_deref()?;
+        let port = self.adb_port?;
+        Some(format!("{host}:{port}"))
+    }
+}
+
+pub fn parse_instances(output: &str) -> Result<Vec<MumuInstance>> {
+    let value: serde_json::Value = serde_json::from_str(output)
+        .context("MuMu returned an unsupported instance inventory format")?;
+    let mut instances = Vec::new();
+    collect_json_instances(&value, None, &mut instances);
+    instances.sort_by_key(|instance| instance.vm_index);
+    instances.dedup_by_key(|instance| instance.vm_index);
+    if instances.is_empty() {
+        bail!("MuMu inventory contained no recognizable VM records.");
+    }
+    Ok(instances)
+}
+
+fn collect_json_instances(
+    value: &serde_json::Value,
+    fallback_index: Option<u32>,
+    instances: &mut Vec<MumuInstance>,
+) {
+    let Some(object) = value.as_object() else {
+        if let Some(items) = value.as_array() {
+            for item in items {
+                collect_json_instances(item, None, instances);
+            }
+        }
+        return;
+    };
+
+    let read_string = |keys: &[&str]| {
+        keys.iter()
+            .find_map(|key| object.get(*key).and_then(serde_json::Value::as_str))
+            .map(str::to_owned)
+    };
+    let read_bool = |keys: &[&str]| {
+        keys.iter()
+            .find_map(|key| object.get(*key).and_then(serde_json::Value::as_bool))
+            .unwrap_or(false)
+    };
+    let index = ["index", "vm_index", "vmindex"]
+        .iter()
+        .find_map(|key| {
+            object.get(*key).and_then(|value| {
+                value
+                    .as_u64()
+                    .and_then(|number| u32::try_from(number).ok())
+                    .or_else(|| value.as_str()?.parse::<u32>().ok())
+            })
+        })
+        .or(fallback_index);
+    let name = read_string(&["name", "vm_name", "display_name"]);
+    if let (Some(vm_index), Some(name)) = (index, name) {
+        let adb_port = ["adb_port", "adbport"]
+            .iter()
+            .find_map(|key| {
+                object.get(*key).and_then(|value| {
+                    value
+                        .as_u64()
+                        .and_then(|number| u16::try_from(number).ok())
+                        .or_else(|| value.as_str()?.parse::<u16>().ok())
+                })
+            })
+            .filter(|port| *port > 0);
+        instances.push(MumuInstance {
+            vm_index,
+            name,
+            player_started: read_bool(&["is_process_started", "process_started"]),
+            android_started: read_bool(&["is_android_started", "android_started"]),
+            player_state: read_string(&["player_state", "state"]),
+            adb_host: read_string(&["adb_host", "adbhost"]),
+            adb_port,
+        });
+        return;
+    }
+
+    for (key, child) in object {
+        let child_index = key.parse::<u32>().ok().or(fallback_index);
+        collect_json_instances(child, child_index, instances);
+    }
+}
+
 /// Print MuMu's own live instance inventory. ADB endpoints are intentionally
 /// read from the current inventory; they are not derived from VM indexes.
 #[cfg(windows)]
+pub fn instances() -> Result<Vec<MumuInstance>> {
+    let cli = find_cli()?;
+    let output = command::run(
+        &cli.to_string_lossy(),
+        &["info", "--vmindex", "all"],
+        COMMAND_TIMEOUT,
+    )
+    .context("Could not query MuMu's current instance inventory")?;
+    if !output.success() {
+        bail!("MuMu could not provide its current instance inventory.");
+    }
+    parse_instances(&output.stdout)
+}
+
+#[cfg(windows)]
 pub fn list() -> Result<()> {
-    run_cli(&["info", "--vmindex", "all"])
+    let instances = instances()?;
+    println!("{:<8} {:<24} {:<12} {:<12} ADB", "VM", "NAME", "PLAYER", "ANDROID");
+    for instance in instances {
+        println!(
+            "{:<8} {:<24} {:<12} {:<12} {}",
+            instance.vm_index,
+            instance.name,
+            if instance.player_started { "running" } else { "stopped" },
+            if instance.android_started { "ready" } else { "stopped" },
+            instance.adb_endpoint().unwrap_or_else(|| "not reported".into())
+        );
+    }
+    Ok(())
 }
 
 #[cfg(not(windows))]
@@ -134,7 +259,10 @@ pub fn parse_adb_endpoints(output: &str) -> Vec<String> {
             let value = lower
                 .find("host")
                 .map(|index| &line[index + 4..])
-                .unwrap_or("");
+                .unwrap_or("")
+                .trim_start_matches(|character: char| {
+                    character.is_whitespace() || matches!(character, ':' | '=')
+                });
             for token in value.split(|character: char| {
                 character.is_whitespace() || matches!(character, '|' | ',' | '"' | '{' | '}')
             }) {
@@ -220,20 +348,12 @@ fn collect_json_endpoints(value: &serde_json::Value, endpoints: &mut Vec<String>
 /// Query MuMu's current inventory and return its reported ADB host:port values.
 #[cfg(windows)]
 pub fn adb_endpoints() -> Result<Vec<String>> {
-    let cli = find_cli()?;
-    let output = command::run(
-        &cli.to_string_lossy(),
-        &["info", "--vmindex", "all"],
-        COMMAND_TIMEOUT,
-    )?;
-    if !output.success() {
-        bail!("Could not read MuMu's live instance inventory.");
-    }
-    let endpoints = parse_adb_endpoints(&output.stdout);
+    let endpoints: Vec<String> = instances()?
+        .into_iter()
+        .filter_map(|instance| instance.adb_endpoint())
+        .collect();
     if endpoints.is_empty() {
-        bail!(
-            "MuMu inventory did not contain a recognizable ADB host:port. Run rejoiner mumu list and inspect the installed MuMu CLI output."
-        );
+        bail!("No running MuMu instance currently reports an ADB endpoint. Start the instance and retry.");
     }
     Ok(endpoints)
 }
@@ -245,6 +365,24 @@ pub fn adb_endpoints() -> Result<Vec<String>> {
 #[cfg(test)]
 mod adb_inventory_tests {
     use super::parse_adb_endpoints;
+
+    #[test]
+    fn parses_typed_mumu_instances_and_preserves_vm_to_endpoint_mapping() {
+        let output = r#"{"0":{"index":"0","name":"Main","is_process_started":true,"is_android_started":true,"adb_host":"127.0.0.1","adb_port":16384,"player_state":"start_finished"},"1":{"index":"1","name":"Alt","is_process_started":false,"is_android_started":false}}"#;
+        let instances = super::parse_instances(output).unwrap();
+        assert_eq!(instances.len(), 2);
+        assert_eq!(instances[0].vm_index, 0);
+        assert_eq!(instances[0].name, "Main");
+        assert_eq!(instances[0].adb_endpoint().as_deref(), Some("127.0.0.1:16384"));
+        assert_eq!(instances[1].vm_index, 1);
+        assert_eq!(instances[1].name, "Alt");
+        assert_eq!(instances[1].adb_endpoint(), None);
+    }
+
+    #[test]
+    fn rejects_unknown_mumu_inventory_shapes_instead_of_guessing() {
+        assert!(super::parse_instances(r#"{"message":"not an inventory"}"#).is_err());
+    }
 
     #[test]
     fn parses_sanitized_mumu_player_15_inventory_table() {
@@ -296,3 +434,5 @@ mod adb_inventory_tests {
         );
     }
 }
+
+[executed on device: LAPTOP-IMF92QBC (efda119c-91a6-4721-8982-4dac3bec9988)]
