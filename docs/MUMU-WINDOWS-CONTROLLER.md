@@ -105,3 +105,22 @@ The ADB ports above are observations, not constants. Re-query MuMu after every s
 - Verify ADB readiness polling and refreshed serials.
 - Repeat Roblox stop/launch isolation with different Roblox accounts.
 - Build and manually test the Windows binary locally. No CI or GitHub Actions should be run.
+
+
+## Current Rust controller implementation
+
+The shared Rust CLI now has a Windows host path and a typed MuMu inventory model.
+
+- `rejoiner mumu list` displays the live VM index, instance name, MuMu player state, Android-ready state, and any ADB endpoint reported by MuMu.
+- `rejoiner mumu endpoints` displays endpoints alongside their VM identity rather than sorting endpoints and guessing which VM they belong to.
+- `rejoiner target mumu ACCOUNT VM_INDEX` assigns a specific account to a MuMu VM. The Manage Accounts menu also exposes **Assign MuMu instance**.
+- A VM index cannot be assigned to multiple accounts.
+- Starting a selected account can start its MuMu VM, wait for MuMu/Android readiness, connect ADB, and wait for `sys.boot_completed=1`.
+- The monitor now uses a separate device backend per account. Windows accounts can therefore monitor different MuMu instances concurrently.
+- Windows has its own AppData paths and an authenticated loopback control channel for single-instance locking and `stop` requests.
+
+### Current verification boundary
+
+The typed inventory parser has unit tests for preserving VM-to-endpoint identity. The Windows code still requires a complete local compile/test pass and live MuMu validation after these changes. In particular, verify the real JSON inventory fields emitted by the installed MuMu version when VMs are running and after a cold boot. If MuMu does not expose the endpoint in that inventory, the controller must use a documented MuMu API/CLI method to resolve it; it must not fall back to guessed port formulas.
+
+The current machine test previously found two MuMu instances, but both were stopped at the time of that inspection. Live ADB readiness and separate-account Roblox behavior remain unverified. Do not treat the code as a production-ready multi-account release until those tests pass.
