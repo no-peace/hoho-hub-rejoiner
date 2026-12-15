@@ -44,7 +44,7 @@ pub fn run() -> Result<()> {
         CheckResult::Current => println!("You are running the latest enabled stable release."),
         CheckResult::Disabled => println!("Stable updates are currently disabled by the maintainer."),
         CheckResult::Unavailable => println!("Update check unavailable. Check your connection and try again later."),
-        CheckResult::Available(version) => println!("Update v{version} was installed. Restart Rejoiner to use it."),
+        CheckResult::Available(version) => println!("Update v{version} was downloaded and scheduled. Close Rejoiner so the replacement can complete."),
         CheckResult::Declined(version) => println!("Update v{version} was not installed."),
         CheckResult::NotInteractive => println!("An update is available. Run 'rejoiner update' in an interactive Termux session to install it."),
         CheckResult::Throttled => println!("Update check was performed recently. Try again later."),
