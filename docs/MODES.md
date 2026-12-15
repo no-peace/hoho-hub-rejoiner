@@ -1,6 +1,6 @@
 # Runtime modes and platform support
 
-Hoho Rejoiner targets Android devices through two independent components: the Android APK and the Rust/Termux CLI. They have different detection capabilities and should not monitor the same Roblox package simultaneously.
+Hoho Rejoiner targets Android devices through the Android APK and Rust CLI. The Rust CLI has two execution modes: local Android/Termux and an experimental Windows host mode using one selected ADB device. The APK and CLI have different detection capabilities and should not monitor the same Roblox package simultaneously.
 
 ## Platform support
 
@@ -11,6 +11,19 @@ Hoho Rejoiner targets Android devices through two independent components: the An
 | Windows | Can build the APK with Android Studio | Not supported by the Unix-socket control layer |
 | macOS / desktop Linux | Not the target runtime | May build for development only; not a supported runtime |
 | ChromeOS | Android runtime support varies | Not validated |
+
+## Windows / generic ADB host mode (experimental)
+
+The Rust source can run the shared monitor on Windows against one already-running Android device selected by its ADB serial. MuMu is the first emulator target, but the backend is generic: a physical phone or cloud phone can use it when the provider exposes a normal ADB serial or host:port endpoint.
+
+The source-level workflow is:
+
+1. `rejoiner adb list` discovers connected devices.
+2. `rejoiner adb connect HOST:PORT` connects a Wi-Fi/cloud-phone/MuMu endpoint when needed.
+3. `rejoiner target device PROFILE SERIAL` stores one exact serial on an existing game profile.
+4. `rejoiner start --target PROFILE` starts the shared process monitor against that serial.
+
+The Windows build and device workflow remain unverified. The selected device must already be running; Rejoiner does not auto-boot MuMu. Monitoring is foreground-only and stopped with Ctrl+C. There is no Windows cross-session stop, native single-instance lock, automatic reconnect, profile-to-VM assignment, or multi-instance monitor. Root is not required for normal detection or relaunch.
 
 ## Rust / Termux CLI
 
