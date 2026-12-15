@@ -1,5 +1,6 @@
 use crate::{
     config::{AppConfig, GlobalConfig, TargetConfig},
+    fsutil,
     control::ControlServer,
     device::DeviceBackend,
     paths::AppPaths,
@@ -523,7 +524,7 @@ fn write_snapshot(
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(&temp, fs::Permissions::from_mode(0o600))?;
     }
-    fs::rename(&temp, path)
+    fsutil::atomic_replace(&temp, path)
         .with_context(|| format!("Could not update status snapshot {}", path.display()))?;
     Ok(())
 }
