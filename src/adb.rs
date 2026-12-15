@@ -330,8 +330,8 @@ fn find_adb() -> Result<PathBuf> {
                         }
                     }
                 }
-                candidates.sort_by(|left, right| {
-                    adb_version_key(right).cmp(&adb_version_key(left))
+                candidates.sort_by_key(|path| {
+                    std::cmp::Reverse(adb_version_key(path))
                 });
                 if let Some(candidate) = candidates.into_iter().next() {
                     return Ok(candidate);
