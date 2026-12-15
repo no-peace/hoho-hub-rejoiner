@@ -32,7 +32,9 @@ impl AppPaths {
                 roaming,
                 local.join("HohoRejoiner"),
                 local.join("HohoRejoiner/State"),
-                env::var_os("TEMP").map(PathBuf::from).unwrap_or_else(|| local.join("Temp")),
+                env::var_os("TEMP")
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| local.join("Temp")),
             )
         };
         #[cfg(not(windows))]
@@ -85,3 +87,5 @@ impl AppPaths {
         Ok(())
     }
 }
+
+[executed on device: LAPTOP-IMF92QBC (efda119c-91a6-4721-8982-4dac3bec9988)]
