@@ -4,6 +4,7 @@ mod device;
 mod config;
 mod control;
 mod doctor;
+mod fsutil;
 mod monitor;
 mod mumu;
 mod paths;
