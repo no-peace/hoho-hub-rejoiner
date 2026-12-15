@@ -6,14 +6,7 @@ use std::{
     path::Path,
 };
 
-use crate::{paths::AppPaths, platform, ui};
-
-#[cfg(windows)]
-#[link(name = "Kernel32")]
-extern "system" {
-    #[link_name = "MoveFileExW"]
-    fn move_file_ex_w(existing: *const u16, new: *const u16, flags: u32) -> i32;
-}
+use crate::{fsutil, paths::AppPaths, platform, ui};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -145,7 +138,7 @@ impl AppConfig {
                 use std::os::unix::fs::PermissionsExt;
                 fs::set_permissions(&temporary, fs::Permissions::from_mode(0o600))?;
             }
-            atomic_replace(&temporary, path)?;
+            fsutil::atomic_replace(&temporary, path)?;
             Ok(())
         })();
         if result.is_err() {
@@ -273,48 +266,6 @@ impl AppConfig {
     }
 }
 
-
-/// Replace a completed temporary config without losing the previous file.
-/// The temporary file is created in the same directory so the replacement
-/// stays on one volume.
-#[cfg(not(windows))]
-fn atomic_replace(source: &Path, destination: &Path) -> Result<()> {
-    fs::rename(source, destination)?;
-    Ok(())
-}
-
-#[cfg(windows)]
-fn atomic_replace(source: &Path, destination: &Path) -> Result<()> {
-    use std::{io, os::windows::ffi::OsStrExt};
-
-    const MOVEFILE_REPLACE_EXISTING: u32 = 0x1;
-    const MOVEFILE_WRITE_THROUGH: u32 = 0x8;
-    let source_wide: Vec<u16> = source
-        .as_os_str()
-        .encode_wide()
-        .chain(Some(0))
-        .collect();
-    let destination_wide: Vec<u16> = destination
-        .as_os_str()
-        .encode_wide()
-        .chain(Some(0))
-        .collect();
-
-    // SAFETY: both paths are valid, NUL-terminated UTF-16 strings for the
-    // duration of the call; MoveFileExW does not retain either pointer.
-    let replaced = unsafe {
-        move_file_ex_w(
-            source_wide.as_ptr(),
-            destination_wide.as_ptr(),
-            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
-        )
-    };
-    if replaced == 0 {
-        return Err(io::Error::last_os_error())
-            .context("Could not atomically replace the configuration file");
-    }
-    Ok(())
-}
 
 fn find_legacy_config() -> Option<std::path::PathBuf> {
     let home = std::env::var_os("HOME").map(std::path::PathBuf::from)?;
@@ -820,25 +771,6 @@ mod tests {
             }],
             ..AppConfig::default()
         }
-    }
-
-    #[test]
-    fn atomic_replace_replaces_an_existing_configuration_file() {
-        let directory = std::env::temp_dir().join(format!(
-            "hoho-rejoiner-config-replace-{}",
-            std::process::id()
-        ));
-        fs::create_dir_all(&directory).unwrap();
-        let source = directory.join("new.tmp");
-        let destination = directory.join("config.json");
-        fs::write(&source, b"new configuration").unwrap();
-        fs::write(&destination, b"old configuration").unwrap();
-
-        atomic_replace(&source, &destination).unwrap();
-
-        assert_eq!(fs::read(&destination).unwrap(), b"new configuration");
-        assert!(!source.exists());
-        fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]
