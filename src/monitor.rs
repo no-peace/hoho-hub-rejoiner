@@ -56,7 +56,6 @@ struct Runtime {
 
 pub struct InitialLaunch {
     pub name: String,
-    pub package: String,
     pub was_cold: bool,
 }
 
@@ -73,11 +72,11 @@ pub fn run(
     let mut webhook = WebhookClient::new(config.global.webhook_url.clone(), Duration::from_secs(4));
     let running = Arc::new(AtomicBool::new(true));
     let _control_server = {
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         {
             Some(ControlServer::start(paths, Arc::clone(&running))?)
         }
-        #[cfg(not(unix))]
+        #[cfg(not(any(unix, windows)))]
         {
             None::<ControlServer>
         }
@@ -89,8 +88,7 @@ pub fn run(
         monitor_thread.unpark();
     })
     .context("Could not install Ctrl+C handler")?;
-    // On Unix, ControlServer::start above acquires the single-instance lock
-    // before launching. Windows does not have a native monitor lock yet.
+    // The control server acquires the single-instance lock before monitoring.
     let initial_launch = if let Some(target) = initial_target {
         let target_index = config
             .targets
@@ -112,7 +110,6 @@ pub fn run(
         ui::success("Android accepted the selected experience launch request. This does not prove that a server join succeeded.");
         Some(InitialLaunch {
             name: target.name.clone(),
-            package: target.package.clone(),
             was_cold: !was_running,
         })
     } else {
