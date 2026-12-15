@@ -57,7 +57,10 @@ impl AdbBackend {
     pub fn is_boot_completed(&self) -> Result<bool> {
         let output = self.shell(&["getprop", "sys.boot_completed"])?;
         if !output.success() {
-            bail!("Could not query Android boot readiness on ADB device {}.", self.serial);
+            bail!(
+                "Could not query Android boot readiness on ADB device {}.",
+                self.serial
+            );
         }
         Ok(output.stdout.trim() == "1")
     }
@@ -455,4 +458,3 @@ mod tests {
         assert!(validate_serial("phone-01").is_ok());
     }
 }
-
