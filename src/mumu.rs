@@ -207,7 +207,6 @@ pub fn ensure_instance_ready(vm_index: u32, auto_start: bool, timeout: Duration)
     }
 
     let deadline = std::time::Instant::now() + timeout;
-    let mut last_adb_error = String::new();
     loop {
         let current = instances()?
             .into_iter()
@@ -215,24 +214,24 @@ pub fn ensure_instance_ready(vm_index: u32, auto_start: bool, timeout: Duration)
             .with_context(|| {
                 format!("MuMu VM {vm_index} disappeared from the instance inventory")
             })?;
-        if current.player_started && current.android_started {
+        let last_adb_error = if current.player_started && current.android_started {
             if let Some(endpoint) = current.adb_endpoint() {
                 match crate::adb::AdbBackend::connect(&endpoint)
                     .and_then(|()| crate::adb::AdbBackend::new(endpoint.clone()))
                 {
                     Ok(backend) => match backend.is_boot_completed() {
                         Ok(true) => return Ok(endpoint),
-                        Ok(false) => last_adb_error = "Android is still booting".into(),
-                        Err(error) => last_adb_error = format!("{error:#}"),
+                        Ok(false) => "Android is still booting".to_owned(),
+                        Err(error) => format!("{error:#}"),
                     },
-                    Err(error) => last_adb_error = format!("{error:#}"),
+                    Err(error) => format!("{error:#}"),
                 }
             } else {
-                last_adb_error = "MuMu has not reported an ADB endpoint yet".into();
+                "MuMu has not reported an ADB endpoint yet".to_owned()
             }
         } else {
-            last_adb_error = "MuMu player or Android is not ready yet".into();
-        }
+            "MuMu player or Android is not ready yet".to_owned()
+        };
 
         if std::time::Instant::now() >= deadline {
             bail!("Timed out waiting for MuMu VM {vm_index} to become ready: {last_adb_error}");
