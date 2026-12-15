@@ -21,7 +21,11 @@ use anyhow::Result;
 use clap::{Parser, Subcommand};
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 #[derive(Debug, Parser)]
-#[command(name = "rejoiner", version = VERSION, about = "Roblox experience recovery for Android/Termux and ADB-connected devices")]
+#[command(
+    name = "rejoiner",
+    version = VERSION,
+    about = "Roblox experience recovery for Android/Termux and ADB-connected devices"
+)]
 #[command(styles = ui::clap_styles())]
 struct Cli {
     #[command(subcommand)]
