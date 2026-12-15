@@ -55,16 +55,19 @@ There are **three separate surfaces**:
 - Sprint 1 source now includes `rejoiner mumu endpoints`, `rejoiner adb list|connect`, and `rejoiner target device PROFILE [SERIAL]`.
 - `DeviceBackend`, `LocalBackend`, and `AdbBackend` route the existing monitor through local Android or a selected serial.
 - Windows foreground monitoring of an already-running ADB device is implemented in source; local Cargo verification and device smoke test are still pending.
+- ADB polling/transport errors are now surfaced rather than silently counted as missing Roblox processes.
 - **Not** implemented: automatic MuMu boot, profile-to-VM assignment UI, multi-instance monitor/control, Windows cross-session stop, or session-health detection.
 
 ---
 
 ## 3. Ordered work (do in this order)
 
-### Sprint 1 — Shared device backend (implementation written; verification pending)
+### Sprint 1 — Shared device backend (source implemented; verification pending)
 - `DeviceBackend` trait with package-installed, process-running, launch, optional force-stop.
 - `LocalBackend` delegates to the existing Termux platform implementation.
-- `AdbBackend` scopes Android commands to one serial, uses bounded command timeouts, and never prints raw launch output.
+- `AdbBackend` scopes Android commands to one serial, uses bounded command timeouts, propagates polling errors, and never prints raw launch output.
+- Existing schema-v1 profiles without `adb_serial` deserialize as local Termux profiles; Windows config replacement uses the native replace-existing API.
+- Pure tests cover ADB device parsing, serial/endpoint validation, process-list matching, config backward compatibility, config replacement, and MuMu endpoint parsing.
 - Minimal ADB list/connect and profile serial selection commands; MuMu inventory endpoint parsing.
 - Required local checks and one-device smoke test remain outstanding; do not claim Sprint 1 complete until they pass.
 
