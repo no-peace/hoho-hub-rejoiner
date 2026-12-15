@@ -78,7 +78,7 @@ $sumLines = foreach ($file in Get-ChildItem $output -File | Sort-Object Name) {
     $hash = (Get-FileHash $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
     "$hash  $($file.Name)"
 }
-$sumLines | Set-Content -Path (Join-Path $output "SHA256SUMS") -Encoding ascii
+$sumLines | Set-Content -Path (Join-Path $output "SHA256SUMS.txt") -Encoding ascii
 
 Write-Host ""
 Write-Host "Release artifacts created in $output" -ForegroundColor Green
