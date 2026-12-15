@@ -282,7 +282,8 @@ fn atomic_replace(source: &Path, destination: &Path) -> Result<()> {
 
     #[link(name = "Kernel32")]
     extern "system" {
-        fn MoveFileExW(existing: *const u16, new: *const u16, flags: u32) -> i32;
+        #[link_name = "MoveFileExW"]
+        fn move_file_ex_w(existing: *const u16, new: *const u16, flags: u32) -> i32;
     }
 
     const MOVEFILE_REPLACE_EXISTING: u32 = 0x1;
@@ -297,7 +298,7 @@ fn atomic_replace(source: &Path, destination: &Path) -> Result<()> {
     // SAFETY: both paths are valid, NUL-terminated UTF-16 strings for the
     // duration of the call; MoveFileExW does not retain either pointer.
     let replaced = unsafe {
-        MoveFileExW(
+        move_file_ex_w(
             source_wide.as_ptr(),
             destination_wide.as_ptr(),
             MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
