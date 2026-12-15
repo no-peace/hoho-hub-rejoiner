@@ -1,4 +1,7 @@
-use std::{fs, io, path::Path};
+use std::{io, path::Path};
+
+#[cfg(not(windows))]
+use std::fs;
 
 /// Atomically replace a file using a temporary file created in the same directory.
 #[cfg(not(windows))]
