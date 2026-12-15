@@ -1,8 +1,8 @@
-mod command;
 mod adb;
-mod device;
+mod command;
 mod config;
 mod control;
+mod device;
 mod doctor;
 mod fsutil;
 mod monitor;
@@ -19,6 +19,7 @@ use crate::{
 };
 use anyhow::Result;
 use clap::{Parser, Subcommand};
+use std::io::IsTerminal;
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 #[derive(Debug, Parser)]
 #[command(
@@ -72,7 +73,15 @@ enum TargetCommands {
     /// Disable a saved game profile.
     Disable { name: String },
     /// Assign an ADB serial to a profile.
-    Device { name: String, serial: Option<String> },
+    Device {
+        name: String,
+        serial: Option<String>,
+    },
+    /// Assign a MuMu VM index to an account. Omit the index to clear the assignment.
+    Mumu {
+        name: String,
+        vm_index: Option<u32>,
+    },
 }
 #[derive(Debug, Subcommand)]
 enum Commands {
@@ -120,7 +129,10 @@ enum Commands {
         lines: usize,
     },
     /// Discover or connect Android devices through ADB.
-    Adb { #[command(subcommand)] command: AdbCommands },
+    Adb {
+        #[command(subcommand)]
+        command: AdbCommands,
+    },
     /// Manage MuMu Player instances on the Windows host.
     Mumu {
         #[command(subcommand)]
@@ -146,6 +158,34 @@ fn run() -> Result<()> {
     let cli = Cli::parse();
     ui::set_color_enabled(!cli.no_color);
     let paths = AppPaths::discover()?;
+    if cli.command.is_none() && std::io::stdin().is_terminal() && std::io::stdout().is_terminal() {
+        match update::check_and_prompt(&paths, false) {
+            Ok(update::CheckResult::Available(version)) => {
+                ui::success(&format!(
+                    "Updated to v{version}. Exit and relaunch Rejoiner to run the new version."
+                ));
+            }
+            Ok(update::CheckResult::Declined(version)) => {
+                ui::info(&format!(
+                    "Update v{version} skipped. You can install it later from the main menu."
+                ));
+            }
+            Ok(update::CheckResult::Unavailable) => {
+                ui::info("Update check unavailable; continuing with the installed version.");
+            }
+            Ok(update::CheckResult::Current)
+            | Ok(update::CheckResult::Disabled)
+            | Ok(update::CheckResult::NotInteractive)
+            | Ok(update::CheckResult::Throttled) => {}
+            Err(error) => ui::warning(&format!(
+                "Update check failed; continuing normally: {error:#}"
+            )),
+        }
+        match config::run_menu(&paths)? {
+            Some(account) => return start_monitor(&paths, Some(&account), false),
+            None => return Ok(()),
+        }
+    }
     match cli.command.unwrap_or(Commands::Status { json: false }) {
         Commands::Doctor { check_root } => doctor::run(&paths, check_root),
         Commands::Setup => config::run_setup(&paths),
@@ -188,11 +228,14 @@ fn run() -> Result<()> {
             MumuCommands::Start { vm_index } => mumu::start(vm_index),
             MumuCommands::Stop { vm_index } => mumu::stop(vm_index),
             MumuCommands::Endpoints => {
-                for endpoint in mumu::adb_endpoints()? {
-                    println!("{endpoint}");
+                for instance in mumu::instances()? {
+                    match instance.adb_endpoint() {
+                        Some(endpoint) => println!("VM {} ({})  {}", instance.vm_index, instance.name, endpoint),
+                        None => println!("VM {} ({})  ADB endpoint unavailable", instance.vm_index, instance.name),
+                    }
                 }
                 Ok(())
-            },
+            }
         },
         Commands::Target { command } => manage_target(&paths, command),
         Commands::Version => {
@@ -388,23 +431,31 @@ fn manage_target(paths: &AppPaths, command: TargetCommands) -> Result<()> {
         TargetCommands::List => {
             let config = AppConfig::load(&paths.config_file)?;
             println!(
-                "{:<22} {:<36} {:<30} {:<28} STATE",
-                "PROFILE", "PACKAGE", "DESTINATION", "ADB SERIAL"
+                "{:<22} {:<36} {:<30} {:<20} STATE",
+                "ACCOUNT", "PACKAGE", "DESTINATION", "DEVICE"
             );
             for target in config.targets {
                 let destination = if !target.private_link.is_empty() {
-                    "private/share link (hidden)"
+                    format!("private link: {}", target.private_link)
                 } else if !target.access_code.is_empty() || !target.job_id.is_empty() {
-                    "private server credentials"
+                    format!(
+                        "Place ID: {} · access code: {} · Job ID: {}",
+                        target.place_id, target.access_code, target.job_id
+                    )
                 } else {
-                    "public Place ID"
+                    format!("Place ID: {}", target.place_id)
                 };
+                let device = target
+                    .mumu_vm_index
+                    .map(|index| format!("MuMu VM {index}"))
+                    .or_else(|| target.adb_serial.as_ref().map(|serial| format!("ADB {serial}")))
+                    .unwrap_or_else(|| "local Android".into());
                 println!(
-                    "{:<22} {:<36} {:<30} {:<28} {}",
+                    "{:<22} {:<36} {} · {} · {}",
                     target.name,
                     target.package,
                     destination,
-                    target.adb_serial.as_deref().unwrap_or("local"),
+                    device,
                     if target.enabled {
                         "enabled"
                     } else {
@@ -439,7 +490,10 @@ fn manage_target(paths: &AppPaths, command: TargetCommands) -> Result<()> {
         TargetCommands::Disable { name } => set_target_enabled(paths, &name, false),
         TargetCommands::Device { name, serial } => {
             set_target_device(paths, &name, serial.as_deref())
-        },
+        }
+        TargetCommands::Mumu { name, vm_index } => {
+            set_target_mumu(paths, &name, vm_index)
+        }
     }
 }
 
@@ -517,6 +571,9 @@ fn set_target_device(paths: &AppPaths, name: &str, serial: Option<&str>) -> Resu
     let mut config = AppConfig::load(&paths.config_file)?;
     let index = find_target_index(&config, name)?;
     config.targets[index].adb_serial = serial.map(str::to_owned);
+    if serial.is_some() {
+        config.targets[index].mumu_vm_index = None;
+    }
     let label = config.targets[index].name.clone();
     config.validate()?;
     config.save(&paths.config_file)?;
@@ -525,13 +582,38 @@ fn set_target_device(paths: &AppPaths, name: &str, serial: Option<&str>) -> Resu
             "Profile '{}' now uses ADB device {}.",
             label, value
         )),
-        None => ui::success(&format!(
-            "Profile '{}' now uses local Termux mode.",
-            label
-        )),
+        None => ui::success(&format!("Profile '{}' now uses local Termux mode.", label)),
     }
     Ok(())
 }
+fn set_target_mumu(paths: &AppPaths, name: &str, vm_index: Option<u32>) -> Result<()> {
+    if !cfg!(windows) {
+        anyhow::bail!("MuMu VM assignments are available only in the Windows build.");
+    }
+    let mut config = AppConfig::load(&paths.config_file)?;
+    let index = find_target_index(&config, name)?;
+    if let Some(vm_index) = vm_index {
+        if config.targets.iter().enumerate().any(|(other_index, target)| {
+            other_index != index && target.mumu_vm_index == Some(vm_index)
+        }) {
+            anyhow::bail!("MuMu VM {vm_index} is already assigned to another account.");
+        }
+        config.targets[index].adb_serial = None;
+        config.targets[index].mumu_vm_index = Some(vm_index);
+        config.targets[index].mumu_auto_start = true;
+    } else {
+        config.targets[index].mumu_vm_index = None;
+    }
+    let label = config.targets[index].name.clone();
+    config.validate()?;
+    config.save(&paths.config_file)?;
+    match vm_index {
+        Some(value) => ui::success(&format!("Account '{label}' is assigned to MuMu VM {value}.")),
+        None => ui::success(&format!("Cleared the MuMu VM assignment for account '{label}'.")),
+    }
+    Ok(())
+}
+
 fn validate_config(paths: &AppPaths) -> Result<()> {
     let config = AppConfig::load(&paths.config_file)?;
     config.validate()?;
@@ -544,7 +626,7 @@ fn validate_config(paths: &AppPaths) -> Result<()> {
 
 fn show_config(paths: &AppPaths) -> Result<()> {
     let config = AppConfig::load(&paths.config_file)?;
-    println!("Hoho Rejoiner configuration (private values redacted)");
+    println!("Hoho Rejoiner configuration");
     println!("Schema version             {}", config.schema_version);
     println!("Detection strictness       {}", config.global.strictness);
     println!(
@@ -583,18 +665,31 @@ fn show_config(paths: &AppPaths) -> Result<()> {
             "configured"
         }
     );
-    println!("Profiles                   {}", config.targets.len());
+    println!("Accounts                   {}", config.targets.len());
     for target in config.targets {
         println!(
-            "  - {} · {} · {}",
+            "  - {} · {} · {} · game: {}",
             target.name,
             target.package,
             if target.enabled {
                 "enabled"
             } else {
                 "disabled"
-            }
+            },
+            target.game
         );
+        if !target.private_link.is_empty() {
+            println!("      Private link: {}", target.private_link);
+        }
+        if !target.access_code.is_empty() {
+            println!("      Access code: {}", target.access_code);
+        }
+        if !target.job_id.is_empty() {
+            println!("      Job ID: {}", target.job_id);
+        }
+        if !target.place_id.is_empty() {
+            println!("      Place ID: {}", target.place_id);
+        }
     }
     Ok(())
 }
@@ -613,7 +708,11 @@ fn start_monitor(paths: &AppPaths, requested_target: Option<&str>, all: bool) ->
         Some(target.clone())
     } else if all {
         validate_all_profiles(&config)?;
-        if config.targets.iter().any(|target| target.adb_serial.is_some()) {
+        if config
+            .targets
+            .iter()
+            .any(|target| target.adb_serial.is_some())
+        {
             anyhow::bail!(
                 "start --all currently supports local Termux mode only. Start an ADB-assigned profile individually with --target."
             );
@@ -645,25 +744,24 @@ fn start_monitor(paths: &AppPaths, requested_target: Option<&str>, all: bool) ->
 fn select_profile(config: &AppConfig) -> Result<Option<crate::config::TargetConfig>> {
     use std::io::{IsTerminal, Write};
     if !std::io::stdin().is_terminal() {
-        anyhow::bail!("The profile menu needs an interactive terminal. Use 'rejoiner start --target NAME' or 'rejoiner start --all'.");
+        anyhow::bail!("The account picker needs an interactive terminal. Use 'rejoiner start --target NAME' or 'rejoiner start --all'.");
     }
 
     println!();
-    ui::header("Choose a game profile", env!("CARGO_PKG_VERSION"));
-    println!("  Select the Roblox experience you want Rejoiner to launch and monitor.");
-    println!("  Private links and access codes are never displayed here.");
+    ui::header("Choose an account", env!("CARGO_PKG_VERSION"));
+    println!("Select the Roblox account and its assigned game to launch and monitor.");
     println!();
 
     for (index, target) in config.targets.iter().enumerate() {
         let kind = if !target.private_link.is_empty() {
-            "Private/share link · saved (hidden)".to_owned()
+            format!("{} · private link: {}", target.game, target.private_link)
         } else if !target.access_code.is_empty() || !target.job_id.is_empty() {
             format!(
-                "Private server · Place ID {} · credentials saved",
-                target.place_id
+                "{} · Place ID {} · access code: {} · Job ID: {}",
+                target.game, target.place_id, target.access_code, target.job_id
             )
         } else {
-            format!("Public experience · Place ID {}", target.place_id)
+            format!("{} · Place ID {}", target.game, target.place_id)
         };
         let state = if target.enabled {
             "enabled"
@@ -707,7 +805,7 @@ fn select_profile(config: &AppConfig) -> Result<Option<crate::config::TargetConf
                 ui::success(&format!("Selected '{}' · {}", target.name, target.package));
                 return Ok(Some(target.clone()));
             }
-            _ => ui::warning("Enter one of the listed profile numbers, or 0 to cancel."),
+            _ => ui::warning("Enter one of the listed account numbers, or 0 to cancel."),
         }
     }
 }
@@ -791,3 +889,5 @@ mod tests {
         assert!(validate_all_profiles(&config).is_ok());
     }
 }
+
+[executed on device: LAPTOP-IMF92QBC (efda119c-91a6-4721-8982-4dac3bec9988)]
