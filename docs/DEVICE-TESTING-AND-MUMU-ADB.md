@@ -15,7 +15,7 @@ This document is intended to preserve reproducible test evidence and design deci
 4. With Roblox open in that instance, ADB could find the Roblox process, force-stop Roblox, and launch it again.
 5. The initial ADB operations were verified on one instance. On 2026-12-15, two MuMu instances were independently discovered and addressed by their reported localhost ADB ports; ADB root was verified on both. Roblox process isolation has **not** yet been tested because `pidof com.roblox.client` returned no output on both instances during the two-instance check.
 6. The Termux `sudo` experiment did not establish that Termux itself has usable root access. The user's latest report was that `sudo id` failed and prompted for root authorization. Do not equate this with a successful root grant.
-7. The normal Rejoiner CLI currently uses Android commands from inside Termux. It does not yet communicate with the Windows host's ADB server and does not manage MuMu instances.
+7. The Rust source now has a serial-scoped ADB backend and CLI commands for listing/connecting devices and assigning one serial to a profile. The shared monitor can use this backend on Windows for an already-running device. This source-level implementation has not yet passed local Cargo checks or a Windows device smoke test; it does not automatically manage MuMu startup or multiple instances.
 8. MuMu's `mumu-cli.exe info --vmindex all` reported two started Android 15 instances: VM index `0` (`Android Device`) at `127.0.0.1:16384`, and VM index `1` (`Android Device-1`) at `127.0.0.1:16416`. Both reported `is_android_started=true`, `is_process_started=true`, and `player_state=start_finished`.
 9. Connecting the device-specific ADB client to both reported endpoints made both instances appear in `adb devices -l`. Both had the same reported Android product/model/device values (`p3q` / `SM_G9980` / `p3q`), consistent with the user's report that MuMu Copy Info was enabled. Those properties must not be used as unique instance identifiers.
 
@@ -407,9 +407,9 @@ Important distinctions:
 
 If this is retested, record the exact command, the prompt text with personal details removed, whether the user approved or denied it, and the full output of the resulting identity check. A root result is only confirmed when the command output actually identifies `uid=0`.
 
-## 9. Why ADB is now a planned MuMu integration
+## 9. ADB integration and remaining multi-instance work
 
-The successful one-instance test demonstrates that a Windows-side ADB controller may provide a reliable way to manage MuMu instances from the host. This is a different execution model from the current Android/Termux CLI.
+The successful one-instance test motivated a Windows-side ADB backend. The current Rust source now supports one selected ADB serial through the same monitor state machine used by Termux. This is a different execution model from the Android-local CLI; compilation and live-device verification are still pending.
 
 The user has confirmed that multi-instance management is a desired direction. The goal is to let Rejoiner manage each MuMu instance independently, rather than assuming that one Termux process can see or control all emulator instances.
 
