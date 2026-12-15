@@ -19,15 +19,16 @@
   → VIEW intent rejoin        → click Reconnect            → -s SERIAL
   Cannot see kick UI          → or deep-link               → same monitor rules
   while process lives         while process lives            as Termux local
- ```
+```
 
 ## Choose a mode
 
 | User situation | Use |
 |----------------|-----|
-| Phone / cloud phone / emulator **with Termux** | Rust CLI |
+| Phone / cloud phone / emulator **with Termux** | Rust CLI local mode |
+| Already-running emulator / phone / cloud phone with ADB on a Windows host | Experimental Windows ADB mode (one device) |
 | Needs click **Reconnect** on a dialog | APK |
-| Windows PC running **MuMu** multi-instance | Windows controller (in progress) |
+| Windows PC running multiple MuMu instances | Future multi-instance controller |
 | Same package, both APK + CLI | **Don’t** — pick one |
 
 ## Recovery guarantees
