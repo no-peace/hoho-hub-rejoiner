@@ -1083,6 +1083,11 @@ fn manage_accounts_menu(paths: &AppPaths) -> Result<()> {
                     &account.place_id
                 }
             );
+            if let Some(vm_index) = account.mumu_vm_index {
+                println!("     MuMu VM: {vm_index} · auto-start: {}", account.mumu_auto_start);
+            } else if let Some(serial) = &account.adb_serial {
+                println!("     ADB device: {serial}");
+            }
             if !account.private_link.is_empty() {
                 println!("     Private link: {}", account.private_link);
             }
@@ -1093,6 +1098,9 @@ fn manage_accounts_menu(paths: &AppPaths) -> Result<()> {
                 println!("     Job ID: {}", account.job_id);
             }
         }
+        #[cfg(windows)]
+        println!("\n  A. Add account\n  M. Assign MuMu instance\n  T. Toggle account\n  D. Delete account\n  B. Back");
+        #[cfg(not(windows))]
         println!("\n  A. Add account\n  T. Toggle account\n  D. Delete account\n  B. Back");
         match prompt("Choose an option: ")?
             .trim()
@@ -1100,6 +1108,45 @@ fn manage_accounts_menu(paths: &AppPaths) -> Result<()> {
             .as_str()
         {
             "a" => run_add_target(paths)?,
+            #[cfg(windows)]
+            "m" => {
+                let mut updated = AppConfig::load(&paths.config_file)?;
+                if updated.targets.is_empty() {
+                    ui::warning("Add an account before assigning a MuMu instance.");
+                    continue;
+                }
+                let instances = crate::mumu::instances()?;
+                println!("\n  Available MuMu instances:");
+                for instance in &instances {
+                    println!(
+                        "  VM {} · {} · {}",
+                        instance.vm_index,
+                        instance.name,
+                        if instance.player_started { "running" } else { "stopped" }
+                    );
+                }
+                let account_number = prompt_number("Account number", 1, updated.targets.len())?;
+                let vm_index = prompt_u64("MuMu VM index", 0)?;
+                let vm_index = u32::try_from(vm_index).context("MuMu VM index is too large")?;
+                if !instances.iter().any(|instance| instance.vm_index == vm_index) {
+                    ui::warning("That VM index was not found in MuMu's current inventory.");
+                    continue;
+                }
+                if updated.targets.iter().enumerate().any(|(index, account)| {
+                    index != account_number - 1 && account.mumu_vm_index == Some(vm_index)
+                }) {
+                    ui::warning("That MuMu instance is already assigned to another account.");
+                    continue;
+                }
+                let account = &mut updated.targets[account_number - 1];
+                account.adb_serial = None;
+                account.mumu_vm_index = Some(vm_index);
+                account.mumu_auto_start = true;
+                let name = account.name.clone();
+                updated.validate()?;
+                updated.save(&paths.config_file)?;
+                ui::success(&format!("Account '{name}' is assigned to MuMu VM {vm_index}."));
+            }
             "t" => {
                 let mut updated = AppConfig::load(&paths.config_file)?;
                 let number = prompt_number("Account number", 1, updated.targets.len().max(1))?;
@@ -1138,7 +1185,7 @@ fn manage_accounts_menu(paths: &AppPaths) -> Result<()> {
                 ui::success(&format!("Removed account '{name}'."));
             }
             "b" => return Ok(()),
-            _ => ui::warning("Choose A, T, D, or B."),
+            _ => ui::warning("Choose A, M, T, D, or B."),
         }
     }
 }
