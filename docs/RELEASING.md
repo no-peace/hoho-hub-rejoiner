@@ -1,90 +1,83 @@
-# Publishing Android/Termux binaries
+# Building and publishing releases
 
-This guide describes how to publish compiled Rust CLI executables for users to download. GitHub Releases are used for binary downloads; build output under `target/` must stay out of the Git source tree.
+Releases are built manually on the maintainer's Windows PC. Do not use GitHub Actions or CI for this workflow.
 
-## Important: these are Android executables
+## Build requirements
 
-The Rust CLI uses Android/Termux facilities such as `pm`, `am`, and Android process inspection. It is not a Windows application. The binary is named `rejoiner` on-device and release assets use names such as:
+- Rust toolchain installed on the maintainer PC.
+- `cargo-ndk` (`cargo install cargo-ndk --locked`).
+- Android NDK installed locally.
+- The NDK path supplied through `ANDROID_NDK_HOME` or the script's `-NdkPath` parameter.
 
-- `rejoiner-android-aarch64`
-- `rejoiner-android-armv7`
-- `rejoiner-android-i686`
-- `rejoiner-android-x86_64`
+The Android NDK is required only on the maintainer's build machine. Rust's Android targets need the NDK's LLVM linker, Android sysroot, and target libraries. End users do not install the NDK or compile anything.
 
-Only publish an architecture after building and verifying it for that exact Android/Termux target. Never rename one architecture's binary to make it appear compatible with another.
+To keep the NDK removable, install it in a dedicated directory such as `tools/android-ndk` inside the repository, and set `ANDROID_NDK_HOME` only for the build session. Removing that directory and clearing the environment variable removes the temporary toolchain. Do not install it globally unless you want Android development tools for other projects.
 
-## Build a binary on a Termux device
+## Build all release binaries
 
-On the Android device whose architecture you are building for:
+From the repository root in PowerShell:
 
-```sh
-pkg update
-pkg install rust clang make git
-git clone https://github.com/no-peace/hoho-hub-rejoiner.git
-cd hoho-hub-rejoiner
-cargo build --release --locked
+```powershell
+cargo install cargo-ndk --locked
+$env:ANDROID_NDK_HOME = "C:\path\to\android-ndk"
+.\scripts\build-release.ps1
 ```
 
-Check the device architecture:
+The script produces:
 
-```sh
-uname -m
-```
-
-Common mappings:
-
-| `uname -m` | Release asset suffix |
+| Asset | Target |
 |---|---|
-| `aarch64` | `aarch64` |
-| `armv7l` | `armv7` |
-| `i686` | `i686` |
-| `x86_64` | `x86_64` |
+| `rejoiner-android-aarch64` | Android ARM64 |
+| `rejoiner-android-armv7` | Android ARMv7 |
+| `rejoiner-android-i686` | Android x86 |
+| `rejoiner-android-x86_64` | Android x86_64 |
+| `rejoiner-windows-x86_64.exe` | Windows x64 |
+| `SHA256SUMS.txt` | SHA-256 checksums for all binaries |
 
-Prepare the asset and checksum:
+Use `-AndroidOnly` to skip the Windows binary. The script checks that each target output exists and generates checksums from the actual artifacts.
 
-```sh
-mkdir -p dist
-case "$(uname -m)" in
-  aarch64) ARCH=aarch64 ;;
-  armv7l) ARCH=armv7 ;;
-  i686) ARCH=i686 ;;
-  x86_64) ARCH=x86_64 ;;
-  *) echo "Unsupported architecture"; exit 1 ;;
-esac
-install -m 755 target/release/rejoiner "dist/rejoiner-android-$ARCH"
-"dist/rejoiner-android-$ARCH" --version
-sha256sum "dist/rejoiner-android-$ARCH" > dist/SHA256SUMS.txt
-```
+## Publish a stable release
 
-The file in `dist/` is the actual executable to upload. Do not upload the entire `target/` directory. Do not commit generated binaries or build output to the source tree.
+1. Update the package version in `Cargo.toml` and keep the repository's version metadata consistent.
+2. Run the local quality gates:
+   ```powershell
+   cargo fmt --check
+   cargo check --workspace
+   cargo test --workspace
+   cargo clippy --workspace --all-targets -- -D warnings
+   ```
+3. Build the release artifacts with `scripts/build-release.ps1`.
+4. Verify each binary's version output and checksum.
+5. Create a GitHub Release whose tag exactly matches the manifest tag (for example, `v0.2.0`).
+6. Upload every built binary and `SHA256SUMS.txt`.
+7. Publish the release.
+8. Only after the published assets are available, edit `updates/stable.json`:
+   ```json
+   {
+     "schema_version": 1,
+     "enabled": true,
+     "channel": "stable",
+     "version": "0.2.0",
+     "tag": "v0.2.0"
+   }
+   ```
 
-For other architectures, build on a matching Termux device or use a correctly configured Android NDK cross-compilation environment. A successful host build alone does not establish Android compatibility.
+Set `enabled` to `false` to stop offering that release. The manifest is the maintainer's rollout switch. Do not set it to true before the release and all expected assets are published.
 
-## Create a GitHub Release (website)
+## Rollback
 
-1. Open [Hoho Rejoiner Releases](https://github.com/no-peace/hoho-hub-rejoiner/releases).
-2. Select **Draft a new release**.
-3. Choose an existing version tag, or create a new tag such as `v0.1.0` targeting the intended commit on `main`. Keep the tag consistent with `Cargo.toml`, `VERSION`, and the changelog.
-4. Set the release title to the same version, for example `Hoho Rejoiner v0.1.0`.
-5. Add a short summary of the changes and known limitations. Do not describe unverified device behavior as tested.
-6. Under **Attach binaries by dropping them here or selecting them**, upload:
-   - The architecture-specific `rejoiner-android-<architecture>` file(s) that were actually built and verified.
-   - `SHA256SUMS.txt`.
-7. Check the uploaded filenames and sizes. Do not upload private configuration files, logs, credentials, source build folders, or APKs from this CLI release process.
-8. Select **Publish release**.
+To stop offering a problematic update, set `enabled` to `false`. Clients that already installed the update will not automatically downgrade; publish a higher version containing the fix.
 
-Users can then open the Releases page, download the asset matching their device architecture, and verify it with `sha256sum -c SHA256SUMS.txt` (run from the directory containing both files).
-
-## Installer behavior
-
-The current `install.sh` builds from source in Termux. This remains the reliable fallback and does not depend on a published release asset. Do not change it to require a prebuilt download until release assets exist for every architecture the installer claims to support.
+During installation, clients keep the previous executable only as a temporary rollback copy. They restore it if verification fails and remove it after a successful install.
 
 ## Release checklist
 
-- [ ] Version in `Cargo.toml`, `VERSION`, and changelog agrees with the tag.
-- [ ] `cargo fmt --check`, `cargo check --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`, and `cargo test --workspace` were run locally and results recorded.
-- [ ] Each uploaded binary was built for the architecture in its filename.
-- [ ] Each binary's `--version` output matches the release.
-- [ ] SHA-256 checksums were generated and uploaded.
-- [ ] Real-device limitations and unverified behavior are stated.
-- [ ] No CI or GitHub Actions workflow is needed for this manual release process.
+- [ ] Windows x64 executable built and version-checked.
+- [ ] Android binaries built for every ABI claimed in release notes.
+- [ ] Every binary matches the tag's version.
+- [ ] `SHA256SUMS.txt` includes all executable assets.
+- [ ] GitHub Release is published, not draft or prerelease.
+- [ ] Stable manifest version and tag exactly match the release.
+- [ ] `enabled` remains false until all assets are confirmed available.
+- [ ] No APK, Cargo target directory, NDK, or source build folder is uploaded.
+- [ ] No CI or GitHub Actions workflow was run.
