@@ -15,11 +15,7 @@ pub(crate) fn atomic_replace(source: &Path, destination: &Path) -> io::Result<()
 
     const MOVEFILE_REPLACE_EXISTING: u32 = 0x1;
     const MOVEFILE_WRITE_THROUGH: u32 = 0x8;
-    let source_wide: Vec<u16> = source
-        .as_os_str()
-        .encode_wide()
-        .chain(Some(0))
-        .collect();
+    let source_wide: Vec<u16> = source.as_os_str().encode_wide().chain(Some(0)).collect();
     let destination_wide: Vec<u16> = destination
         .as_os_str()
         .encode_wide()
