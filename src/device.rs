@@ -14,12 +14,14 @@ pub trait DeviceBackend: Send + Sync {
         Ok(false)
     }
 
-    fn running_packages(&self, packages: &[String]) -> HashSet<String> {
-        packages
-            .iter()
-            .filter(|package| self.is_process_running(package).unwrap_or(false))
-            .cloned()
-            .collect()
+    fn running_packages(&self, packages: &[String]) -> Result<HashSet<String>> {
+        let mut running = HashSet::new();
+        for package in packages {
+            if self.is_process_running(package)? {
+                running.insert(package.clone());
+            }
+        }
+        Ok(running)
     }
 }
 
@@ -43,7 +45,7 @@ impl DeviceBackend for LocalBackend {
         platform::launch_target(target)
     }
 
-    fn running_packages(&self, packages: &[String]) -> HashSet<String> {
-        platform::running_packages(packages)
+    fn running_packages(&self, packages: &[String]) -> Result<HashSet<String>> {
+        Ok(platform::running_packages(packages))
     }
 }
