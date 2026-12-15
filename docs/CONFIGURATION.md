@@ -24,7 +24,7 @@ Each saved game profile contains:
 | `place_id` | Numeric Roblox Place ID; used for public games or with private-server credentials |
 | `access_code` | Optional private-server access code |
 | `job_id` | Optional specific server instance ID |
-| `private_link` | Supported Roblox HTTPS share/private-server link or supported Roblox URI; treated as a private/share destination and never printed in the menu |
+| `private_link` | Supported Roblox HTTPS share/private-server link or supported Roblox URI; treated as a private/share destination and never printed in the menu |\n| `adb_serial` | Optional exact ADB serial used by the experimental host monitor; omitted or `null` means local Termux mode |
 
 Use one destination per profile: a public Place ID, a Place ID with private-server access code/optional Job ID, or a private/share link. Multiple profiles may use the same Android package; profile names must remain unique. The validator rejects conflicting destinations.
 
@@ -77,10 +77,16 @@ The webhook URL must use HTTPS and a supported Discord webhook host/path. Notifi
 
 The webhook URL is never included in operational logs or diagnostic reports.
 
-## MuMu multi-instance controller configuration (planned)
+## Windows ADB device selection
 
-The existing JSON configuration is for the Android/Termux monitor. Its game profiles describe Roblox destinations and Android package identifiers; they do not identify Windows MuMu instances. Do not add MuMu ADB ports, Windows executable paths, or per-instance controller settings to the Termux configuration until a host-side controller and separate configuration schema are implemented.
+A profile may now contain an optional `adb_serial` field. Set or clear it without editing JSON:
 
-The planned Windows-side setup must discover instances through MuMu's management CLI, display each discovered VM index/name/current ADB endpoint, let the user explicitly assign a game profile to an instance, and verify the selected endpoint before saving. ADB ports must be refreshed from MuMu rather than treated as permanent constants. The controller must not identify a cloned instance by IMEI or copied Android properties.
+```powershell
+rejoiner adb list
+rejoiner target device "Profile name" SERIAL
+rejoiner target device "Profile name"
+```
 
-This setup flow is **not implemented**. The current `rejoiner setup` only configures game profiles for the Termux runtime.
+The selected serial is validated and checked with `adb -s SERIAL get-state` before monitoring. The serial can identify a MuMu endpoint, a physical Android device, or a cloud phone. The current schema stores only the serial; it does not map a profile to a MuMu VM index or guarantee that a serial remains stable after an emulator restart.
+
+MuMu inventory discovery is available through `rejoiner mumu endpoints`, but automatic VM assignment, auto-start, and multi-instance orchestration remain planned. The Windows ADB source implementation is experimental and still requires local Cargo checks and device testing.
