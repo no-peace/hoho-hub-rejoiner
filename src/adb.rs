@@ -53,6 +53,15 @@ impl AdbBackend {
         self.run(&command_args, ADB_TIMEOUT)
     }
 
+    /// Returns true only after Android reports that its system boot completed.
+    pub fn is_boot_completed(&self) -> Result<bool> {
+        let output = self.shell(&["getprop", "sys.boot_completed"])?;
+        if !output.success() {
+            bail!("Could not query Android boot readiness on ADB device {}.", self.serial);
+        }
+        Ok(output.stdout.trim() == "1")
+    }
+
     fn root_available(&self) -> bool {
         // Root requests are bounded and never block normal non-root recovery.
         let root = self.run(&["root"], ROOT_TIMEOUT);
@@ -208,10 +217,7 @@ impl DeviceBackend for AdbBackend {
         Ok(true)
     }
 
-    fn running_packages(
-        &self,
-        packages: &[String],
-    ) -> Result<std::collections::HashSet<String>> {
+    fn running_packages(&self, packages: &[String]) -> Result<std::collections::HashSet<String>> {
         let mut running = std::collections::HashSet::new();
         for package in packages {
             if self.is_process_running(package)? {
@@ -449,3 +455,5 @@ mod tests {
         assert!(validate_serial("phone-01").is_ok());
     }
 }
+
+[executed on device: LAPTOP-IMF92QBC (efda119c-91a6-4721-8982-4dac3bec9988)]
