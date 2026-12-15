@@ -25,7 +25,8 @@ Each saved game profile contains:
 | `place_id` | Numeric Roblox Place ID; used for public games or with private-server credentials |
 | `access_code` | Optional private-server access code |
 | `job_id` | Optional specific server instance ID |
-| `private_link` | Supported Roblox HTTPS share/private-server link or supported Roblox URI; treated as a private/share destination and never printed in the menu |\n| `adb_serial` | Optional exact ADB serial used by the experimental host monitor; omitted or `null` means local Termux mode |
+| `private_link` | Supported Roblox HTTPS share/private-server link or supported Roblox URI; treated as a private/share destination and never printed in the menu |
+| `adb_serial` | Optional exact ADB serial used by the experimental host monitor; omitted or `null` means local Termux mode |
 
 Use one destination per profile: a public Place ID, a Place ID with private-server access code/optional Job ID, or a private/share link. Multiple profiles may use the same Android package; profile names must remain unique. The validator rejects conflicting destinations.
 
