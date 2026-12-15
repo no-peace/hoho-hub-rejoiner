@@ -207,7 +207,10 @@ impl DeviceBackend for AdbBackend {
         Ok(true)
     }
 
-    fn running_packages(&self, packages: &[String]) -> Result<std::collections::HashSet<String>> {
+    fn running_packages(
+        &self,
+        packages: &[String],
+    ) -> Result<std::collections::HashSet<String>> {
         let mut running = std::collections::HashSet::new();
         for package in packages {
             if self.is_process_running(package)? {
