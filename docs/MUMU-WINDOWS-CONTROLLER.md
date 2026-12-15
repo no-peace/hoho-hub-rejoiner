@@ -22,9 +22,9 @@ rejoiner mumu stop 0
 - `mumu start N` invokes `mumu-cli.exe control --vmindex N launch`.
 - `mumu stop N` invokes `mumu-cli.exe control --vmindex N shutdown`.
 
-The wrapper searches common MuMu installation locations and supports an explicit executable path through `HOHO_MUMU_CLI`. It does not calculate ADB ports from VM indexes. The next implementation stage must parse the live MuMu inventory and use the ADB host/port reported for each instance.
+The wrapper searches common MuMu installation locations and supports an explicit executable path through `HOHO_MUMU_CLI`. It does not calculate ADB ports from VM indexes. The source now includes `mumu endpoints`, which extracts the host/port pairs from the current inventory; this parser has fixture tests but has not yet been checked against a fresh run on the user's machine.
 
-These commands are a first host-management layer, not a complete controller. A successful CLI exit means only that MuMu accepted the management command; it does not prove Android boot completion, ADB readiness, Roblox launch, or a successful game join.
+These commands are a first host-management layer, not a complete controller. The source also includes an ADB backend for monitoring one already-running device. A successful CLI exit means only that MuMu accepted the management command; it does not prove Android boot completion, ADB readiness, Roblox launch, or a successful game join.
 
 ## Sprint 1 ADB commands
 
@@ -46,9 +46,15 @@ rejoiner start --target "Profile name"
 - `start --target PROFILE` uses the saved ADB serial when present; otherwise it uses the local Termux backend. An ADB-assigned profile can run on a Windows host when its device is already online.
 - A selected serial is checked with `adb -s SERIAL get-state` before monitoring. All subsequent device shell commands include `-s SERIAL`.
 
-Root is not required for package detection, process detection, or VIEW-intent relaunch. The optional backend force-stop capability tries `adb -s SERIAL root` with a short timeout and verifies `id`; if root is unavailable it skips force-stop rather than failing normal recovery. The normal absence-based recovery path does not require force-stop. The optional force-stop hook is not currently invoked by the monitor; ordinary ADB recovery remains non-root.
+Root is not required for package detection, process detection, or VIEW-intent relaunch. The optional backend force-stop capability tries `adb -s SERIAL root` with a short timeout and verifies `id`; if root is unavailable it skips force-stop rather than failing normal recovery. The normal absence-based recovery path does not require force-stop. The optional force-stop hook is not currently invoked by the monitor; ordinary ADB recovery remains non-root. ADB polling errors are propagated instead of being silently treated as process absence.
 
-## Planned `rejoiner start` flow on Windows
+## Current one-device Windows `rejoiner start` flow
+
+For a profile with an ADB serial, the source selects `AdbBackend` and enters the shared monitor in the foreground. The device must already be running and ADB must already report it as `device`. Rejoiner does not start MuMu automatically. The Windows executable and this workflow still require local build and device verification.
+
+The monitor can be stopped with Ctrl+C. The current Windows build has no native single-instance lock or cross-session stop command; `rejoiner stop` and `rejoiner restart` remain unsupported on Windows.
+
+## Planned automatic `rejoiner start` flow on Windows
 
 The intended workflow is:
 
@@ -92,7 +98,8 @@ The ADB ports above are observations, not constants. Re-query MuMu after every s
 
 ## Verification still required
 
-- Run the new Rust `rejoiner mumu list` command on the user's Windows machine.
+- Build the current Rust source on Windows and run the Cargo checks before treating these commands as available.
+- Run the new Rust `rejoiner mumu list` and `rejoiner mumu endpoints` commands on the user's Windows machine.
 - Confirm `rejoiner mumu start 0` starts only VM 0, and `rejoiner mumu stop 0` stops only VM 0.
 - Inspect real inventory output after a cold boot and after an emulator restart.
 - Verify ADB readiness polling and refreshed serials.
