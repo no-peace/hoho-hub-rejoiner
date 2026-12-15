@@ -252,6 +252,21 @@ mod adb_inventory_tests {
     use super::parse_adb_endpoints;
 
     #[test]
+    fn parses_sanitized_mumu_player_15_inventory_table() {
+        let output = "| Name | Android Device | Android Device-1 |\n| Android version | 15.0 | 15.0 |\n| ADB host | 127.0.0.1 | 127.0.0.1 |\n| ADB port | 16384 | 16416 |\n| Android started | true | true |";
+        assert_eq!(
+            parse_adb_endpoints(output),
+            vec!["127.0.0.1:16384", "127.0.0.1:16416"]
+        );
+    }
+
+    #[test]
+    fn returns_no_endpoints_for_empty_or_unrelated_inventory() {
+        assert!(parse_adb_endpoints("").is_empty());
+        assert!(parse_adb_endpoints("VM index: 0\nPlayer state: start_finished").is_empty());
+    }
+
+    #[test]
     fn parses_dynamic_host_and_port_fields() {
         let output = "vm_index: 0\nadb_host: 127.0.0.1\nadb_port: 16384\nvm_index: 1\nadb_host: 127.0.0.1\nadb_port: 16416\n";
         assert_eq!(
