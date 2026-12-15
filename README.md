@@ -188,6 +188,33 @@ bash -n uninstall.sh
 
 A successful host build does not replace physical-device testing of Android process visibility, launch intents, battery behavior, root-manager behavior, and Roblox UI detection. The APK and CLI are independent; do not run both against the same Roblox package at the same time.
 
+## Experimental Windows / ADB single-device mode
+
+The Rust source includes a shared device backend for local Termux and one selected ADB device. This supports the same process-based recovery loop on a Windows host when an Android emulator, physical phone, or cloud phone is already running and reachable over ADB.
+
+This mode is **experimental and not yet build-verified**. The commands below describe the current source implementation; use them after building the Windows executable locally.
+
+```powershell
+# List connected ADB devices
+rejoiner adb list
+
+# Connect a Wi-Fi phone, cloud phone, or MuMu endpoint
+rejoiner adb connect HOST:PORT
+
+# For MuMu, inspect the live endpoints reported by its CLI
+rejoiner mumu endpoints
+
+# Assign one exact ADB serial to an existing game profile
+rejoiner target device "Profile Name" SERIAL
+
+# Start the selected profile on that device
+rejoiner start --target "Profile Name"
+```
+
+The selected serial is checked before monitoring, and every device-specific ADB command is scoped with `-s SERIAL`. Root is not required for package detection, process detection, or relaunch. Optional root-gated force-stop support exists in the backend but is not currently called by the monitor.
+
+On Windows, stop the foreground monitor with Ctrl+C. Cross-session `rejoiner stop` / `restart`, automatic MuMu startup, profile-to-VM assignment, automatic reconnect after ADB loss, and multi-instance monitoring are not implemented. A visible Roblox process does not prove a healthy server session, and an accepted VIEW intent does not prove a successful join.
+
 ## MuMu Player and ADB testing
 
-The Windows-hosted MuMu ADB investigation, reproducible commands, verified one-instance results, ARM64 build record, Termux smoke test, root-status caveats, and staged multi-instance design are documented in [Device Testing Record and MuMu ADB Integration](docs/DEVICE-TESTING-AND-MUMU-ADB.md). The Windows build now includes preliminary rejoiner mumu list/start/stop management commands, but it does not yet support Windows rejoiner start, automatic MuMu startup, ADB readiness, or per-instance Roblox monitoring. See [MuMu Windows Controller](docs/MUMU-WINDOWS-CONTROLLER.md). Do not assume a fixed ADB serial or that Termux root is available.
+The Windows-hosted MuMu ADB investigation, reproducible commands, verified one-instance results, ARM64 build record, Termux smoke test, root-status caveats, and staged multi-instance design are documented in [Device Testing Record and MuMu ADB Integration](docs/DEVICE-TESTING-AND-MUMU-ADB.md). The Rust source now includes an **experimental single-device Windows/ADB mode** for an already-running emulator, physical Android phone, or cloud phone that exposes ADB. It is not yet a verified release: the Windows build and device smoke test are still pending. It does not automatically boot MuMu or manage multiple instances. See [MuMu Windows Controller](docs/MUMU-WINDOWS-CONTROLLER.md).
