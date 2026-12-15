@@ -28,10 +28,13 @@
 - Accessibility disconnect phrases; reconnect click; deep-link fallback; optional root force-stop (off by default); Start/Stop monitoring.
 - Treat as independent product; do not dual-monitor the same package with the CLI.
 
-### Windows scaffold only
-- `rejoiner mumu list|start|stop` via mumu-cli.
-- Path lookup + `HOHO_MUMU_CLI`.
-- **Does not** implement Windows `rejoiner start` monitoring or ADB-backed recovery.
+### Windows / ADB single-device source implementation (verification pending)
+- `rejoiner mumu list|start|stop|endpoints`; endpoint extraction from MuMu's live inventory.
+- `rejoiner adb list|connect`; ADB discovery and endpoint connection.
+- Per-profile optional `adb_serial`; old schema-v1 profiles default to local mode.
+- `DeviceBackend`, `LocalBackend`, and `AdbBackend`; existing monitor state machine can run against one already-online ADB device.
+- Windows config replacement uses `MoveFileExW(REPLACE_EXISTING | WRITE_THROUGH)` instead of relying on `fs::rename`.
+- **Not verified:** Windows build, cargo checks, one-device smoke test, or real MuMu inventory parser against a fresh local capture.
 
 ## Sprint 1 implementation snapshot (2026-12-15)
 
@@ -40,24 +43,25 @@ The first shared-device-backend implementation has been written to the Rust sour
 - `DeviceBackend` abstraction with local and ADB implementations.
 - Existing Termux `pm` / `pidof` / `ps` / `am` behavior remains in `platform.rs` and is wrapped by `LocalBackend`.
 - ADB backend uses a selected serial for every device operation, bounded command timeouts, package-scoped VIEW launch, and process detection.
-- Optional force-stop attempts ADB root with a short timeout and verifies `uid=0`; inability to obtain root returns a safe skip.
+- Optional force-stop hook requests ADB root with a short timeout and verifies `uid=0`; it returns a safe skip when root is unavailable. The monitor does not currently call this hook.
 - ADB device listing, endpoint connection, profile serial assignment, and MuMu live-endpoint parsing commands are present.
 - The monitor accepts a backend and can run against a selected ADB profile on Windows; the Windows control channel / cross-session stop is still unsupported.
 
 **Verification status:** local Rust verification has not yet been run for this snapshot. Do not mark Sprint 1 complete until all four requested Cargo checks pass and the one-device smoke test succeeds.
 
-## 2. Current Windows / MuMu boundary (do not oversell)
+## 2. Current Windows / ADB boundary (do not oversell)
 
-| Exists | Does not exist |
-|--------|----------------|
-| Raw MuMu list/start/stop wrappers | Typed inventory parsing |
-| | ADB discovery / `-s SERIAL` ops |
-| | Profile → VM assignment |
-| | Auto-start orchestration |
-| | Per-instance process monitor |
-| | Windows control channel / lock |
+| Implemented in source | Still missing or unverified |
+|---|---|
+| MuMu list/start/stop and live ADB endpoint extraction | Typed VM inventory and stable VM identity |
+| ADB list/connect and serial-scoped device operations | Automatic ADB reconnect after disconnect |
+| One selected serial saved on a game profile | Profile-to-MuMu-VM assignment |
+| Shared monitor with LocalBackend / AdbBackend | Multi-instance monitor and independent state |
+| Foreground Windows monitor for an already-running ADB device | Windows single-instance lock and cross-session stop |
+| Windows atomic config replacement helper | Windows build and config-save test |
+| Pure parser/config tests added | Cargo checks and real device smoke test |
 
-`main` still rejects non-Termux `start` via platform checks. MuMu commands printing CLI output ≠ readiness.
+The source no longer rejects every Windows `start`: an ADB-assigned profile can select `AdbBackend`. A profile without an ADB serial still requires local Termux. A successful ADB or MuMu CLI command is not proof of Android readiness or a successful Roblox server join.
 
 ## 3. Verified MuMu evidence (user device)
 
@@ -75,7 +79,7 @@ Details: `DEVICE-TESTING-AND-MUMU-ADB.md`, `MUMU-WINDOWS-CONTROLLER.md`.
 - [ ] Split Android/Termux dispatch from Windows host-controller dispatch.
 - [ ] Mark each command cross-platform / android-only / windows-mumu-only; clear errors on mismatch.
 - [ ] Audit Windows paths, config write/replace, doctor, status, logging, update.
-- [ ] Safe atomic config replace on Windows.
+- [x] Add a Windows atomic config replacement implementation; Windows build/runtime verification is still pending.
 - [ ] Canonical Windows config/data/log/runtime paths.
 - [ ] Platform-aware doctor.
 - [ ] Preserve Termux Unix socket + permission semantics.
@@ -85,12 +89,12 @@ Details: `DEVICE-TESTING-AND-MUMU-ADB.md`, `MUMU-WINDOWS-CONTROLLER.md`.
 ## 5. Priority 1 — MuMu and ADB adapter
 
 - [ ] Discover mumu-cli and adb independently; overrides; actionable errors.
-- [ ] Typed parse of `info --vmindex all`; fixtures for valid/empty/malformed.
+- [ ] Upgrade endpoint extraction to typed VM inventory records; current parser extracts host:port only and has pure fixtures for key/value, table, and JSON forms.
 - [ ] Bound stdout/stderr; keep exit code and timeout separate.
 - [ ] Refresh ADB endpoints from live inventory; never hard-code ports.
-- [ ] Every shell op uses `-s SERIAL`.
+- [x] Every device-specific ADB operation uses `-s SERIAL`.
 - [ ] Readiness pipeline with deadlines.
-- [ ] Optional ADB root only after explicit config; verify with `id`.
+- [ ] Decide whether to expose an explicit ADB-root preference; current force-stop hook attempts root only if called, verifies `id`, and is not used by the monitor.
 - [ ] Keep ADB local; no LAN exposure.
 
 **Exit:** Identify and query each selected emulator after cold boot/restart.
