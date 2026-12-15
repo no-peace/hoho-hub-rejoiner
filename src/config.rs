@@ -1530,4 +1530,31 @@ mod tests {
             "https://discord.com.attacker.example/api/webhooks/1/token".into();
         assert!(value.validate().is_err());
     }
+    #[test]
+    fn rejects_duplicate_mumu_vm_assignments() {
+        let mut value = sample();
+        value.targets[0].mumu_vm_index = Some(0);
+        let mut second = value.targets[0].clone();
+        second.name = "Alt".into();
+        second.place_id = "654321".into();
+        value.targets.push(second);
+        assert!(value
+            .validate()
+            .unwrap_err()
+            .to_string()
+            .contains("MuMu VM index 0 is assigned to more than one account"));
+    }
+
+    #[test]
+    fn rejects_mixed_fixed_adb_and_mumu_assignment() {
+        let mut value = sample();
+        value.targets[0].mumu_vm_index = Some(0);
+        value.targets[0].adb_serial = Some("127.0.0.1:16384".into());
+        assert!(value
+            .validate()
+            .unwrap_err()
+            .to_string()
+            .contains("cannot use both a fixed ADB serial and a MuMu VM assignment"));
+    }
+
 }
