@@ -1,6 +1,5 @@
 use crate::{config::TargetConfig, platform};
 use anyhow::Result;
-use std::collections::HashSet;
 
 /// Device operations consumed by the shared recovery state machine.
 pub trait DeviceBackend: Send + Sync {
@@ -16,15 +15,6 @@ pub trait DeviceBackend: Send + Sync {
         Ok(false)
     }
 
-    fn running_packages(&self, packages: &[String]) -> Result<HashSet<String>> {
-        let mut running = HashSet::new();
-        for package in packages {
-            if self.is_process_running(package)? {
-                running.insert(package.clone());
-            }
-        }
-        Ok(running)
-    }
 }
 
 /// Android-local backend. Existing Termux command behavior remains in platform.rs.
@@ -47,7 +37,4 @@ impl DeviceBackend for LocalBackend {
         platform::launch_target(target)
     }
 
-    fn running_packages(&self, packages: &[String]) -> Result<HashSet<String>> {
-        Ok(platform::running_packages(packages))
-    }
 }
