@@ -248,8 +248,30 @@ pub fn parse_devices(output: &str) -> Vec<AdbDevice> {
 }
 
 fn process_list_contains(output: &str, package: &str) -> bool {
-    output.lines().skip(1).any(|line| {
-        line.split_whitespace().any(|column| {
+    let mut lines = output.lines().filter(|line| !line.trim().is_empty());
+    let header: Vec<&str> = lines
+        .next()
+        .unwrap_or_default()
+        .split_whitespace()
+        .collect();
+    let name_column = header
+        .iter()
+        .position(|column| column.eq_ignore_ascii_case("NAME"))
+        .or_else(|| {
+            header
+                .iter()
+                .position(|column| column.eq_ignore_ascii_case("CMD"))
+        })
+        .or_else(|| {
+            header
+                .iter()
+                .position(|column| column.eq_ignore_ascii_case("ARGS"))
+        })
+        .unwrap_or_else(|| header.len().saturating_sub(1));
+
+    lines.any(|line| {
+        let columns: Vec<&str> = line.split_whitespace().collect();
+        columns.get(name_column).is_some_and(|column| {
             let name = column.rsplit('/').next().unwrap_or(column);
             name == package
                 || name
@@ -398,7 +420,7 @@ mod tests {
 
     #[test]
     fn detects_exact_and_secondary_process_names() {
-        let output = "USER PID NAME ARGS\nu0_a60 100 com.roblox.client com.roblox.client\nu0_a60 101 com.roblox.client:network com.roblox.client:network\nu0_a60 102 com.roblox.client2 com.roblox.client2\n";
+        let output = "USER PID NAME ARGS\nu0_a60 100 com.roblox.client com.roblox.client\nu0_a60 101 com.roblox.client:network com.roblox.client:network\nu0_a60 102 com.roblox.client2 com.roblox.client2\nu0_a60 103 com.example.other com.roblox.client\n";
         assert!(process_list_contains(output, "com.roblox.client"));
         assert!(!process_list_contains(output, "com.example.roblox"));
     }
