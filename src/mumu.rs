@@ -192,6 +192,56 @@ pub fn instances() -> Result<Vec<MumuInstance>> {
 }
 
 #[cfg(windows)]
+pub fn ensure_instance_ready(
+    vm_index: u32,
+    auto_start: bool,
+    timeout: Duration,
+) -> Result<String> {
+    let initial = instances()?
+        .into_iter()
+        .find(|instance| instance.vm_index == vm_index)
+        .with_context(|| format!("MuMu VM {vm_index} does not exist"))?;
+    if !initial.player_started {
+        if !auto_start {
+            bail!("MuMu VM {vm_index} is stopped and automatic start is disabled for this account.");
+        }
+        start(vm_index)?;
+    }
+
+    let deadline = std::time::Instant::now() + timeout;
+    let mut last_adb_error = String::new();
+    loop {
+        let current = instances()?
+            .into_iter()
+            .find(|instance| instance.vm_index == vm_index)
+            .with_context(|| format!("MuMu VM {vm_index} disappeared from the instance inventory"))?;
+        if current.player_started && current.android_started {
+            if let Some(endpoint) = current.adb_endpoint() {
+                match crate::adb::AdbBackend::connect(&endpoint)
+                    .and_then(|()| crate::adb::AdbBackend::new(endpoint.clone()))
+                {
+                    Ok(backend) => match backend.is_boot_completed() {
+                        Ok(true) => return Ok(endpoint),
+                        Ok(false) => last_adb_error = "Android is still booting".into(),
+                        Err(error) => last_adb_error = format!("{error:#}"),
+                    },
+                    Err(error) => last_adb_error = format!("{error:#}"),
+                }
+            } else {
+                last_adb_error = "MuMu has not reported an ADB endpoint yet".into();
+            }
+        } else {
+            last_adb_error = "MuMu player or Android is not ready yet".into();
+        }
+
+        if std::time::Instant::now() >= deadline {
+            bail!("Timed out waiting for MuMu VM {vm_index} to become ready: {last_adb_error}");
+        }
+        std::thread::sleep(Duration::from_secs(2));
+    }
+}
+
+#[cfg(windows)]
 pub fn list() -> Result<()> {
     let instances = instances()?;
     println!("{:<8} {:<24} {:<12} {:<12} ADB", "VM", "NAME", "PLAYER", "ANDROID");
@@ -210,6 +260,15 @@ pub fn list() -> Result<()> {
 
 #[cfg(not(windows))]
 pub fn list() -> Result<()> {
+    bail!("MuMu host management is available only in the Windows build of Rejoiner.")
+}
+
+#[cfg(not(windows))]
+pub fn ensure_instance_ready(
+    _vm_index: u32,
+    _auto_start: bool,
+    _timeout: std::time::Duration,
+) -> Result<String> {
     bail!("MuMu host management is available only in the Windows build of Rejoiner.")
 }
 
