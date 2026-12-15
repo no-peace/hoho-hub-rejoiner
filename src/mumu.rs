@@ -78,45 +78,40 @@ fn run_cli(args: &[&str]) -> Result<()> {
 }
 
 /// Print MuMu's own live instance inventory. ADB endpoints are intentionally
-/// read from this inventory later; they are not derived from VM indexes.
+/// read from the current inventory; they are not derived from VM indexes.
+#[cfg(windows)]
 pub fn list() -> Result<()> {
-    #[cfg(windows)]
-    {
-        return run_cli(&["info", "--vmindex", "all"]);
-    }
-    #[cfg(not(windows))]
-    {
-        bail!("MuMu host management is available only in the Windows build of Rejoiner.");
-    }
+    run_cli(&["info", "--vmindex", "all"])
+}
+
+#[cfg(not(windows))]
+pub fn list() -> Result<()> {
+    bail!("MuMu host management is available only in the Windows build of Rejoiner.")
 }
 
 /// Ask MuMu to start one explicitly selected VM. This reports command
 /// acceptance only; readiness and ADB connectivity are verified separately.
+#[cfg(windows)]
 pub fn start(vm_index: u32) -> Result<()> {
-    #[cfg(windows)]
-    {
-        let index = vm_index.to_string();
-        return run_cli(&["control", "--vmindex", &index, "launch"]);
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = vm_index;
-        bail!("MuMu host management is available only in the Windows build of Rejoiner.");
-    }
+    let index = vm_index.to_string();
+    run_cli(&["control", "--vmindex", &index, "launch"])
+}
+
+#[cfg(not(windows))]
+pub fn start(_vm_index: u32) -> Result<()> {
+    bail!("MuMu host management is available only in the Windows build of Rejoiner.")
 }
 
 /// Ask MuMu to shut down one explicitly selected VM.
+#[cfg(windows)]
 pub fn stop(vm_index: u32) -> Result<()> {
-    #[cfg(windows)]
-    {
-        let index = vm_index.to_string();
-        return run_cli(&["control", "--vmindex", &index, "shutdown"]);
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = vm_index;
-        bail!("MuMu host management is available only in the Windows build of Rejoiner.");
-    }
+    let index = vm_index.to_string();
+    run_cli(&["control", "--vmindex", &index, "shutdown"])
+}
+
+#[cfg(not(windows))]
+pub fn stop(_vm_index: u32) -> Result<()> {
+    bail!("MuMu host management is available only in the Windows build of Rejoiner.")
 }
 
 /// Extract live ADB endpoints from MuMu's info output. Ports are always read
