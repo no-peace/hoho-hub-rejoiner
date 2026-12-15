@@ -138,7 +138,7 @@ impl AppConfig {
                 use std::os::unix::fs::PermissionsExt;
                 fs::set_permissions(&temporary, fs::Permissions::from_mode(0o600))?;
             }
-            fs::rename(&temporary, path)?;
+            atomic_replace(&temporary, path)?;
             Ok(())
         })();
         if result.is_err() {
@@ -249,6 +249,7 @@ impl AppConfig {
             if let Some(serial) = &target.adb_serial {
                 if serial.is_empty()
                     || serial.len() > 256
+                    || serial.starts_with('-')
                     || serial.chars().any(|c| c.is_whitespace() || c.is_control())
                 {
                     bail!("{label}.adb_serial is invalid");
@@ -263,6 +264,49 @@ impl AppConfig {
         }
         Ok(())
     }
+}
+
+
+/// Replace a completed temporary config without losing the previous file.
+/// The temporary file is created in the same directory so the replacement
+/// stays on one volume.
+#[cfg(not(windows))]
+fn atomic_replace(source: &Path, destination: &Path) -> Result<()> {
+    fs::rename(source, destination)?;
+    Ok(())
+}
+
+#[cfg(windows)]
+fn atomic_replace(source: &Path, destination: &Path) -> Result<()> {
+    use std::{io, os::windows::ffi::OsStrExt};
+
+    #[link(name = "Kernel32")]
+    extern "system" {
+        fn MoveFileExW(existing: *const u16, new: *const u16, flags: u32) -> i32;
+    }
+
+    const MOVEFILE_REPLACE_EXISTING: u32 = 0x1;
+    const MOVEFILE_WRITE_THROUGH: u32 = 0x8;
+    let source_wide: Vec<u16> = source.as_os_str().encode_wide().chain(Some(0)).collect();
+    let destination_wide: Vec<u16> = destination
+        .as_os_str()
+        .encode_wide()
+        .chain(Some(0))
+        .collect();
+
+    // SAFETY: both paths are valid, NUL-terminated UTF-16 strings for the
+    // duration of the call; MoveFileExW does not retain either pointer.
+    let replaced = unsafe {
+        MoveFileExW(
+            source_wide.as_ptr(),
+            destination_wide.as_ptr(),
+            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+        )
+    };
+    if replaced == 0 {
+        return Err(io::Error::last_os_error()).context("Could not atomically replace the configuration file");
+    }
+    Ok(())
 }
 
 fn find_legacy_config() -> Option<std::path::PathBuf> {
@@ -770,6 +814,32 @@ mod tests {
             ..AppConfig::default()
         }
     }
+
+    #[test]
+    fn old_profiles_without_adb_serial_default_to_local_mode() {
+        let raw = r#"{
+            "schema_version": 1,
+            "global": {},
+            "targets": [{
+                "name": "Main",
+                "package": "com.roblox.client",
+                "place_id": "123456"
+            }]
+        }"#;
+        let config: AppConfig = serde_json::from_str(raw).unwrap();
+        assert_eq!(config.targets[0].adb_serial, None);
+        assert!(config.validate().is_ok());
+    }
+
+    #[test]
+    fn rejects_adb_serials_that_look_like_options() {
+        let mut config = sample();
+        config.targets[0].adb_serial = Some("-s".into());
+        assert!(config.validate().is_err());
+        config.targets[0].adb_serial = Some("127.0.0.1:5555".into());
+        assert!(config.validate().is_ok());
+    }
+
     #[test]
     fn accepts_generic_roblox_target() {
         assert!(sample().validate().is_ok());
