@@ -84,7 +84,7 @@ Details: `DEVICE-TESTING-AND-MUMU-ADB.md`, `MUMU-WINDOWS-CONTROLLER.md`.
 - [ ] Platform-aware doctor.
 - [ ] Preserve Termux Unix socket + permission semantics.
 
-**Exit:** Windows loads/saves config and diagnostics without entering Android monitor code.
+**Exit:** Windows loads/saves config, reports platform-appropriate diagnostics, and uses AdbBackend only for an ADB-assigned profile; it must not fall through to Termux-only platform commands.
 
 ## 5. Priority 1 — MuMu and ADB adapter
 
