@@ -22,12 +22,17 @@ This project follows Semantic Versioning. The 0.x series is under active develop
 - Added safe configuration import, per-target add/remove/enable/disable/list commands, redacted configuration inspection, restart, manual target launch test, operational log viewer, and read-only update check.
 - Added owner-only application directories, restricted configuration/status/report/log files, and bounded operational log rotation.
 - Added a Termux installer/uninstaller with optional collision-checked shell aliases, backups, verified binary replacement, first-run setup offer, and user-data preservation.
+- Added a shared `DeviceBackend` monitor interface with `LocalBackend` preserving Termux behavior and an `AdbBackend` for one explicitly selected ADB serial.
+- Added `rejoiner adb list|connect`, `rejoiner target device PROFILE [SERIAL]`, and `rejoiner mumu endpoints` source commands for MuMu, physical Android phones, and cloud phones that expose ADB.
+- Added serial-scoped ADB package/process checks and package-scoped VIEW-intent launch with bounded command timeouts; ADB transport/polling errors are surfaced instead of treated as process absence.
+- Added backward-compatible optional `adb_serial` profile configuration and cross-platform atomic replacement for config and monitor status files.
 
 ### Limitations
 - The monitor currently detects Android process presence only; it cannot detect a disconnect or kick overlay while Roblox remains open.
 - A launch request accepted by Android is not proof of a successful Roblox server join.
 - The Android APK's AccessibilityService is implemented as a separate component; a CLI-to-APK state bridge is not integrated, and real-device verification remains outstanding.
 - The release is not marked stable until local Rust checks and real-device Termux verification are completed.
+- The Windows ADB mode is experimental source implementation only; Windows build, Cargo checks, and one-device smoke test remain pending. It requires an already-running device and does not provide automatic MuMu startup, cross-session stop, or multi-instance monitoring.
 - No CI workflows are used or triggered.
 
 ## Android APK 0.6.0 — source implementation
