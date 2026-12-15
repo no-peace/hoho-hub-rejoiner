@@ -192,18 +192,16 @@ pub fn instances() -> Result<Vec<MumuInstance>> {
 }
 
 #[cfg(windows)]
-pub fn ensure_instance_ready(
-    vm_index: u32,
-    auto_start: bool,
-    timeout: Duration,
-) -> Result<String> {
+pub fn ensure_instance_ready(vm_index: u32, auto_start: bool, timeout: Duration) -> Result<String> {
     let initial = instances()?
         .into_iter()
         .find(|instance| instance.vm_index == vm_index)
         .with_context(|| format!("MuMu VM {vm_index} does not exist"))?;
     if !initial.player_started {
         if !auto_start {
-            bail!("MuMu VM {vm_index} is stopped and automatic start is disabled for this account.");
+            bail!(
+                "MuMu VM {vm_index} is stopped and automatic start is disabled for this account."
+            );
         }
         start(vm_index)?;
     }
@@ -214,7 +212,9 @@ pub fn ensure_instance_ready(
         let current = instances()?
             .into_iter()
             .find(|instance| instance.vm_index == vm_index)
-            .with_context(|| format!("MuMu VM {vm_index} disappeared from the instance inventory"))?;
+            .with_context(|| {
+                format!("MuMu VM {vm_index} disappeared from the instance inventory")
+            })?;
         if current.player_started && current.android_started {
             if let Some(endpoint) = current.adb_endpoint() {
                 match crate::adb::AdbBackend::connect(&endpoint)
@@ -244,15 +244,28 @@ pub fn ensure_instance_ready(
 #[cfg(windows)]
 pub fn list() -> Result<()> {
     let instances = instances()?;
-    println!("{:<8} {:<24} {:<12} {:<12} ADB", "VM", "NAME", "PLAYER", "ANDROID");
+    println!(
+        "{:<8} {:<24} {:<12} {:<12} ADB",
+        "VM", "NAME", "PLAYER", "ANDROID"
+    );
     for instance in instances {
         println!(
             "{:<8} {:<24} {:<12} {:<12} {}",
             instance.vm_index,
             instance.name,
-            if instance.player_started { "running" } else { "stopped" },
-            if instance.android_started { "ready" } else { "stopped" },
-            instance.adb_endpoint().unwrap_or_else(|| "not reported".into())
+            if instance.player_started {
+                "running"
+            } else {
+                "stopped"
+            },
+            if instance.android_started {
+                "ready"
+            } else {
+                "stopped"
+            },
+            instance
+                .adb_endpoint()
+                .unwrap_or_else(|| "not reported".into())
         );
     }
     Ok(())
@@ -437,7 +450,10 @@ mod adb_inventory_tests {
         assert_eq!(instances.len(), 2);
         assert_eq!(instances[0].vm_index, 0);
         assert_eq!(instances[0].name, "Main");
-        assert_eq!(instances[0].adb_endpoint().as_deref(), Some("127.0.0.1:16384"));
+        assert_eq!(
+            instances[0].adb_endpoint().as_deref(),
+            Some("127.0.0.1:16384")
+        );
         assert_eq!(instances[1].vm_index, 1);
         assert_eq!(instances[1].name, "Alt");
         assert_eq!(instances[1].adb_endpoint(), None);
@@ -498,4 +514,3 @@ mod adb_inventory_tests {
         );
     }
 }
-
