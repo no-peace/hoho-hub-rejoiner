@@ -181,9 +181,9 @@ pub fn run(
     ui::header("Hoho Rejoiner · Monitor", env!("CARGO_PKG_VERSION"));
     println!(
         "  Mode       Foreground · {}",
-        backends
+        targets
             .first()
-            .map(|backend| backend.name())
+            .map(|runtime| runtime.backend.name())
             .unwrap_or("no device")
     );
     println!(
