@@ -388,6 +388,8 @@ fn migrate_legacy_config(raw: &str) -> Result<AppConfig> {
                     .unwrap_or("")
                     .to_owned(),
                 adb_serial: None,
+                mumu_vm_index: None,
+                mumu_auto_start: true,
             });
         }
         let check_interval = value
@@ -487,6 +489,8 @@ fn migrate_legacy_config(raw: &str) -> Result<AppConfig> {
             private_link,
             adb_serial: None,
             game: String::new(),
+            mumu_vm_index: None,
+            mumu_auto_start: true,
         });
     }
 
