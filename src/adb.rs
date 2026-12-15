@@ -92,7 +92,12 @@ impl AdbBackend {
         if output.timed_out
             || !output.status.success()
             || text.contains("unable to connect")
+            || text.contains("cannot connect")
             || text.contains("failed to connect")
+            || text.contains("connection refused")
+            || text.contains("no route to host")
+            || text.contains("unknown host")
+            || text.contains("error:")
         {
             bail!("ADB could not connect to the requested endpoint.");
         }
@@ -117,6 +122,13 @@ impl DeviceBackend for AdbBackend {
             bail!("ADB package lookup timed out on the selected device.");
         }
         if !output.status.success() {
+            let response = format!("{} {}", output.stdout, output.stderr).to_ascii_lowercase();
+            if response.contains("package not found")
+                || response.contains("unknown package")
+                || response.contains("no packages found")
+            {
+                return Ok(false);
+            }
             bail!("ADB package lookup failed on the selected device.");
         }
         Ok(output
