@@ -2,7 +2,7 @@
 
 **Last updated:** 2026-12-15  
 **Project:** Hoho Rejoiner  
-**Scope:** Rust/Termux CLI, Android ARM64 executable, MuMu Player testing, and the proposed Windows ADB controller.  
+**Scope:** Rust/Termux CLI, Android ARM64 executable, MuMu Player testing, and the experimental single-device Windows ADB backend.  
 **Status:** This is a record of tests actually performed and observations reported by the user. It is not a claim that multi-instance support is implemented.
 
 This document is intended to preserve reproducible test evidence and design decisions for future development. Keep new results in the relevant section, including the exact command, environment, output, and whether the result was independently observed or reported by the user.
@@ -457,9 +457,9 @@ Do not implement a broad unauthenticated ADB TCP listener.
 
 ## 10. Current implementation boundary
 
-The existing Rust/Termux CLI currently runs Android commands such as `pm`, `am`, `pidof`, and `ps` in its own Android environment. Its process integration is in `src/platform.rs`; monitoring and recovery are in `src/monitor.rs`; root diagnostics are in `src/doctor.rs`.
+The Rust source now has `DeviceBackend`, `LocalBackend`, and `AdbBackend`. `LocalBackend` delegates to the existing Termux commands in `src/platform.rs`; `AdbBackend` runs package/process/launch commands through `adb -s SERIAL shell ...`. The shared monitor in `src/monitor.rs` accepts either backend. The CLI adds `rejoiner adb list|connect`, `rejoiner target device PROFILE [SERIAL]`, and `rejoiner mumu endpoints`.
 
-There is currently no Windows MuMu ADB module, no ADB serial discovery, no host-side controller, no multi-instance registry, and no per-emulator monitor lifecycle.
+This is a **single-device source implementation**, not verified release support. The selected device must already be online. Automatic MuMu startup, typed VM inventory, profile-to-VM assignment, ADB reconnection, Windows control/locking, and multi-instance monitoring are not implemented. The optional root-gated force-stop hook is not called by the monitor; normal recovery is non-root.
 
 The existing profile model supports multiple Roblox experience profiles, but that is **not the same thing** as managing multiple emulator instances. The current `start --all` mode is constrained by package identity and must not be presented as multi-MuMu support.
 
@@ -488,7 +488,7 @@ Do not assume the expected serials or outputs. Capture the actual results from t
 - MuMu VM indexes and ADB ports are available through the local management CLI. Their stability across restarts/reordering has not yet been tested; do not persist a VM-index-to-port mapping until lifecycle behavior is verified.
 - ADB process detection cannot distinguish a live Roblox process displaying a disconnect screen from a healthy game session.
 - The tested `monkey` launch confirms that Android accepted a launch event and the user observed Roblox reopen; it does not prove successful joining of a particular Roblox server.
-- The current Rust CLI has not yet been adapted to use host-side ADB or MuMu's management CLI.
+- The current Rust source has a one-device ADB backend, but it has not passed Cargo verification or a live Windows device smoke test.
 - The Android APK is outside the scope of this MuMu ADB work unless explicitly brought back into scope.
 
 ## 13. Evidence and maintenance rules
