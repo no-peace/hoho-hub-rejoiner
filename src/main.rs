@@ -505,10 +505,31 @@ fn manage_target(paths: &AppPaths, command: TargetCommands) -> Result<()> {
 }
 
 fn validate_all_profiles(config: &AppConfig) -> Result<()> {
+    let enabled = config.targets.iter().filter(|target| target.enabled);
+    if cfg!(windows) {
+        let mut assigned_devices = std::collections::HashSet::new();
+        for target in enabled {
+            let device = if let Some(vm_index) = target.mumu_vm_index {
+                format!("mumu:{vm_index}")
+            } else if let Some(serial) = &target.adb_serial {
+                format!("adb:{serial}")
+            } else {
+                anyhow::bail!(
+                    "Windows account '{}' has no device assignment. Assign a MuMu VM with 'rejoiner target mumu ACCOUNT VM_INDEX'.",
+                    target.name
+                );
+            };
+            if !assigned_devices.insert(device) {
+                anyhow::bail!("Each enabled Windows account must use a different MuMu VM or ADB device.");
+            }
+        }
+        return Ok(());
+    }
+
     let mut packages = std::collections::HashSet::new();
-    for target in config.targets.iter().filter(|target| target.enabled) {
+    for target in enabled {
         if !packages.insert(target.package.to_ascii_lowercase()) {
-            anyhow::bail!("'rejoiner start --all' cannot monitor multiple profiles that use the same Roblox app package. Choose one profile with 'rejoiner start' or 'rejoiner start --target NAME'.");
+            anyhow::bail!("'rejoiner start --all' cannot monitor multiple accounts that use the same Roblox app package on one Android device. Select one account or run separate Roblox installations.");
         }
     }
     Ok(())
@@ -708,22 +729,13 @@ fn start_monitor(paths: &AppPaths, requested_target: Option<&str>, all: bool) ->
         let target = &config.targets[find_target_index(&config, query)?];
         if !target.enabled {
             anyhow::bail!(
-                "Profile '{}' is disabled. Enable it with target enable.",
+                "Account '{}' is disabled. Enable it with 'rejoiner target enable'.",
                 target.name
             );
         }
         Some(target.clone())
     } else if all {
         validate_all_profiles(&config)?;
-        if config
-            .targets
-            .iter()
-            .any(|target| target.adb_serial.is_some())
-        {
-            anyhow::bail!(
-                "start --all currently supports local Termux mode only. Start an ADB-assigned profile individually with --target."
-            );
-        }
         None
     } else {
         match select_profile(&config)? {
@@ -731,8 +743,19 @@ fn start_monitor(paths: &AppPaths, requested_target: Option<&str>, all: bool) ->
             None => return Ok(()),
         }
     };
-    let backend: Box<dyn DeviceBackend> = if let Some(target) = selected.as_ref() {
-        if let Some(vm_index) = target.mumu_vm_index {
+
+    if let Some(target) = &selected {
+        config.targets = vec![target.clone()];
+    }
+
+    // Resolve one backend per account. On Windows each account is isolated to
+    // its assigned MuMu VM; on Android the local backend is shared in behavior
+    // but independently instantiated for each account runtime.
+    let mut backends: Vec<Box<dyn DeviceBackend>> = Vec::with_capacity(config.targets.len());
+    for target in &config.targets {
+        let backend: Box<dyn DeviceBackend> = if !target.enabled {
+            Box::new(LocalBackend)
+        } else if let Some(vm_index) = target.mumu_vm_index {
             let endpoint = mumu::ensure_instance_ready(
                 vm_index,
                 target.mumu_auto_start,
@@ -745,18 +768,14 @@ fn start_monitor(paths: &AppPaths, requested_target: Option<&str>, all: bool) ->
             Box::new(LocalBackend)
         } else {
             anyhow::bail!(
-                "This Windows account has no MuMu VM assignment. Run 'rejoiner mumu list', then 'rejoiner target mumu ACCOUNT VM_INDEX'."
+                "Windows account '{}' has no MuMu VM assignment. Run 'rejoiner mumu list', then 'rejoiner target mumu ACCOUNT VM_INDEX'.",
+                target.name
             );
-        }
-    } else if platform::is_termux() {
-        Box::new(LocalBackend)
-    } else {
-        anyhow::bail!("Windows multi-instance monitoring requires the account-to-VM coordinator; select one account with --target for now.");
-    };
-    if let Some(target) = &selected {
-        config.targets = vec![target.clone()];
+        };
+        backends.push(backend);
     }
-    monitor::run(config, paths, selected, backend.as_ref())
+
+    monitor::run(config, paths, selected, backends)
 }
 fn select_profile(config: &AppConfig) -> Result<Option<crate::config::TargetConfig>> {
     use std::io::{IsTerminal, Write};
