@@ -223,7 +223,11 @@ fn show_status(paths: &AppPaths, json: bool) -> Result<()> {
             .and_then(serde_json::Value::as_bool)
             .map(|running| {
                 if running {
-                    "stopped (last snapshot was running)"
+                    if cfg!(unix) {
+                        "stopped (last snapshot was running)"
+                    } else {
+                        "unknown (last snapshot was running; Windows has no monitor status channel yet)"
+                    }
                 } else {
                     "stopped"
                 }
