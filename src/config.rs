@@ -15,7 +15,6 @@ extern "system" {
     fn move_file_ex_w(existing: *const u16, new: *const u16, flags: u32) -> i32;
 }
 
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppConfig {
@@ -290,7 +289,11 @@ fn atomic_replace(source: &Path, destination: &Path) -> Result<()> {
 
     const MOVEFILE_REPLACE_EXISTING: u32 = 0x1;
     const MOVEFILE_WRITE_THROUGH: u32 = 0x8;
-    let source_wide: Vec<u16> = source.as_os_str().encode_wide().chain(Some(0)).collect();
+    let source_wide: Vec<u16> = source
+        .as_os_str()
+        .encode_wide()
+        .chain(Some(0))
+        .collect();
     let destination_wide: Vec<u16> = destination
         .as_os_str()
         .encode_wide()
@@ -307,7 +310,8 @@ fn atomic_replace(source: &Path, destination: &Path) -> Result<()> {
         )
     };
     if replaced == 0 {
-        return Err(io::Error::last_os_error()).context("Could not atomically replace the configuration file");
+        return Err(io::Error::last_os_error())
+            .context("Could not atomically replace the configuration file");
     }
     Ok(())
 }
