@@ -42,7 +42,7 @@ bash -n install.sh
 bash -n uninstall.sh
 ```
 
-Do not add or trigger CI/GitHub Actions. Device-specific behavior must be tested on-device. A successful host build does not prove Android process visibility, launch intents, background execution, or UI observation work on a particular device.
+Do not add or trigger CI/GitHub Actions. Device-specific behavior must be tested on-device. For the experimental Windows ADB mode, also build on Windows and test one already-running ADB device. A successful host build does not prove Android process visibility, launch intents, background execution, or UI observation work on a particular device.
 
 ## Release readiness
 
