@@ -1013,5 +1013,470 @@ pub fn run_menu(paths: &AppPaths) -> Result<Option<String>> {
             "2" => manage_accounts_menu(paths)?,
             "3" => manage_games_menu(paths)?,
             "4" => manage_settings_menu(paths)?,
+            "5" => match crate::update::check_and_prompt(paths, true) {
+                Ok(crate::update::CheckResult::Current) => ui::success("You are up to date."),
+                Ok(crate::update::CheckResult::Disabled) => {
+                    ui::info("Updates are currently disabled by the maintainer.")
+                }
+                Ok(crate::update::CheckResult::Unavailable) => {
+                    ui::warning("Update check is unavailable.")
+                }
+                Ok(crate::update::CheckResult::Available(version)) => ui::success(&format!(
+                    "Updated to v{version}. Exit and relaunch Rejoiner."
+                )),
+                Ok(crate::update::CheckResult::Declined(version)) => {
+                    ui::info(&format!("Update v{version} skipped."))
+                }
+                Ok(crate::update::CheckResult::NotInteractive) => {
+                    ui::info("Run 'rejoiner update' in an interactive Termux session.")
+                }
+                Ok(crate::update::CheckResult::Throttled) => {
+                    ui::info("Update check was performed recently.")
+                }
+                Err(error) => ui::warning(&format!(
+                    "Update failed; current version is unchanged: {error:#}"
+                )),
+            },
+            "6" => {
+                ui::info("Running device diagnostics...");
+                crate::doctor::run(paths, false)?;
+            }
+            "7" | "q" | "Q" => return Ok(None),
+            _ => ui::warning("Choose a number from 1 to 7."),
+        }
+    }
+}
 
-[executed on device: LAPTOP-IMF92QBC (efda119c-91a6-4721-8982-4dac3bec9988)]
+fn manage_accounts_menu(paths: &AppPaths) -> Result<()> {
+    loop {
+        let config = AppConfig::load(&paths.config_file)?;
+        println!();
+        ui::header("Manage Accounts", env!("CARGO_PKG_VERSION"));
+        if config.targets.is_empty() {
+            println!("  No accounts saved.");
+        }
+        for (index, account) in config.targets.iter().enumerate() {
+            println!(
+                "  {}. [{}] {}",
+                index + 1,
+                if account.enabled { "ON" } else { "OFF" },
+                account.name
+            );
+            println!(
+                "     Package: {} · Game: {}",
+                account.package,
+                if account.game.is_empty() {
+                    "Custom"
+                } else {
+                    &account.game
+                }
+            );
+            println!(
+                "     Place ID: {}",
+                if account.place_id.is_empty() {
+                    "—"
+                } else {
+                    &account.place_id
+                }
+            );
+            if !account.private_link.is_empty() {
+                println!("     Private link: {}", account.private_link);
+            }
+            if !account.access_code.is_empty() {
+                println!("     Access code: {}", account.access_code);
+            }
+            if !account.job_id.is_empty() {
+                println!("     Job ID: {}", account.job_id);
+            }
+        }
+        println!("\n  A. Add account\n  T. Toggle account\n  D. Delete account\n  B. Back");
+        match prompt("Choose an option: ")?
+            .trim()
+            .to_ascii_lowercase()
+            .as_str()
+        {
+            "a" => run_add_target(paths)?,
+            "t" => {
+                let mut updated = AppConfig::load(&paths.config_file)?;
+                let number = prompt_number("Account number", 1, updated.targets.len().max(1))?;
+                if let Some(account) = updated.targets.get_mut(number - 1) {
+                    account.enabled = !account.enabled;
+                    let name = account.name.clone();
+                    let enabled = account.enabled;
+                    if !updated.targets.iter().any(|target| target.enabled) {
+                        ui::warning("At least one account must remain enabled.");
+                        continue;
+                    }
+                    updated.save(&paths.config_file)?;
+                    ui::success(&format!(
+                        "Account '{name}' {}.",
+                        if enabled { "enabled" } else { "disabled" }
+                    ));
+                }
+            }
+            "d" => {
+                let mut updated = AppConfig::load(&paths.config_file)?;
+                if updated.targets.is_empty() {
+                    continue;
+                }
+                let number = prompt_number("Account number", 1, updated.targets.len())?;
+                let name = updated.targets[number - 1].name.clone();
+                if prompt(&format!("Type DELETE to remove '{name}': "))? != "DELETE" {
+                    ui::info("Deletion cancelled.");
+                    continue;
+                }
+                updated.targets.remove(number - 1);
+                if updated.targets.is_empty() {
+                    updated.save(&paths.config_file).ok();
+                } else {
+                    updated.save(&paths.config_file)?;
+                }
+                ui::success(&format!("Removed account '{name}'."));
+            }
+            "b" => return Ok(()),
+            _ => ui::warning("Choose A, T, D, or B."),
+        }
+    }
+}
+
+fn manage_games_menu(paths: &AppPaths) -> Result<()> {
+    loop {
+        let mut config = AppConfig::load(&paths.config_file)?;
+        println!();
+        ui::header("Manage Games", env!("CARGO_PKG_VERSION"));
+        if config.games.is_empty() {
+            println!(
+                "  No saved games. Add one below or add a custom game while creating an account."
+            );
+        }
+        for (index, (name, place_id)) in config.games.iter().enumerate() {
+            println!("  {}. {} — {}", index + 1, name, place_id);
+        }
+        println!("\n  A. Add game\n  D. Delete game\n  B. Back");
+        match prompt("Choose an option: ")?
+            .trim()
+            .to_ascii_lowercase()
+            .as_str()
+        {
+            "a" => {
+                let name = prompt("Game name: ")?;
+                if name.trim().is_empty() {
+                    ui::warning("Game name cannot be empty.");
+                    continue;
+                }
+                let place_id = loop {
+                    let value = prompt("Place ID: ")?;
+                    match parse_public_place_id(&value) {
+                        Ok(value) => break value,
+                        Err(error) => ui::warning(&format!("{error:#}")),
+                    }
+                };
+                config.games.insert(name.trim().to_owned(), place_id);
+                config.save(&paths.config_file)?;
+                ui::success("Game saved.");
+            }
+            "d" => {
+                if config.games.is_empty() {
+                    continue;
+                }
+                let number = prompt_number("Game number", 1, config.games.len())?;
+                let name = config
+                    .games
+                    .keys()
+                    .nth(number - 1)
+                    .cloned()
+                    .unwrap_or_default();
+                if prompt(&format!(
+                    "Type DELETE to remove '{name}' from the catalogue: "
+                ))? != "DELETE"
+                {
+                    ui::info("Deletion cancelled.");
+                    continue;
+                }
+                config.games.remove(&name);
+                config.save(&paths.config_file)?;
+                ui::success(
+                    "Game removed from the catalogue. Existing account destinations are unchanged.",
+                );
+            }
+            "b" => return Ok(()),
+            _ => ui::warning("Choose A, D, or B."),
+        }
+    }
+}
+
+fn manage_settings_menu(paths: &AppPaths) -> Result<()> {
+    let mut config = AppConfig::load(&paths.config_file)?;
+    loop {
+        println!();
+        ui::header("Settings", env!("CARGO_PKG_VERSION"));
+        println!("  Detection strictness: {}", config.global.strictness);
+        println!("  Normal poll: {}s", config.global.healthy_poll_seconds);
+        println!("  Suspect poll: {}s", config.global.suspect_poll_seconds);
+        println!(
+            "  Discord notifications: {}",
+            if config.global.webhook_url.is_empty() {
+                "not configured"
+            } else {
+                "configured"
+            }
+        );
+        println!("\n  1. Change detection strictness\n  2. Change normal check interval\n  3. Configure Discord webhook\n  4. Clear Discord webhook\n  5. Back");
+        match prompt("Choose an option: ")?.trim() {
+            "1" => {
+                println!("  1. Aggressive\n  2. Balanced\n  3. Conservative");
+                config.global.strictness = match prompt("Choose: ")?.trim() {
+                    "1" => "aggressive",
+                    "2" => "balanced",
+                    "3" => "conservative",
+                    _ => {
+                        ui::warning("Invalid selection.");
+                        continue;
+                    }
+                }
+                .into();
+                config.save(&paths.config_file)?;
+            }
+            "2" => {
+                let interval = prompt_f64(
+                    "Normal check interval in seconds",
+                    config.global.healthy_poll_seconds,
+                )?;
+                if !(0.2..=3600.0).contains(&interval) {
+                    ui::warning("Choose a value between 0.2 and 3600 seconds.");
+                    continue;
+                }
+                config.global.healthy_poll_seconds = interval;
+                config.save(&paths.config_file)?;
+                ui::success("Normal check interval updated.");
+            }
+            "3" => {
+                let value = prompt("Discord webhook URL: ")?;
+                if !valid_discord_webhook(&value) {
+                    ui::warning("That is not a valid Discord webhook URL.");
+                    continue;
+                }
+                config.global.webhook_url = value;
+                config.save(&paths.config_file)?;
+                ui::success("Discord webhook saved.");
+            }
+            "4" => {
+                config.global.webhook_url.clear();
+                config.save(&paths.config_file)?;
+                ui::success("Discord webhook cleared.");
+            }
+            "5" => return Ok(()),
+            _ => ui::warning("Choose 1 to 5."),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn sample() -> AppConfig {
+        AppConfig {
+            targets: vec![TargetConfig {
+                name: "Main".into(),
+                package: "com.roblox.client".into(),
+                place_id: "123456".into(),
+                ..TargetConfig::default()
+            }],
+            ..AppConfig::default()
+        }
+    }
+
+    #[test]
+    fn serializes_accounts_key_and_accepts_legacy_targets_alias() {
+        let config = sample();
+        let serialized = serde_json::to_value(&config).unwrap();
+        assert!(serialized.get("accounts").is_some());
+        assert!(serialized.get("targets").is_none());
+
+        let legacy = r#"{
+            "schema_version": 1,
+            "global": {},
+            "targets": [{
+                "name": "Main",
+                "package": "com.roblox.client",
+                "place_id": "123456"
+            }]
+        }"#;
+        let parsed: AppConfig = serde_json::from_str(legacy).unwrap();
+        assert_eq!(parsed.targets.len(), 1);
+    }
+
+    #[test]
+    fn old_profiles_without_adb_serial_default_to_local_mode() {
+        let raw = r#"{
+            "schema_version": 1,
+            "global": {},
+            "targets": [{
+                "name": "Main",
+                "package": "com.roblox.client",
+                "place_id": "123456"
+            }]
+        }"#;
+        let config: AppConfig = serde_json::from_str(raw).unwrap();
+        assert_eq!(config.targets[0].adb_serial, None);
+        assert!(config.games.contains_key("Blox Fruits"));
+        assert!(config.validate().is_ok());
+    }
+
+    #[test]
+    fn rejects_adb_serials_that_look_like_options() {
+        let mut config = sample();
+        config.targets[0].adb_serial = Some("-s".into());
+        assert!(config.validate().is_err());
+        config.targets[0].adb_serial = Some("127.0.0.1:5555".into());
+        assert!(config.validate().is_ok());
+    }
+
+    #[test]
+    fn accepts_generic_roblox_target() {
+        assert!(sample().validate().is_ok());
+    }
+    #[test]
+    fn allows_multiple_profiles_for_the_same_roblox_app() {
+        let mut value = sample();
+        value.targets.push(TargetConfig {
+            name: "Private server".into(),
+            package: "com.roblox.client".into(),
+            private_link: "https://www.roblox.com/share?code=abc".into(),
+            ..TargetConfig::default()
+        });
+        assert!(value.validate().is_ok());
+    }
+    #[test]
+    fn rejects_duplicate_profile_names() {
+        let mut value = sample();
+        let mut duplicate = value.targets[0].clone();
+        duplicate.place_id = "654321".into();
+        value.targets.push(duplicate);
+        assert!(value
+            .validate()
+            .unwrap_err()
+            .to_string()
+            .contains("Duplicate profile name"));
+    }
+    #[test]
+    fn rejects_missing_target_destination() {
+        let mut value = sample();
+        value.targets[0].place_id.clear();
+        assert!(value.validate().is_err());
+    }
+    #[test]
+    fn rejects_invalid_package() {
+        let mut value = sample();
+        value.targets[0].package = "com.bad;touch".into();
+        assert!(value.validate().is_err());
+    }
+    #[test]
+    fn accepts_numeric_place_ids_and_public_game_urls() {
+        assert_eq!(parse_public_place_id("123456789").unwrap(), "123456789");
+        assert_eq!(
+            parse_public_place_id("https://www.roblox.com/games/987654321/Example-Game").unwrap(),
+            "987654321"
+        );
+    }
+    #[test]
+    fn rejects_private_share_urls_as_public_game_urls() {
+        assert!(parse_public_place_id("https://www.roblox.com/share?code=abc").is_err());
+        assert!(parse_public_place_id(
+            "https://www.roblox.com/games/123/Game?privateServerLinkCode=secret"
+        )
+        .is_err());
+        assert!(parse_public_place_id("https://example.com/games/123/Bad").is_err());
+    }
+    #[test]
+    fn accepts_supported_roblox_share_and_app_links() {
+        assert!(valid_roblox_link("https://www.roblox.com/share?code=abc"));
+        assert!(valid_roblox_link("roblox://placeId=123456&accessCode=abc"));
+        assert!(valid_roblox_link(
+            "roblox://experiences/start?placeId=123456"
+        ));
+    }
+    #[test]
+    fn rejects_non_roblox_and_unknown_app_link_parameters() {
+        assert!(!valid_roblox_link(
+            "https://roblox.com.example.net/share?code=abc"
+        ));
+        assert!(!valid_roblox_link("https://www.roblox.com"));
+        assert!(!valid_roblox_link("roblox://placeId=123&unexpected=value"));
+        assert!(!valid_roblox_link("roblox://unexpected/path?placeId=123"));
+        assert!(!valid_roblox_link("roblox://placeId=123&placeId=456"));
+    }
+    #[test]
+    fn rejects_all_disabled_targets() {
+        let mut value = sample();
+        value.targets[0].enabled = false;
+        assert!(value
+            .validate()
+            .unwrap_err()
+            .to_string()
+            .contains("Enable at least one target"));
+    }
+    #[test]
+    fn migrates_existing_target_and_global_settings() {
+        let raw = r#"{
+            "global": {"strictness":"conservative","healthy_poll_sec":2.0,"webhook_url":""},
+            "packages":[{"name":"Main","package":"com.roblox.client","enabled":true,"place_id":"12345"}]
+        }"#;
+        let migrated = migrate_legacy_config(raw).unwrap();
+        assert_eq!(migrated.global.strictness, "conservative");
+        assert_eq!(migrated.global.healthy_poll_seconds, 2.0);
+        assert_eq!(migrated.targets[0].name, "Main");
+        assert_eq!(migrated.targets[0].place_id, "12345");
+    }
+    #[test]
+    fn migrates_original_python_accounts_games_and_discord_settings() {
+        let raw = r#"{
+            "accounts": [
+                {"name":"Alt 1","package":"com.roblox.client.clone","game":"Blox Fruits","place_id":"2753915549","enabled":true},
+                {"name":"Alt 2","package":"com.roblox.client","game":"Custom Game","place_id":"999999","enabled":false}
+            ],
+            "games": {"Blox Fruits":"2753915549","Brookhaven":"4924922222"},
+            "anti_idle_minutes":30,
+            "check_interval":10.0,
+            "crash_detection":true,
+            "discord_enabled":true,
+            "discord_webhook":"https://discord.com/api/webhooks/123/token"
+        }"#;
+        let migrated = migrate_legacy_config(raw).unwrap();
+        assert_eq!(migrated.targets.len(), 2);
+        assert_eq!(migrated.targets[0].name, "Alt 1");
+        assert_eq!(migrated.targets[0].game, "Blox Fruits");
+        assert_eq!(migrated.targets[1].place_id, "999999");
+        assert!(!migrated.targets[1].enabled);
+        assert_eq!(migrated.games.get("Brookhaven").unwrap(), "4924922222");
+        assert!(migrated
+            .global
+            .webhook_url
+            .contains("discord.com/api/webhooks"));
+        assert_eq!(migrated.global.healthy_poll_seconds, 10.0);
+    }
+
+    #[test]
+    fn migration_prefers_a_private_link_without_mixing_place_parameters() {
+        let raw = r#"{
+            "global": {},
+            "packages":[{"name":"Private","package":"com.roblox.client","enabled":true,
+                "place_id":"12345","access_code":"secret","private_link":"https://www.roblox.com/share?code=abc"}]
+        }"#;
+        let migrated = migrate_legacy_config(raw).unwrap();
+        assert_eq!(
+            migrated.targets[0].private_link,
+            "https://www.roblox.com/share?code=abc"
+        );
+        assert!(migrated.targets[0].place_id.is_empty());
+        assert!(migrated.targets[0].access_code.is_empty());
+    }
+
+    #[test]
+    fn rejects_non_discord_webhook_host() {
+        let mut value = sample();
+        value.global.webhook_url =
+            "https://discord.com.attacker.example/api/webhooks/1/token".into();
+        assert!(value.validate().is_err());
+    }
+}
