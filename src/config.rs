@@ -266,7 +266,6 @@ impl AppConfig {
     }
 }
 
-
 fn find_legacy_config() -> Option<std::path::PathBuf> {
     let home = std::env::var_os("HOME").map(std::path::PathBuf::from)?;
     let mut candidates = Vec::new();
