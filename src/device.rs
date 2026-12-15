@@ -10,6 +10,8 @@ pub trait DeviceBackend: Send + Sync {
     fn launch(&self, target: &TargetConfig) -> Result<()>;
 
     /// True only when force-stop was issued with verified root; false means skipped.
+    /// Reserved as an optional capability; normal recovery does not require it.
+    #[allow(dead_code)]
     fn force_stop(&self, _package: &str) -> Result<bool> {
         Ok(false)
     }
