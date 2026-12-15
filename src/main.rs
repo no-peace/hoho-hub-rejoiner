@@ -309,7 +309,10 @@ fn show_status(paths: &AppPaths, json: bool) -> Result<()> {
     println!();
     println!("  Start          rejoiner start");
     println!("  Diagnostics    rejoiner doctor");
+    #[cfg(unix)]
     println!("  Stop           Ctrl+C or rejoiner stop in a second Termux session");
+    #[cfg(not(unix))]
+    println!("  Stop           Ctrl+C (Windows cross-session stop is not available yet)");
     Ok(())
 }
 
