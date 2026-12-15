@@ -61,29 +61,29 @@ Keep the monitor in the foreground when possible. Review the device's battery op
 
 Do not upload your full configuration file or share private server links/access codes. When reporting an issue, include the relevant log lines and the diagnostic report only after checking that no personal information is present.
 
-## MuMu Player / ADB troubleshooting (development testing)
+## Windows / generic ADB host mode (experimental)
 
-The current Termux CLI does not control Windows-hosted MuMu instances through ADB. The manual ADB tests were performed from Windows PowerShell using MuMu's device-specific ADB executable. The exact path can vary by MuMu installation; the tested path and commands are recorded in [Device Testing Record and MuMu ADB Integration](DEVICE-TESTING-AND-MUMU-ADB.md).
+The Rust source includes a one-device Windows ADB monitor for an already-running emulator, physical phone, or cloud phone. It has not yet passed local Cargo checks or a Windows device smoke test. Use the commands below after building the Windows executable. Detailed MuMu test evidence and executable paths are recorded in [Device Testing Record and MuMu ADB Integration](DEVICE-TESTING-AND-MUMU-ADB.md).
 
-### ADB shows no connected emulator
+### ADB shows no connected device
 
-Make sure the MuMu instance is actually running and fully booted, then run `adb devices` using the ADB executable belonging to that MuMu installation. An earlier empty process result in this investigation was caused by testing while the emulator instance was powered off; it was not evidence that MuMu hides Roblox processes.
+Run `rejoiner adb list`. For a Wi-Fi phone, cloud phone, or MuMu instance, connect the endpoint reported by its provider or by `rejoiner mumu endpoints` using `rejoiner adb connect HOST:PORT`. The device must appear in state `device`; `offline` and `unauthorized` devices cannot be selected. Set `HOHO_ADB` if Rejoiner cannot find the correct ADB executable.
 
-### ADB shell is not root
+### Profile is not assigned to an ADB device
 
-A newly started/restarted instance was observed to begin with the Android `shell` identity. MuMu's `adb root` then restarted adbd as root, and a subsequent `adb shell id` confirmed `uid=0(root)`. Root status must be checked per instance and after restarts. Do not assume it persists.
+Run `rejoiner target list`, then `rejoiner target device "Profile name" SERIAL`. The serial must match a device in `rejoiner adb list`. Start only that profile with `rejoiner start --target "Profile name"`. Clearing the serial with `rejoiner target device "Profile name"` returns the profile to local Termux mode.
 
-### Termux asks for root authorization
+### ADB disconnects while monitoring
 
-Termux `su`/`sudo` authorization and Windows-host ADB root are different privilege paths. The current investigation did not confirm that Termux itself received root. Root is optional for the existing CLI; do not grant it merely to run normal Rejoiner commands.
+The current one-device monitor surfaces ADB polling/transport errors and exits rather than treating a disconnected device as a Roblox process absence. Automatic ADB reconnection is not implemented. Reconnect the device, verify it appears in state `device`, then start the profile again.
 
-### Roblox process is missing
+### Root is unavailable
 
-Check that the intended MuMu instance is running, Roblox is installed and open in that instance, and the ADB command targets the correct serial. Use `adb -s SERIAL shell pidof com.roblox.client`. Never omit the serial when managing multiple instances, because an unscoped command may target an unintended device.
+Root is not required for package detection, process detection, or relaunch. The optional root-gated force-stop capability is not called by normal recovery. Do not grant root merely to use the ADB monitor.
 
-### Multi-instance behavior
+### MuMu management commands
 
-MuMu VM listing/start/stop and live endpoint display are available, but multi-instance Roblox monitoring and profile-to-VM assignment are not implemented. Do not assume that `rejoiner start --all` means multiple MuMu instances; it concerns profiles in one runtime. Follow the staged isolation tests in the device-testing document before relying on multi-instance control.
+The CLI source includes `rejoiner mumu list`, `start`, `stop`, and `endpoints`. The endpoint command reads the current MuMu inventory; it does not calculate ports from VM indexes. A successful MuMu command means only that the management CLI accepted the request, not that Android is booted or ADB is ready.
 
 ## MuMu Player multi-instance ADB troubleshooting
 
