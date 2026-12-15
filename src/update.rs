@@ -9,7 +9,9 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use crate::{fsutil, paths::AppPaths, ui};
+use crate::{paths::AppPaths, ui};
+#[cfg(target_os = "android")]
+use crate::fsutil;
 
 const MANIFEST_URL: &str =
     "https://raw.githubusercontent.com/no-peace/hoho-hub-rejoiner/main/updates/stable.json";
