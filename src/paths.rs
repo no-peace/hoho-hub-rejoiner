@@ -13,12 +13,21 @@ pub struct AppPaths {
 impl AppPaths {
     pub fn discover() -> Result<Self> {
         #[cfg(windows)]
-        let home = env::var_os("USERPROFILE").or_else(|| env::var_os("HOME"));
-        #[cfg(not(windows))]
-        let home = env::var_os("HOME").or_else(|| env::var_os("USERPROFILE"));
-        let home = home
+        let home = env::var_os("USERPROFILE")
+            .or_else(|| env::var_os("HOME"))
             .map(PathBuf::from)
-            .context("Neither USERPROFILE nor HOME is set; cannot determine the user directory")?;
+            .or_else(|| {
+                env::var_os("LOCALAPPDATA")
+                    .or_else(|| env::var_os("APPDATA"))
+                    .map(PathBuf::from)
+                    .and_then(|path| path.parent()?.parent().map(PathBuf::from))
+            })
+            .unwrap_or_else(|| env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+        #[cfg(not(windows))]
+        let home = env::var_os("HOME")
+            .or_else(|| env::var_os("USERPROFILE"))
+            .map(PathBuf::from)
+            .context("HOME is not set; cannot determine the user directory")?;
 
         #[cfg(windows)]
         let (default_config, default_data, default_state, default_runtime) = {
