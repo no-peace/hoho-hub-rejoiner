@@ -817,6 +817,25 @@ mod tests {
     }
 
     #[test]
+    fn atomic_replace_replaces_an_existing_configuration_file() {
+        let directory = std::env::temp_dir().join(format!(
+            "hoho-rejoiner-config-replace-{}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&directory).unwrap();
+        let source = directory.join("new.tmp");
+        let destination = directory.join("config.json");
+        fs::write(&source, b"new configuration").unwrap();
+        fs::write(&destination, b"old configuration").unwrap();
+
+        atomic_replace(&source, &destination).unwrap();
+
+        assert_eq!(fs::read(&destination).unwrap(), b"new configuration");
+        assert!(!source.exists());
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
     fn old_profiles_without_adb_serial_default_to_local_mode() {
         let raw = r#"{
             "schema_version": 1,
