@@ -94,4 +94,4 @@ Local Windows checks have passed for formatting, compilation, the unit suite, an
 
 Live device testing has confirmed that MuMu inventory and ADB endpoints can be discovered on the user's Windows machine. A prior same-account/two-instance experiment caused a Roblox session conflict, so it does not prove independent account isolation. A dedicated different-account test is still required before claiming that Roblox sessions are isolated across VMs.
 
-See [device testing record](DEVICE-TESTING-AND-MUMU-ADB.md), [storage map](STORAGE.md), [security model](SECURITY.md), and [troubleshooting](TROUBLESHOOTING.md).
+See [MuMu tooling research](MUMU-TOOLING-RESEARCH.md) for the third-party wrapper review and the 2026-12-17 UIAutomator experiment. Also see [device testing record](DEVICE-TESTING-AND-MUMU-ADB.md), [storage map](STORAGE.md), [security model](SECURITY.md), and [troubleshooting](TROUBLESHOOTING.md).
