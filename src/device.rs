@@ -29,11 +29,11 @@ impl DeviceBackend for LocalBackend {
     }
 
     fn is_package_installed(&self, package: &str) -> Result<bool> {
-        Ok(platform::is_package_installed(package))
+        platform::is_package_installed(package)
     }
 
     fn is_process_running(&self, package: &str) -> Result<bool> {
-        Ok(platform::is_process_running(package))
+        platform::is_process_running(package)
     }
 
     fn launch(&self, target: &TargetConfig) -> Result<()> {
