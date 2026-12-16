@@ -39,6 +39,8 @@ The classifier requires the first reported UI package to be `com.roblox.client`.
 
 ## Logs and diagnostics
 
+The updater verifies downloaded binaries against the release SHA-256 checksum file using an in-process streaming SHA-256 implementation. This confirms byte-for-byte integrity relative to that checksum file; it does not authenticate the publisher. Current Windows release binaries are unsigned, so SmartScreen reputation warnings remain possible. The Windows self-updater still uses a temporary PowerShell helper to replace the running executable after exit; its execution-policy override is a known hardening/reputation concern, not evidence that the binary is malicious.
+
 Operational logs and doctor reports must not contain passwords, cookies, access codes, private URLs, or webhook credentials. Diagnostic output should contain only the minimum device and application information needed to troubleshoot.
 
 When sharing a report, inspect it first for device identifiers or personal information. Never attach a raw credential-vault export or Roblox UI dump.
