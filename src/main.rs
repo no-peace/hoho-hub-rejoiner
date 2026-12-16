@@ -1082,7 +1082,10 @@ mod tests {
         config.targets[0].mumu_vm_index = Some(0);
         let instances = vec![test_mumu_instance(1), test_mumu_instance(0)];
 
-        assert!(assign_unbound_mumu_instances(&mut config.targets, &instances));
+        assert!(assign_unbound_mumu_instances(
+            &mut config.targets,
+            &instances
+        ));
         assert_eq!(config.targets[0].mumu_vm_index, Some(0));
         assert_eq!(config.targets[1].mumu_vm_index, Some(1));
     }
