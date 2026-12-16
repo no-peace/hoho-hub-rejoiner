@@ -37,6 +37,8 @@ The Rust CLI follows Semantic Versioning. The 0.x series is under active develop
 - The Termux installer now validates the stable manifest schema/channel, honors `enabled: false`, and restores the previous executable when an installation attempt exits before commit.
 - Reduced monitor status-file writes: snapshots are refreshed on visible state changes and a five-second heartbeat, while the terminal dashboard retains its one-second cadence.
 - Android package/process probe failures now propagate as device errors instead of being silently converted into `not installed` or `not running` results.
+- Unified Android `ps` parsing across Termux and ADB: only the primary package process in the process-name column counts as running; secondary-only processes and argument-only mentions are ignored.
+- Monitor backoff history now resets only after 25 seconds of continuous primary-process presence, preventing short-lived launch/crash loops from clearing failure history.
 - Reclassified the original Android/Termux rewrite specification as historical so its old command lists and pending-task labels are not mistaken for current status.
 - Documentation now distinguishes implementation, local verification, and live device evidence.
 - Expanded the maintainer documentation map, credential memory-handling notes, and decision-record process. The Rust CLI remains `0.1.0`; documentation and ordinary development commits do not independently bump the product version.
