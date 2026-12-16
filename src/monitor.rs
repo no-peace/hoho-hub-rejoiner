@@ -197,8 +197,16 @@ pub fn run(
             {
                 continue;
             }
+            let recovering_from_device_error = runtime.state.state == "device unavailable";
             let alive = match runtime.backend.is_process_running(&runtime.target.package) {
-                Ok(alive) => alive,
+                Ok(alive) => {
+                    if recovering_from_device_error {
+                        runtime.state.consecutive_failures = 0;
+                        runtime.state.last_error.clear();
+                        runtime.cooldown_until = None;
+                    }
+                    alive
+                },
                 Err(error) => {
                     let detail = record_device_error(runtime, &config.global, &error);
                     ui::warning(&format!("{} · {detail}", runtime.target.name));
@@ -288,9 +296,11 @@ pub fn run(
             let previous_state = runtime.state.state.clone();
             runtime.missed_checks = runtime.missed_checks.saturating_add(1);
             runtime.state.state = "suspect".into();
-            if !runtime.launch_on_start
-                && runtime.missed_checks < required_absence_checks(&config.global.strictness)
-            {
+            if !absence_threshold_reached(
+                runtime.missed_checks,
+                &config.global.strictness,
+                runtime.launch_on_start,
+            ) {
                 continue;
             }
             if runtime.state.consecutive_failures >= config.global.max_consecutive_failures {
@@ -339,17 +349,15 @@ pub fn run(
                 runtime.missed_checks = 0;
                 continue;
             }
+            let is_initial_launch = runtime.launch_on_start;
             runtime.launch_on_start = false;
-            runtime.state.state = "launching".into();
-            if runtime.pending_launch_accepted {
-                continue;
-            }
-            if runtime.state.state == "starting" {
+            if is_initial_launch {
                 ui::info(&format!(
                     "Opening saved experience '{}'...",
                     runtime.target.name
                 ));
             }
+            runtime.state.state = "launching".into();
             match runtime.backend.launch(&runtime.target) {
                 Ok(()) => {
                     runtime.pending_launch_accepted = true;
@@ -492,6 +500,10 @@ fn required_absence_checks(strictness: &str) -> u32 {
         _ => 3,
     }
 }
+
+fn absence_threshold_reached(missed_checks: u32, strictness: &str, launch_on_start: bool) -> bool {
+    launch_on_start || missed_checks >= required_absence_checks(strictness)
+}
 fn retry_delay(config: &GlobalConfig, failures: u32) -> Duration {
     let exponent = failures.saturating_sub(1).min(12) as i32;
     let scaled = config.recovery_cooldown_seconds as f64 * config.backoff_multiplier.powi(exponent);
@@ -631,16 +643,13 @@ mod tests {
 
     #[test]
     fn queued_initial_launch_bypasses_absence_hysteresis() {
-        let missed_checks = 0;
-        let launch_on_start = true;
-        assert!(launch_on_start || missed_checks >= required_absence_checks("conservative"));
+        assert!(super::absence_threshold_reached(0, "conservative", true));
     }
 
     #[test]
     fn normal_recovery_still_obeys_absence_hysteresis() {
-        let missed_checks = 2;
-        let launch_on_start = false;
-        assert!(!(launch_on_start || missed_checks >= required_absence_checks("balanced")));
+        assert!(!super::absence_threshold_reached(2, "balanced", false));
+        assert!(super::absence_threshold_reached(3, "balanced", false));
     }
     #[test]
     fn retry_delay_uses_exponential_backoff_and_respects_cap() {
