@@ -55,7 +55,7 @@ A controlled VM 0 test confirmed the multi-display issue:
 - The device's `logcat --help` advertised `--pid=PID` and `-T TIME`; this confirms option presence only, not that Roblox emits useful markers or that a production monitor should consume them.
 - SurfaceFlinger initially showed Roblox splash/activity layers. After the app settled, it exposed `SurfaceView[com.roblox.client/com.roblox.client.ActivityNativeMain]`; this establishes a native SurfaceView for Roblox's activity, not an active 3D experience. It may also exist on Home/lobby, so it is not a sufficient experience-liveness signal.
 
-The test did not interact with Roblox controls, authenticate, capture screen pixels, or retain raw UI hierarchy text. After the parser fix, `rejoiner login status "Main Account"` reported foreground `com.roblox.client`, successfully ran the bounded UIAutomator capture, and returned `Unknown`. No UI text or raw XML was printed or retained. This confirms the foreground preflight works on this MuMu image, but the classifier cannot yet label this real Roblox screen. The command completed without a capture-skipped warning. VM 0 was then stopped through Rejoiner; final inventory confirmed VM 0 and VM 1 stopped. ADB retained an `offline` row for the stopped VM.
+The test did not interact with Roblox controls, authenticate, capture screen pixels, or retain raw UI hierarchy text. After the parser fix, `rejoiner login status "Main Account"` reported foreground `com.roblox.client`, successfully ran the bounded UIAutomator capture, and returned `Unknown`. A sanitized in-memory structural inspection showed a six-node Roblox hierarchy: root `android.widget.FrameLayout`, two `ScrollView`, two `TextView`, one `Button`, three text-bearing nodes, no password fields, and one clickable node. Resource IDs were limited to a generic alert title/message/button panel and scroll view. No sign-in, challenge, network-error, sign-out, authenticated-navigation, or loading markers were present. No text values or raw XML were printed or retained. This is one real Roblox hierarchy sample, but it does not establish a known logged-in/logged-out state. The command completed without a capture-skipped warning. VM 0 was then stopped through Rejoiner; final inventory confirmed VM 0 and VM 1 stopped. ADB retained an `offline` row for the stopped VM.
 
 ## /proc and network counter correction
 
@@ -87,6 +87,11 @@ UIAutomator returns an accessibility-node hierarchy, not the screen's pixels. Na
 The current classifier now retains per-node class, resource ID, text, content description, password/clickable flags, and parent index. It requires structural evidence for login controls and recognizes resource-ID markers. Its tests are synthetic; real Roblox screen accuracy is still unverified.
 
 UIAutomator must remain out of the 1.5-second healthy polling loop. It is currently invoked only by the explicit manual login status command, and no monitor recovery decision consumes its result.
+
+
+### UIAutomator exit-status behavior on MuMu
+
+On the same MuMu Android 15 image, `uiautomator dump --compressed` returned exit code 139 for both Android Settings and Roblox while still writing valid, parseable XML. The Settings control produced 22 nodes; the Roblox capture produced six nodes. This confirms why the ADB implementation must validate the bounded output file independently of the process exit code. One earlier Roblox attempt returned `null root node returned by UiTestAutomationBridge`; a later attempt succeeded, so capture failure appears state/transition-dependent. The UIAutomator help output exposes only `--compressed` and a destination path; no display-selection option was advertised. The Roblox hierarchy root was positively identified as `com.roblox.client`, so the later `Unknown` result was due to insufficient classification evidence rather than a wrong-package dump. Marker checks were performed in memory only and returned false for login, challenge, network/error, sign-out, authenticated-navigation, and loading indicators. Do not broaden the classifier to guess from a generic alert dialog.
 
 ## APK accessibility bridge
 
