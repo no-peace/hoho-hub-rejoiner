@@ -4,6 +4,8 @@ use std::{net::Ipv6Addr, path::PathBuf, time::Duration};
 
 const ADB_TIMEOUT: Duration = Duration::from_secs(8);
 const ROOT_TIMEOUT: Duration = Duration::from_secs(5);
+const UI_DUMP_TIMEOUT: Duration = Duration::from_secs(20);
+const MAX_UI_DUMP_BYTES: usize = 1_048_576;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AdbDevice {
@@ -94,6 +96,59 @@ impl AdbBackend {
             );
         }
         Ok(parse_devices(&output.stdout))
+    }
+
+    /// Inspect the selected device's Roblox UI without retaining or printing its contents.
+    /// UIAutomator may return a non-zero exit status while still writing a valid dump,
+    /// so the bounded output file is validated independently of that exit status.
+    pub fn login_state(&self) -> Result<crate::login_state::LoginState> {
+        let remote_path = format!(
+            "/data/local/tmp/hoho-rejoiner-ui-{}.xml",
+            std::process::id()
+        );
+        let _ = self.shell(&["rm", "-f", &remote_path]);
+
+        let capture = (|| -> Result<String> {
+            let _ = self.run(
+                &[
+                    "shell",
+                    "uiautomator",
+                    "dump",
+                    "--compressed",
+                    &remote_path,
+                ],
+                UI_DUMP_TIMEOUT,
+            )?;
+
+            let size = self.shell(&["wc", "-c", &remote_path])?;
+            if !size.success() {
+                bail!("Android did not produce a readable UI hierarchy.");
+            }
+            let byte_count = size
+                .stdout
+                .split_whitespace()
+                .next()
+                .and_then(|value| value.parse::<usize>().ok())
+                .context("Android returned an invalid UI hierarchy size.")?;
+            if byte_count == 0 || byte_count > MAX_UI_DUMP_BYTES {
+                bail!("Android UI hierarchy is empty or exceeds the safe size limit.");
+            }
+
+            let output = self.shell(&["cat", &remote_path])?;
+            if !output.success() || output.stdout.len() > MAX_UI_DUMP_BYTES {
+                bail!("Android UI hierarchy could not be read within the safe size limit.");
+            }
+            Ok(output.stdout)
+        })();
+
+        let cleanup = self.shell(&["rm", "-f", &remote_path]);
+        let xml = match (capture, cleanup) {
+            (Ok(xml), Ok(output)) if output.success() => xml,
+            (Err(error), _) => return Err(error),
+            (Ok(_), _) => bail!("Could not remove the temporary Android UI hierarchy file."),
+        };
+
+        crate::login_state::classify(&xml)
     }
 
     pub fn connect(endpoint: &str) -> Result<()> {
