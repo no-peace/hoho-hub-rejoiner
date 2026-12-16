@@ -380,12 +380,7 @@ fn test_target(paths: &AppPaths, query: &str) -> Result<()> {
         );
     }
     let backend: Box<dyn DeviceBackend> = if let Some(vm_index) = target.mumu_vm_index {
-        let endpoint = mumu::ensure_instance_ready(
-            vm_index,
-            target.mumu_auto_start,
-            std::time::Duration::from_secs(180),
-        )?;
-        Box::new(adb::AdbBackend::new(endpoint)?)
+        Box::new(mumu::MumuBackend::new(vm_index, target.mumu_auto_start))
     } else if let Some(serial) = &target.adb_serial {
         Box::new(adb::AdbBackend::new(serial.clone())?)
     } else if platform::is_termux() {
@@ -772,12 +767,7 @@ fn start_monitor(paths: &AppPaths, requested_target: Option<&str>, all: bool) ->
         let backend: Box<dyn DeviceBackend> = if !target.enabled {
             Box::new(LocalBackend)
         } else if let Some(vm_index) = target.mumu_vm_index {
-            let endpoint = mumu::ensure_instance_ready(
-                vm_index,
-                target.mumu_auto_start,
-                std::time::Duration::from_secs(180),
-            )?;
-            Box::new(adb::AdbBackend::new(endpoint)?)
+            Box::new(mumu::MumuBackend::new(vm_index, target.mumu_auto_start))
         } else if let Some(serial) = &target.adb_serial {
             Box::new(adb::AdbBackend::new(serial.clone())?)
         } else if platform::is_termux() {
