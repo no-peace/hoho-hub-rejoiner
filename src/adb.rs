@@ -110,13 +110,7 @@ impl AdbBackend {
 
         let capture = (|| -> Result<String> {
             let _ = self.run(
-                &[
-                    "shell",
-                    "uiautomator",
-                    "dump",
-                    "--compressed",
-                    &remote_path,
-                ],
+                &["shell", "uiautomator", "dump", "--compressed", &remote_path],
                 UI_DUMP_TIMEOUT,
             )?;
 
@@ -511,3 +505,5 @@ mod tests {
         assert!(validate_serial("phone-01").is_ok());
     }
 }
+
+[executed on device: LAPTOP-IMF92QBC (efda119c-91a6-4721-8982-4dac3bec9988)]
