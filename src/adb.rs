@@ -254,13 +254,7 @@ impl AdbBackend {
         ));
 
         let capture = (|| -> Result<()> {
-            let output = self.shell(&[
-                "screencap",
-                "-d",
-                &physical_display,
-                "-p",
-                &remote_path,
-            ])?;
+            let output = self.shell(&["screencap", "-d", &physical_display, "-p", &remote_path])?;
             if output.timed_out || !output.success() {
                 bail!("Android could not capture the Roblox display.");
             }
@@ -268,10 +262,7 @@ impl AdbBackend {
             let local = local_path
                 .to_str()
                 .context("Temporary screenshot path is not valid UTF-8.")?;
-            let pull = self.run(
-                &["pull", &remote_path, local],
-                SCREENSHOT_PULL_TIMEOUT,
-            )?;
+            let pull = self.run(&["pull", &remote_path, local], SCREENSHOT_PULL_TIMEOUT)?;
             if pull.timed_out || !pull.success() {
                 bail!("Could not retrieve the temporary Roblox screenshot.");
             }
@@ -738,10 +729,7 @@ fn parse_physical_display_id(output: &str, logical_display: u32) -> Option<Strin
         }
 
         let unique_id = viewport.split("uniqueId='local:").nth(1)?;
-        let physical_id: String = unique_id
-            .chars()
-            .take_while(char::is_ascii_digit)
-            .collect();
+        let physical_id: String = unique_id.chars().take_while(char::is_ascii_digit).collect();
         if !physical_id.is_empty() {
             return Some(physical_id);
         }
@@ -855,7 +843,6 @@ mod tests {
         assert_eq!(first_pid(""), None);
     }
 
-
     #[test]
     fn focused_display_parser_selects_the_display_with_the_roblox_window() {
         let output = concat!(
@@ -864,7 +851,10 @@ mod tests {
             "Display: mDisplayId=2 (organized)\n",
             "  mCurrentFocus=Window{ab02 u0 com.roblox.client/com.roblox.client.ActivityNativeMain}\n",
         );
-        assert_eq!(parse_focused_display_id(output, "com.roblox.client"), Some(2));
+        assert_eq!(
+            parse_focused_display_id(output, "com.roblox.client"),
+            Some(2)
+        );
         assert_eq!(parse_focused_display_id(output, "com.example.other"), None);
     }
 
@@ -876,7 +866,10 @@ mod tests {
             "DisplayViewport{type=INTERNAL, displayId=2, uniqueId='local:222333', physicalPort=1}",
             "]",
         );
-        assert_eq!(parse_physical_display_id(output, 2).as_deref(), Some("222333"));
+        assert_eq!(
+            parse_physical_display_id(output, 2).as_deref(),
+            Some("222333")
+        );
         assert_eq!(parse_physical_display_id(output, 3), None);
     }
 
@@ -898,3 +891,5 @@ mod tests {
         assert!(validate_serial("phone-01").is_ok());
     }
 }
+
+[executed on device: LAPTOP-IMF92QBC (efda119c-91a6-4721-8982-4dac3bec9988)]
