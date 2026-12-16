@@ -237,10 +237,9 @@ impl MumuBackend {
         // A successful boot-state probe does not prove that the cached ADB
         // transport is healthy. Refresh the endpoint from MuMu's live inventory
         // and retry the failed operation once before reporting a device error.
-        *guard = Some(
-            self.connect_backend(Duration::from_secs(45))
-                .context("MuMu ADB operation failed and the device could not be reconnected within 45 seconds")?,
-        );
+        *guard = Some(self.connect_backend(Duration::from_secs(45)).context(
+            "MuMu ADB operation failed and the device could not be reconnected within 45 seconds",
+        )?);
         let (_, backend) = guard
             .as_ref()
             .context("MuMu backend could not be initialized after reconnect")?;
