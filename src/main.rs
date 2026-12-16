@@ -1,6 +1,8 @@
 #[cfg(windows)]
 mod adb;
+mod cli;
 mod command;
+mod commands;
 mod config;
 mod control;
 #[cfg(windows)]
@@ -19,8 +21,6 @@ mod process;
 mod ui;
 mod update;
 mod webhook;
-mod cli;
-mod commands;
 
 fn main() {
     if let Err(error) = cli::run() {
