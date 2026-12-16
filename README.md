@@ -140,6 +140,7 @@ Start at the [documentation index](docs/README.md).
 - [Architecture](docs/ARCHITECTURE.md) — modules, platform boundaries, and runtime flow.
 - [Storage map](docs/STORAGE.md) — where configuration, logs, reports, runtime files, and credentials live.
 - [Security](docs/SECURITY.md) — secret handling and prohibited automation.
+- [Architecture decisions](docs/decisions/README.md) — why major implementation and security choices were made.
 - [Installation](docs/INSTALLATION.md) and [configuration](docs/CONFIGURATION.md).
 - [Runtime modes](docs/MODES.md), [MuMu controller](docs/MUMU-WINDOWS-CONTROLLER.md), and [troubleshooting](docs/TROUBLESHOOTING.md).
 - [Development](docs/DEVELOPMENT.md), [versioning](docs/VERSIONING.md), [releasing](docs/RELEASING.md), and [roadmap](docs/PLAN.md).
