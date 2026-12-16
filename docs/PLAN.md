@@ -77,7 +77,7 @@
 - [ ] Verify installer upgrade/rollback and checksum handling for each published architecture.
 - [ ] Complete release gates in [RELEASING.md](RELEASING.md).
 
-The PID-scoped logcat review confirms the AOSP semantics of `--pid`, `-t`, `-T`, and `-m`, but actual PID-filtered reads on MuMu remain unverified. A bounded-output subprocess path exists and is used for MuMu launch requests; logcat still needs a dedicated diagnostic integration and runtime validation. No logcat signal is implemented or connected to recovery. The detailed Android foreground, UI hierarchy, network-counter, and PID-scoped logcat signal review is documented in [Session-health signal research](SESSION-HEALTH-RESEARCH.md). The foreground package probe is diagnostic only; no new session-health signal is wired into automatic recovery.
+The PID-scoped logcat review confirms the AOSP semantics of `--pid`, `-t`, `-T`, and `-m`. A diagnostic-only `rejoiner adb logcat-probe SERIAL PACKAGE` command now checks advertised option support, reads a bounded recent tail for the current PID, checks that the PID did not change during the read, and discards raw output. Runtime access and permissions on MuMu Android 15 remain unverified. The probe does not parse session markers and is not connected to monitor or recovery. Next validation requires an already-running, ready VM; the command must not start or stop instances. The detailed Android foreground, UI hierarchy, network-counter, and PID-scoped logcat signal review is documented in [Session-health signal research](SESSION-HEALTH-RESEARCH.md). The foreground package probe is diagnostic only; no new session-health signal is wired into automatic recovery.
 
 ## Verification record at this snapshot
 
