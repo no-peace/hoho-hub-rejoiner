@@ -8,7 +8,6 @@ mod unix_impl {
             fs::{FileTypeExt, PermissionsExt},
             net::{UnixListener, UnixStream},
         },
-        path::PathBuf,
         sync::{
             atomic::{AtomicBool, Ordering},
             Arc,
@@ -462,7 +461,7 @@ mod windows_integration_tests {
 
         drop(server);
         assert!(!is_monitor_active(&paths));
-        std::fs::remove_dir_all(PathBuf::from(root)).unwrap();
+        std::fs::remove_dir_all(root).unwrap();
     }
 }
 
