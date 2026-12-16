@@ -310,13 +310,22 @@ pub fn ensure_instance_ready(vm_index: u32, auto_start: bool, timeout: Duration)
 
     let mut last_state = format!(
         "player={}, Android={}, state={}",
-        if initial.player_started { "running" } else { "stopped" },
-        if initial.android_started { "started" } else { "stopped" },
+        if initial.player_started {
+            "running"
+        } else {
+            "stopped"
+        },
+        if initial.android_started {
+            "started"
+        } else {
+            "stopped"
+        },
         initial.player_state.as_deref().unwrap_or("unknown")
     );
     loop {
-        let remaining = remaining_timeout(deadline)
-            .with_context(|| format!("Timed out waiting for MuMu VM {vm_index}; last observed state: {last_state}"))?;
+        let remaining = remaining_timeout(deadline).with_context(|| {
+            format!("Timed out waiting for MuMu VM {vm_index}; last observed state: {last_state}")
+        })?;
         let current = instances_with_timeout(remaining.min(Duration::from_secs(10)))?
             .into_iter()
             .find(|instance| instance.vm_index == vm_index)
@@ -327,8 +336,16 @@ pub fn ensure_instance_ready(vm_index: u32, auto_start: bool, timeout: Duration)
             })?;
         last_state = format!(
             "player={}, Android={}, state={}",
-            if current.player_started { "running" } else { "stopped" },
-            if current.android_started { "started" } else { "stopped" },
+            if current.player_started {
+                "running"
+            } else {
+                "stopped"
+            },
+            if current.android_started {
+                "started"
+            } else {
+                "stopped"
+            },
             current.player_state.as_deref().unwrap_or("unknown")
         );
 
