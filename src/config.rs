@@ -1188,10 +1188,9 @@ fn manage_accounts_menu(paths: &AppPaths) -> Result<()> {
                     }
                 };
 
-                let account = &mut updated.targets[account_number - 1];
-                let name = account.name.clone();
+                let name = updated.targets[account_number - 1].name.clone();
                 if choice == 0 {
-                    account.mumu_vm_index = None;
+                    updated.targets[account_number - 1].mumu_vm_index = None;
                     updated.validate()?;
                     updated.save(&paths.config_file)?;
                     ui::success(&format!("Removed the MuMu assignment for '{name}'."));
@@ -1207,6 +1206,7 @@ fn manage_accounts_menu(paths: &AppPaths) -> Result<()> {
                     continue;
                 }
 
+                let account = &mut updated.targets[account_number - 1];
                 account.adb_serial = None;
                 account.mumu_vm_index = Some(vm_index);
                 account.mumu_auto_start = true;
