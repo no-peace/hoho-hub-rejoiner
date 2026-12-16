@@ -96,6 +96,7 @@ On Windows, `rejoiner credentials set/status/remove` stores optional credentials
 - Bound all external commands and network requests.
 - Use argument vectors; never build shell commands by interpolating profile data.
 - Treat unknown device state as unavailable, not as proof of Roblox process absence.
+- Treat local Android package/process command failures as device errors, not as proof that Roblox is absent or uninstalled.
 - Do not automatically repeat non-idempotent launch requests after ambiguous timeouts.
 - Keep secrets out of logs, diagnostics, and normal status output.
 - Stop or back off safely when a device is unavailable.
