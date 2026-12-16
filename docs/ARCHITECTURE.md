@@ -57,7 +57,7 @@ The monitor uses a device-backend abstraction. Android local mode uses Android p
 | `device.rs` | Shared `DeviceBackend` interface and local backend |
 | `platform.rs` | Android/Termux-specific package, process, and launch operations |
 | `process.rs` | Shared strict parser for Android `ps` output; only the primary package process counts as running |
-| `adb.rs` | Windows ADB discovery, device listing/connection, serial-scoped operations |
+| `adb.rs` | Windows ADB discovery, device listing/connection, serial-scoped operations, and read-only foreground-package probing |
 | `mumu.rs` | MuMu CLI discovery, VM inventory, lifecycle/readiness, endpoint refresh, backend reconnect |
 | `login_state.rs` | Bounded, package-scoped XML UI classifier; conservative state labels and fail-closed behavior |
 | `monitor.rs` | Monitor lifecycle, per-account runtime, process-state checks, recovery, cooldown/backoff, status/log events |
