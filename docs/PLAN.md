@@ -66,7 +66,7 @@
 - [x] Add two-observation disconnect hysteresis; loading, backgrounding, Unknown, stale results, and device/ADB errors do not trigger session recovery.
 - [x] Live-test repeated transitions on MuMu Android 15 with Blox Fruits: likely active → Error 1026 network-disconnect UI → automatic monitor rejoin request → loading → likely active. The process remained alive, so this did not increment the cold-start counter.
 - [ ] Validate the generic gameplay classifier and disconnect UI across several unrelated Roblox experiences and additional Android/MuMu versions.
-- [ ] Add richer sanitized OCR fixtures for Home, login, challenge, loading, network errors, and active experiences without storing full raw screen text.
+- [x] Add sanitized OCR regression fixtures for Home, login, challenge, loading, network errors, explicit disconnects, and generic active experiences without storing raw screen text. Require at least two independent gameplay/HUD markers plus sufficient non-generic content before classifying an experience as likely active.
 - [ ] Measure false-positive/false-negative behavior over longer monitoring sessions before treating visual activity as authoritative server health.
 
 ### Priority 1 — Windows/MuMu verification
