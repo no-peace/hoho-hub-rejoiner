@@ -413,11 +413,13 @@ mod tests {
             let (key, value) = line.split_once('=').unwrap();
             assert!(values.insert(key, value).is_none(), "duplicate field: {key}");
         }
-        assert_eq!(values.get("schema_version"), Some(&json.schema_version.to_string().as_str()));
-        assert_eq!(values.get("enabled"), Some(&json.enabled.to_string().as_str()));
-        assert_eq!(values.get("channel"), Some(&json.channel.as_str()));
-        assert_eq!(values.get("version"), Some(&json.version.as_str()));
-        assert_eq!(values.get("tag"), Some(&json.tag.as_str()));
+        let schema_version = json.schema_version.to_string();
+        let enabled = json.enabled.to_string();
+        assert_eq!(values.get("schema_version").copied(), Some(schema_version.as_str()));
+        assert_eq!(values.get("enabled").copied(), Some(enabled.as_str()));
+        assert_eq!(values.get("channel").copied(), Some(json.channel.as_str()));
+        assert_eq!(values.get("version").copied(), Some(json.version.as_str()));
+        assert_eq!(values.get("tag").copied(), Some(json.tag.as_str()));
     }
 
     #[test]
