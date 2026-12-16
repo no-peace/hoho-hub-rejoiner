@@ -9,6 +9,8 @@ use crate::{
 };
 use anyhow::{Context, Result};
 use serde::Serialize;
+#[cfg(windows)]
+use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::{
     fs,
     io::{self, Write},
@@ -20,8 +22,6 @@ use std::{
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
-#[cfg(windows)]
-use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 #[derive(Clone, Serialize)]
 struct TargetStatus {
@@ -331,7 +331,7 @@ pub fn run(
                         && session_disconnect_confirmed(runtime.session_disconnect_checks)
                         && runtime
                             .session_recovery_until
-                            .is_none_or(|deadline| now >= deadline)
+                            .map_or(true, |deadline| now >= deadline)
                     {
                         if runtime.state.consecutive_failures
                             >= config.global.max_consecutive_failures
@@ -731,7 +731,7 @@ fn session_disconnect_confirmed(checks: u32) -> bool {
 
 #[cfg(windows)]
 fn session_probe_due(last_probe: Option<Instant>, now: Instant) -> bool {
-    last_probe.is_none_or(|last| now.saturating_duration_since(last) >= SESSION_PROBE_INTERVAL)
+    last_probe.map_or(true, |last| now.saturating_duration_since(last) >= SESSION_PROBE_INTERVAL)
 }
 
 fn should_write_snapshot(last_written: Instant, now: Instant, status_changed: bool) -> bool {
