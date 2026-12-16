@@ -144,6 +144,8 @@ The optional Android APK bridge remains outside the current implementation scope
 
 ## References
 
+- [Roblox Support: Error Code 277 — Lost connection to the game server](https://en.help.roblox.com/hc/en-us/articles/36795858515860-Error-Code-277-Lost-connection-to-the-game-server-please-reconnect-Please-check-your-internet-connection)
+- [Roblox Developer Forum: Reconnect to Game, Improved Join and Teleport errors](https://devforum.roblox.com/t/reconnect-to-game-improved-join-and-teleport-errors/195983)
 - [Android dumpsys documentation](https://developer.android.com/tools/dumpsys)
 - [Android logcat command-line documentation](https://developer.android.com/tools/logcat)
 - [Android AccessibilityNodeInfo reference](https://developer.android.com/reference/android/view/accessibility/AccessibilityNodeInfo)
