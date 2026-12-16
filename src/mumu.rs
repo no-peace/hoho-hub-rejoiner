@@ -209,11 +209,8 @@ impl MumuBackend {
     }
 
     fn connect_backend(&self) -> Result<(String, crate::adb::AdbBackend)> {
-        let endpoint = ensure_instance_ready(
-            self.vm_index,
-            self.auto_start,
-            Duration::from_secs(180),
-        )?;
+        let endpoint =
+            ensure_instance_ready(self.vm_index, self.auto_start, Duration::from_secs(180))?;
         let backend = crate::adb::AdbBackend::new(endpoint.clone())?;
         Ok((endpoint, backend))
     }
@@ -231,17 +228,13 @@ impl MumuBackend {
         }
 
         let first = {
-            let (_, backend) = guard
-                .as_ref()
-                .context("MuMu backend was not initialized")?;
+            let (_, backend) = guard.as_ref().context("MuMu backend was not initialized")?;
             operation(backend)
         };
         let device_still_ready = if first.is_ok() {
             true
         } else {
-            let (_, backend) = guard
-                .as_ref()
-                .context("MuMu backend was not initialized")?;
+            let (_, backend) = guard.as_ref().context("MuMu backend was not initialized")?;
             matches!(backend.is_boot_completed(), Ok(true))
         };
         if device_still_ready {
