@@ -71,7 +71,46 @@ SEEN_CHANNEL=0
 SEEN_VERSION=0
 SEEN_TAG=0
 while IFS='=' read -r key value extra || [[ -n "${key:-}" ]]; do
-    key="${key%[[ "$SCHEMA_VERSION" == "1" ]] || fail "Stable manifest has an unsupported or invalid schema version."
+    key="${key%$'\r'}"
+    value="${value%$'\r'}"
+    extra="${extra%$'\r'}"
+    [[ -z "$key" || "$key" == \#* ]] && continue
+    [[ -z "$extra" ]] || fail "Stable manifest contains an invalid key/value line."
+    case "$key" in
+        schema_version)
+            [[ "$SEEN_SCHEMA" == "0" ]] || fail "Stable manifest repeats schema_version."
+            SCHEMA_VERSION="$value"
+            SEEN_SCHEMA=1
+            ;;
+        enabled)
+            [[ "$SEEN_ENABLED" == "0" ]] || fail "Stable manifest repeats enabled."
+            ENABLED="$value"
+            SEEN_ENABLED=1
+            ;;
+        channel)
+            [[ "$SEEN_CHANNEL" == "0" ]] || fail "Stable manifest repeats channel."
+            CHANNEL="$value"
+            SEEN_CHANNEL=1
+            ;;
+        version)
+            [[ "$SEEN_VERSION" == "0" ]] || fail "Stable manifest repeats version."
+            VERSION="$value"
+            SEEN_VERSION=1
+            ;;
+        tag)
+            [[ "$SEEN_TAG" == "0" ]] || fail "Stable manifest repeats tag."
+            TAG="$value"
+            SEEN_TAG=1
+            ;;
+        *)
+            fail "Stable manifest contains an unsupported field: $key."
+            ;;
+    esac
+done < "$STAGE/stable.env"
+
+[[ "$SEEN_SCHEMA$SEEN_ENABLED$SEEN_CHANNEL$SEEN_VERSION$SEEN_TAG" == "11111" ]] ||
+    fail "Stable manifest is missing one or more required fields."
+[[ "$SCHEMA_VERSION" == "1" ]] || fail "Stable manifest has an unsupported or invalid schema version."
 [[ "$CHANNEL" == "stable" ]] || fail "Stable manifest has an invalid release channel."
 [[ "$ENABLED" == "true" || "$ENABLED" == "false" ]] || fail "Stable manifest is malformed."
 [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([+-][A-Za-z0-9.-]+)?$ ]] || fail "Stable manifest contains an invalid version."
