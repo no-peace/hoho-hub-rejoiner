@@ -191,8 +191,7 @@ pub fn classify(xml: &str) -> Result<LoginState> {
         let is_challenge_surface =
             node.class.contains("webview") || node.class.contains("textview");
         let has_related_control = nodes.iter().any(|candidate| {
-            candidate.parent == node.parent
-                && (candidate.is_edit_text() || candidate.is_button())
+            candidate.parent == node.parent && (candidate.is_edit_text() || candidate.is_button())
         });
         is_challenge_surface && (has_related_control || index == 0)
     });
@@ -221,8 +220,7 @@ pub fn classify(xml: &str) -> Result<LoginState> {
     let sign_in_ids = ["login", "sign_in", "signin"];
     let sign_in_control = nodes.iter().any(|node| {
         node.is_button()
-            && (node.has_label(&sign_in_markers)
-                || contains_any(&node.resource_id, &sign_in_ids))
+            && (node.has_label(&sign_in_markers) || contains_any(&node.resource_id, &sign_in_ids))
     });
     let password_control = nodes
         .iter()
@@ -236,8 +234,7 @@ pub fn classify(xml: &str) -> Result<LoginState> {
     let sign_out_ids = ["logout", "sign_out", "signout"];
     let sign_out_control = nodes.iter().any(|node| {
         node.is_button()
-            && (node.has_label(&sign_out_markers)
-                || contains_any(&node.resource_id, &sign_out_ids))
+            && (node.has_label(&sign_out_markers) || contains_any(&node.resource_id, &sign_out_ids))
     });
     let authenticated_navigation = nodes.iter().any(|node| {
         node.has_label(&["friends", "avatar", "robux"])
