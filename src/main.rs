@@ -1265,4 +1265,3 @@ mod tests {
         assert!(validate_all_profiles(&config).is_err());
     }
 }
-
