@@ -39,6 +39,7 @@ The Rust CLI follows Semantic Versioning. The 0.x series is under active develop
 - Android package/process probe failures now propagate as device errors instead of being silently converted into `not installed` or `not running` results.
 - Unified Android `ps` parsing across Termux and ADB: only the primary package process in the process-name column counts as running; secondary-only processes and argument-only mentions are ignored.
 - Monitor backoff history now resets only after 25 seconds of continuous primary-process presence, preventing short-lived launch/crash loops from clearing failure history.
+- Termux now fails closed when a missing process observation coincides with a restricted `/proc` visibility probe; `rejoiner doctor` reports the heuristic warning.
 - Reclassified the original Android/Termux rewrite specification as historical so its old command lists and pending-task labels are not mistaken for current status.
 - Documentation now distinguishes implementation, local verification, and live device evidence.
 - Expanded the maintainer documentation map, credential memory-handling notes, and decision-record process. The Rust CLI remains `0.1.0`; documentation and ordinary development commits do not independently bump the product version.
@@ -50,7 +51,7 @@ The Rust CLI follows Semantic Versioning. The 0.x series is under active develop
 - Redacted private-server URLs, access codes, and Job IDs from the profile picker, `target list`, and `config show` output; added a regression test for destination-summary redaction.
 
 ### Verification
-- Latest local Windows verification after the monitor snapshot-cadence change: `cargo fmt --check`, `cargo check --locked`, `cargo test --locked` (66 passed), `cargo clippy --locked -- -D warnings`, `bash -n install.sh`, `bash -n uninstall.sh`, and `git diff --check` passed.
+- Latest local Windows verification after the monitor snapshot-cadence change: `cargo fmt --check`, `cargo check --locked`, `cargo test --locked` (71 passed), `cargo clippy --locked -- -D warnings`, `bash -n install.sh`, `bash -n uninstall.sh`, and `git diff --check` passed.
 - The Termux installer manifest parser and disabled-channel guard were reviewed against the current `enabled: false` manifest; no live release download or installation was attempted.
 - The monitor snapshot test verifies immediate writes on visible status changes and a five-second heartbeat when unchanged.
 - Previous live command smoke test on MuMu VM 0 returned `Unknown` for the observed screen and VM 0 was stopped afterward; both VMs were confirmed stopped. This did not validate a known Roblox login screen.
