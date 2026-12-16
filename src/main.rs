@@ -604,16 +604,7 @@ fn manage_target(paths: &AppPaths, command: TargetCommands) -> Result<()> {
                 "ACCOUNT", "PACKAGE", "DESTINATION", "DEVICE"
             );
             for target in config.targets {
-                let destination = if !target.private_link.is_empty() {
-                    format!("private link: {}", target.private_link)
-                } else if !target.access_code.is_empty() || !target.job_id.is_empty() {
-                    format!(
-                        "Place ID: {} · access code: {} · Job ID: {}",
-                        target.place_id, target.access_code, target.job_id
-                    )
-                } else {
-                    format!("Place ID: {}", target.place_id)
-                };
+                let destination = profile_destination_summary(&target);
                 let device = target
                     .mumu_vm_index
                     .map(|index| format!("MuMu VM {index}"))
@@ -830,6 +821,22 @@ fn validate_config(paths: &AppPaths) -> Result<()> {
     Ok(())
 }
 
+fn profile_destination_summary(target: &crate::config::TargetConfig) -> String {
+    if !target.private_link.is_empty() {
+        "private link configured".into()
+    } else if !target.access_code.is_empty() || !target.job_id.is_empty() {
+        if target.place_id.is_empty() {
+            "private server details configured".into()
+        } else {
+            format!("private server details configured · Place ID {}", target.place_id)
+        }
+    } else if !target.place_id.is_empty() {
+        format!("Place ID {}", target.place_id)
+    } else {
+        "destination not configured".into()
+    }
+}
+
 fn show_config(paths: &AppPaths) -> Result<()> {
     let config = AppConfig::load(&paths.config_file)?;
     println!("Hoho Rejoiner configuration");
@@ -884,18 +891,7 @@ fn show_config(paths: &AppPaths) -> Result<()> {
             },
             target.game
         );
-        if !target.private_link.is_empty() {
-            println!("      Private link: {}", target.private_link);
-        }
-        if !target.access_code.is_empty() {
-            println!("      Access code: {}", target.access_code);
-        }
-        if !target.job_id.is_empty() {
-            println!("      Job ID: {}", target.job_id);
-        }
-        if !target.place_id.is_empty() {
-            println!("      Place ID: {}", target.place_id);
-        }
+        println!("      Destination: {}", profile_destination_summary(&target));
     }
     Ok(())
 }
@@ -955,16 +951,7 @@ fn select_profile(config: &AppConfig) -> Result<Option<crate::config::TargetConf
     println!();
 
     for (index, target) in config.targets.iter().enumerate() {
-        let kind = if !target.private_link.is_empty() {
-            format!("{} · private link: {}", target.game, target.private_link)
-        } else if !target.access_code.is_empty() || !target.job_id.is_empty() {
-            format!(
-                "{} · Place ID {} · access code: {} · Job ID: {}",
-                target.game, target.place_id, target.access_code, target.job_id
-            )
-        } else {
-            format!("{} · Place ID {}", target.game, target.place_id)
-        };
+        let kind = format!("{} · {}", target.game, profile_destination_summary(target));
         let state = if target.enabled {
             "enabled"
         } else {
@@ -1062,6 +1049,32 @@ mod tests {
             ],
             ..AppConfig::default()
         }
+    }
+
+    #[test]
+    fn destination_summary_redacts_private_values() {
+        let private_link = TargetConfig {
+            private_link: "https://www.roblox.com/share?code=very-secret".into(),
+            access_code: String::new(),
+            job_id: String::new(),
+            ..TargetConfig::default()
+        };
+        let private_code = TargetConfig {
+            place_id: "12345".into(),
+            access_code: "secret-access-code".into(),
+            job_id: "secret-job-id".into(),
+            ..TargetConfig::default()
+        };
+
+        let link_summary = profile_destination_summary(&private_link);
+        let code_summary = profile_destination_summary(&private_code);
+
+        assert!(link_summary.contains("private link configured"));
+        assert!(!link_summary.contains("very-secret"));
+        assert!(code_summary.contains("Place ID 12345"));
+        assert!(code_summary.contains("private server details configured"));
+        assert!(!code_summary.contains("secret-access-code"));
+        assert!(!code_summary.contains("secret-job-id"));
     }
 
     #[test]
