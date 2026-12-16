@@ -9,9 +9,9 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use crate::{paths::AppPaths, ui};
 #[cfg(target_os = "android")]
 use crate::fsutil;
+use crate::{paths::AppPaths, ui};
 
 const MANIFEST_URL: &str =
     "https://raw.githubusercontent.com/no-peace/hoho-hub-rejoiner/main/updates/stable.json";
@@ -256,28 +256,28 @@ fn install_release(paths: &AppPaths, agent: &ureq::Agent, manifest: &UpdateManif
         }
         #[cfg(target_os = "android")]
         {
-        let previous = stage_dir.join("rejoiner.previous");
-        fs::copy(&current, &previous).context("Could not stage the temporary rollback copy")?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&previous, fs::Permissions::from_mode(0o755))?;
-        }
-        fsutil::atomic_replace(&staged, &current)
-            .context("Could not replace the installed executable")?;
-        let verify = Command::new(&current).arg("--version").output();
-        let valid = verify
-            .map(|output| {
-                output.status.success()
-                    && String::from_utf8_lossy(&output.stdout).contains(&manifest.version)
-            })
-            .unwrap_or(false);
-        if !valid {
-            fsutil::atomic_replace(&previous, &current)
-                .context("New binary failed after replacement and rollback also failed")?;
-            bail!("New binary failed its post-install check; previous version restored.");
-        }
-        Ok(())
+            let previous = stage_dir.join("rejoiner.previous");
+            fs::copy(&current, &previous).context("Could not stage the temporary rollback copy")?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                fs::set_permissions(&previous, fs::Permissions::from_mode(0o755))?;
+            }
+            fsutil::atomic_replace(&staged, &current)
+                .context("Could not replace the installed executable")?;
+            let verify = Command::new(&current).arg("--version").output();
+            let valid = verify
+                .map(|output| {
+                    output.status.success()
+                        && String::from_utf8_lossy(&output.stdout).contains(&manifest.version)
+                })
+                .unwrap_or(false);
+            if !valid {
+                fsutil::atomic_replace(&previous, &current)
+                    .context("New binary failed after replacement and rollback also failed")?;
+                bail!("New binary failed its post-install check; previous version restored.");
+            }
+            Ok(())
         }
     })();
     #[cfg(target_os = "android")]
