@@ -293,7 +293,6 @@ pub fn classify(xml: &str) -> Result<LoginState> {
     Ok(LoginState::Unknown)
 }
 
-
 /// Classify OCR text from the foreground Roblox display. This is deliberately
 /// conservative: active-session evidence requires gameplay-like content, while
 /// recovery-grade disconnect evidence requires an explicit Roblox message.
@@ -432,13 +431,59 @@ pub fn classify_ocr(text: &str) -> LoginState {
     ];
     let has_gameplay_marker = contains_any(&normalized, &gameplay_markers);
     let generic_words = [
-        "roblox", "menu", "chat", "settings", "play", "join", "leave", "server",
-        "loading", "connecting", "back", "done", "finished", "cancel", "home",
-        "friends", "avatar", "robux", "discover", "search", "games", "continue",
-        "recommended", "profile", "messages", "marketplace", "account", "sign", "login",
-        "your", "you", "the", "and", "for", "from", "this", "that", "with", "please",
-        "more", "new", "now", "get", "create", "claim", "select", "choose", "open",
-        "close", "button", "next", "previous", "finished",
+        "roblox",
+        "menu",
+        "chat",
+        "settings",
+        "play",
+        "join",
+        "leave",
+        "server",
+        "loading",
+        "connecting",
+        "back",
+        "done",
+        "finished",
+        "cancel",
+        "home",
+        "friends",
+        "avatar",
+        "robux",
+        "discover",
+        "search",
+        "games",
+        "continue",
+        "recommended",
+        "profile",
+        "messages",
+        "marketplace",
+        "account",
+        "sign",
+        "login",
+        "your",
+        "you",
+        "the",
+        "and",
+        "for",
+        "from",
+        "this",
+        "that",
+        "with",
+        "please",
+        "more",
+        "new",
+        "now",
+        "get",
+        "create",
+        "claim",
+        "select",
+        "choose",
+        "open",
+        "close",
+        "button",
+        "next",
+        "previous",
+        "finished",
     ];
     let content_words = normalized
         .split(|character: char| !character.is_ascii_alphanumeric())
@@ -563,7 +608,6 @@ mod tests {
         assert_eq!(classify(xml).unwrap(), LoginState::Unknown);
     }
 
-
     #[test]
     fn ocr_detects_gameplay_content_without_relying_on_a_specific_game_name() {
         let text = "Level 42 Health 100 Team Blue Defeat enemies and earn coins Score 120";
@@ -572,7 +616,8 @@ mod tests {
 
     #[test]
     fn ocr_does_not_treat_roblox_home_navigation_as_an_active_experience() {
-        let text = "Home Discover Avatar Friends Robux Search games Continue playing Recommended for you";
+        let text =
+            "Home Discover Avatar Friends Robux Search games Continue playing Recommended for you";
         assert_eq!(classify_ocr(text), LoginState::Unknown);
     }
 
@@ -596,14 +641,20 @@ mod tests {
             classify_ocr("Verify your identity and enter verification code"),
             LoginState::ChallengeRequired
         );
-        assert_eq!(classify_ocr("Joining server, please wait"), LoginState::Loading);
+        assert_eq!(
+            classify_ocr("Joining server, please wait"),
+            LoginState::Loading
+        );
     }
 
     #[test]
     fn ocr_rejects_empty_short_and_oversized_text() {
         assert_eq!(classify_ocr(""), LoginState::Unknown);
         assert_eq!(classify_ocr("Welcome"), LoginState::Unknown);
-        assert_eq!(classify_ocr(&"x".repeat(32 * 1024 + 1)), LoginState::Unknown);
+        assert_eq!(
+            classify_ocr(&"x".repeat(32 * 1024 + 1)),
+            LoginState::Unknown
+        );
     }
 
     #[test]
@@ -613,3 +664,5 @@ mod tests {
         assert!(classify("<hierarchy><node").is_err());
     }
 }
+
+[executed on device: LAPTOP-IMF92QBC (efda119c-91a6-4721-8982-4dac3bec9988)]
