@@ -39,4 +39,9 @@ impl DeviceBackend for LocalBackend {
     fn launch(&self, target: &TargetConfig) -> Result<()> {
         platform::launch_target(target)
     }
+
+    #[cfg(windows)]
+    fn login_state(&self) -> Result<crate::login_state::LoginState> {
+        anyhow::bail!("Login UI inspection requires a Windows ADB or MuMu device assignment.")
+    }
 }
