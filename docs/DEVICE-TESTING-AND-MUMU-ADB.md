@@ -705,3 +705,8 @@ On the same Windows host:
 - Local branch clean and synchronized with origin/main (0 0).
 
 No CI or GitHub Actions were run. No credentials, raw UI XML, screenshots, or UI text were saved.
+
+
+## 2026-12-17: MuMu Android 15 multi-display foreground probe
+
+A controlled VM 0 test found that the first-match foreground parser could report the launcher even while Roblox owned the active MuMu display. The activity dump listed Lawnchair as an earlier `topResumedActivity` on display 0, while `topDisplayFocusedRootTask`, `ResumedActivity`, and `dumpsys window displays` identified Roblox on display 2. The parser was changed to prefer the top-display focused root task and focused-window evidence before generic resumed-activity fallbacks. The test also confirmed that `logcat --help` on this image advertises `--pid=PID` and `-T TIME`; no Roblox log content was read or used. The first SurfaceFlinger sample contained splash/activity layers only and did not establish a stable game-surface signature. The old parser's login command correctly skipped UIAutomator when it misidentified Lawnchair; the post-fix UI classifier result is pending. No raw hierarchy text or screen content was retained.
