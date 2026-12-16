@@ -22,6 +22,7 @@ The Rust CLI follows Semantic Versioning. The 0.x series is under active develop
 - Added Windows startup readiness checks, ADB endpoint refresh/reconnect after transient failures, and separate device backends/monitor runtimes for assigned accounts.
 - Added Windows local monitor coordination and graceful stop support.
 - Added Windows Credential Manager commands: `credentials set`, `credentials status`, and `credentials remove`. Credential retrieval remains internal groundwork and is not connected to Roblox login automation.
+- Added zeroizing password wrappers for the internal credential retrieval path and redacted `Debug` output for credential structures.
 - Added Windows Doctor diagnostics for MuMu inventory, ADB state, configured assignments, and Roblox package presence.
 - Added cross-platform atomic file replacement for configuration and monitor status writes.
 - Added historical repository audits and current architecture, storage, security, development, and versioning documentation.
@@ -31,6 +32,7 @@ The Rust CLI follows Semantic Versioning. The 0.x series is under active develop
 - Launch requests with uncertain outcomes are not automatically repeated.
 - Windows `start --all` validates distinct device assignments and monitors each assigned device independently.
 - Documentation now distinguishes implementation, local verification, and live device evidence.
+- Expanded the maintainer documentation map, credential memory-handling notes, and decision-record process. The Rust CLI remains `0.1.0`; documentation and ordinary development commits do not independently bump the product version.
 
 ### Security
 - Windows optional Roblox username/password storage uses the current Windows user's Credential Manager rather than plaintext configuration.
