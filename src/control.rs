@@ -426,7 +426,6 @@ mod windows_integration_tests {
     use super::{is_monitor_active, request_stop, ControlServer};
     use crate::paths::AppPaths;
     use std::{
-        path::PathBuf,
         sync::{
             atomic::{AtomicBool, Ordering},
             Arc,
