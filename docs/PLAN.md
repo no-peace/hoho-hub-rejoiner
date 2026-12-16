@@ -77,6 +77,8 @@
 - [ ] Verify installer upgrade/rollback and checksum handling for each published architecture.
 - [ ] Complete release gates in [RELEASING.md](RELEASING.md).
 
+The detailed Android foreground, UI hierarchy, network-counter, and PID-scoped logcat signal review is documented in [Session-health signal research](SESSION-HEALTH-RESEARCH.md). The foreground package probe is diagnostic only; no new session-health signal is wired into automatic recovery.
+
 ## Verification record at this snapshot
 
 The latest local Windows verification, after the monitor snapshot-cadence change, passed:
