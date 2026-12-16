@@ -1037,9 +1037,16 @@ mod tests {
     #[test]
     fn default_mumu_assignment_allocates_instances_in_account_order() {
         let mut config = profiles();
-        let instances = vec![test_mumu_instance(2), test_mumu_instance(0), test_mumu_instance(1)];
+        let instances = vec![
+            test_mumu_instance(2),
+            test_mumu_instance(0),
+            test_mumu_instance(1),
+        ];
 
-        assert!(assign_unbound_mumu_instances(&mut config.targets, &instances));
+        assert!(assign_unbound_mumu_instances(
+            &mut config.targets,
+            &instances
+        ));
         assert_eq!(config.targets[0].mumu_vm_index, Some(0));
         assert_eq!(config.targets[1].mumu_vm_index, Some(1));
         assert!(config.targets.iter().all(|target| target.mumu_auto_start));
@@ -1051,11 +1058,21 @@ mod tests {
         let mut config = profiles();
         config.targets[0].mumu_vm_index = Some(2);
         config.targets[1].adb_serial = Some("127.0.0.1:5555".into());
-        let instances = vec![test_mumu_instance(1), test_mumu_instance(2), test_mumu_instance(0)];
+        let instances = vec![
+            test_mumu_instance(1),
+            test_mumu_instance(2),
+            test_mumu_instance(0),
+        ];
 
-        assert!(!assign_unbound_mumu_instances(&mut config.targets, &instances));
+        assert!(!assign_unbound_mumu_instances(
+            &mut config.targets,
+            &instances
+        ));
         assert_eq!(config.targets[0].mumu_vm_index, Some(2));
-        assert_eq!(config.targets[1].adb_serial.as_deref(), Some("127.0.0.1:5555"));
+        assert_eq!(
+            config.targets[1].adb_serial.as_deref(),
+            Some("127.0.0.1:5555")
+        );
     }
 
     #[cfg(windows)]
