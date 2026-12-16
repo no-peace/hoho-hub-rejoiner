@@ -80,7 +80,7 @@ Current Android/AOSP findings:
 - `-m N` limits emitted matches; `-e REGEX` filters messages. Regex filtering must not be treated as proof that unrecognized logs are irrelevant.
 - Android's documentation explicitly says available options depend on OS version and some options are root-only. Access to other UIDs' logs is restricted to root/log/system users.
 - A bounded one-shot diagnostic candidate is `logcat -d -t N --pid=PID`, with a small N. The Rust command layer now has independent stdout/stderr byte caps and pipe draining, and MuMu launch requests use it. The logcat command itself is not yet implemented or validated against a running Roblox process.
-- `src/command.rs::run` currently captures stdout and stderr into unbounded `Vec<u8>` buffers. Do not connect logcat to this runner until a bounded-output execution path is added; a line-count option alone is not a strict byte bound because individual messages can be large.
+- `src/command.rs::run` remains the general unbounded-output API for existing callers. `run_bounded` is available for diagnostic commands that require strict per-stream byte caps; it reports truncation and continues draining both streams. A line-count option alone is not a strict byte bound because individual messages can be large. Any future logcat integration must use `run_bounded` and treat truncated output as Unknown.
 
 If this is later prototyped:
 - use the current primary Roblox PID and reset any cursor whenever it changes;
