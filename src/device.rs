@@ -16,7 +16,7 @@ pub trait DeviceBackend: Send + Sync {
 
     /// Read-only Roblox login UI inspection on Windows-hosted ADB devices.
     #[cfg(windows)]
-    fn login_state(&self) -> Result<crate::login_state::LoginState>;
+    fn login_state(&self, package: &str) -> Result<crate::login_state::LoginState>;
 
     /// True only when force-stop was issued with verified root; false means skipped.
     /// Reserved as an optional capability; normal recovery does not require it.
@@ -47,7 +47,7 @@ impl DeviceBackend for LocalBackend {
     }
 
     #[cfg(windows)]
-    fn login_state(&self) -> Result<crate::login_state::LoginState> {
+    fn login_state(&self, _package: &str) -> Result<crate::login_state::LoginState> {
         anyhow::bail!("Login UI inspection requires a Windows ADB or MuMu device assignment.")
     }
 }
