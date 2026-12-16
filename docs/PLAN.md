@@ -1,8 +1,8 @@
 # Engineering roadmap
 
-**Status date:** 2026-12-16  
-**Purpose:** Remaining work only. Implemented features are baseline, not pending tasks.  
-**Product map:** [README](../README.md) · [Architecture](ARCHITECTURE.md) · [Runtime modes](MODES.md)  
+**Status date:** 2026-12-16
+**Purpose:** Remaining work only. Implemented features are baseline, not pending tasks.
+**Product map:** [README](../README.md) · [Architecture](ARCHITECTURE.md) · [Runtime modes](MODES.md)
 **Working rule:** Verify source and tests before changing status.
 
 ## Product scope and constraints
