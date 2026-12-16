@@ -400,8 +400,6 @@ fn test_target(paths: &AppPaths, query: &str) -> Result<()> {
 }
 #[cfg(windows)]
 fn assign_default_mumu_instances(paths: &AppPaths, config: &mut AppConfig) -> Result<()> {
-    use std::collections::HashSet;
-
     let needs_assignment = config.targets.iter().any(|target| {
         target.enabled && target.mumu_vm_index.is_none() && target.adb_serial.is_none()
     });
@@ -409,21 +407,38 @@ fn assign_default_mumu_instances(paths: &AppPaths, config: &mut AppConfig) -> Re
         return Ok(());
     }
 
-    // MuMu reports the live inventory sorted by VM index. Reserve every
-    // explicitly assigned VM first, then allocate the lowest unclaimed VM
-    // to each unassigned enabled account in configuration order.
     let instances = mumu::instances()?;
-    let mut assigned: HashSet<u32> = config
-        .targets
+    if assign_unbound_mumu_instances(&mut config.targets, &instances) {
+        config.validate()?;
+        config.save(&paths.config_file)?;
+        ui::success("Default MuMu assignments saved to the account configuration.");
+    }
+
+    Ok(())
+}
+
+#[cfg(windows)]
+fn assign_unbound_mumu_instances(
+    targets: &mut [crate::config::TargetConfig],
+    instances: &[mumu::MumuInstance],
+) -> bool {
+    use std::collections::HashSet;
+
+    // Reserve every explicitly assigned VM first. Sort the inventory here as
+    // well, so allocation remains deterministic even if MuMu changes its
+    // response ordering.
+    let mut assigned: HashSet<u32> = targets
         .iter()
         .filter_map(|target| target.mumu_vm_index)
         .collect();
-    let mut changed = false;
+    let mut available: Vec<&mumu::MumuInstance> = instances.iter().collect();
+    available.sort_by_key(|instance| instance.vm_index);
 
-    for target in config.targets.iter_mut().filter(|target| {
+    let mut changed = false;
+    for target in targets.iter_mut().filter(|target| {
         target.enabled && target.mumu_vm_index.is_none() && target.adb_serial.is_none()
     }) {
-        let Some(instance) = instances
+        let Some(instance) = available
             .iter()
             .find(|instance| !assigned.contains(&instance.vm_index))
         else {
@@ -440,13 +455,7 @@ fn assign_default_mumu_instances(paths: &AppPaths, config: &mut AppConfig) -> Re
         ));
     }
 
-    if changed {
-        config.validate()?;
-        config.save(&paths.config_file)?;
-        ui::success("Default MuMu assignments saved to the account configuration.");
-    }
-
-    Ok(())
+    changed
 }
 
 fn build_backend(target: &crate::config::TargetConfig) -> Result<Box<dyn DeviceBackend>> {
@@ -1009,6 +1018,56 @@ mod tests {
         let mut config = profiles();
         config.targets[1].package = "com.roblox.alternate".into();
         assert!(validate_all_profiles(&config).is_ok());
+    }
+
+    #[cfg(windows)]
+    fn test_mumu_instance(index: u32) -> mumu::MumuInstance {
+        mumu::MumuInstance {
+            vm_index: index,
+            name: format!("VM {index}"),
+            player_started: false,
+            android_started: false,
+            player_state: None,
+            adb_host: None,
+            adb_port: None,
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn default_mumu_assignment_allocates_instances_in_account_order() {
+        let mut config = profiles();
+        let instances = vec![test_mumu_instance(2), test_mumu_instance(0), test_mumu_instance(1)];
+
+        assert!(assign_unbound_mumu_instances(&mut config.targets, &instances));
+        assert_eq!(config.targets[0].mumu_vm_index, Some(0));
+        assert_eq!(config.targets[1].mumu_vm_index, Some(1));
+        assert!(config.targets.iter().all(|target| target.mumu_auto_start));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn default_mumu_assignment_preserves_existing_and_manual_devices() {
+        let mut config = profiles();
+        config.targets[0].mumu_vm_index = Some(2);
+        config.targets[1].adb_serial = Some("127.0.0.1:5555".into());
+        let instances = vec![test_mumu_instance(1), test_mumu_instance(2), test_mumu_instance(0)];
+
+        assert!(!assign_unbound_mumu_instances(&mut config.targets, &instances));
+        assert_eq!(config.targets[0].mumu_vm_index, Some(2));
+        assert_eq!(config.targets[1].adb_serial.as_deref(), Some("127.0.0.1:5555"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn default_mumu_assignment_skips_reserved_instances() {
+        let mut config = profiles();
+        config.targets[0].mumu_vm_index = Some(0);
+        let instances = vec![test_mumu_instance(1), test_mumu_instance(0)];
+
+        assert!(assign_unbound_mumu_instances(&mut config.targets, &instances));
+        assert_eq!(config.targets[0].mumu_vm_index, Some(0));
+        assert_eq!(config.targets[1].mumu_vm_index, Some(1));
     }
 
     #[cfg(windows)]
