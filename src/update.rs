@@ -1,9 +1,10 @@
 use anyhow::{bail, Context, Result};
 use semver::Version;
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
 use std::{
     fs,
-    io::{self, IsTerminal, Write},
+    io::{self, IsTerminal, Read, Write},
     path::Path,
     process::Command,
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -375,38 +376,44 @@ fn read_url(agent: &ureq::Agent, url: &str) -> Result<String> {
         .context("Release checksum file is not valid text")
 }
 
-#[cfg(not(windows))]
 fn sha256(path: &Path) -> Result<String> {
-    let output = Command::new("sha256sum")
-        .arg(path)
-        .output()
-        .context("sha256sum is required to verify downloaded updates")?;
-    if !output.status.success() {
-        bail!("sha256sum failed while verifying the downloaded update");
-    }
-    let value = String::from_utf8_lossy(&output.stdout);
-    Ok(value
-        .split_whitespace()
-        .next()
-        .unwrap_or("")
-        .to_ascii_lowercase())
+    let file = fs::File::open(path)
+        .with_context(|| format!("Could not open {} for SHA-256 verification", path.display()))?;
+    sha256_reader(file)
 }
 
-#[cfg(windows)]
-fn sha256(path: &Path) -> Result<String> {
-    let output = Command::new("certutil.exe")
-        .arg("-hashfile")
-        .arg(path)
-        .arg("SHA256")
-        .output()
-        .context("Could not run certutil to verify the downloaded binary")?;
-    if !output.status.success() {
-        bail!("certutil could not calculate the downloaded binary checksum.");
+fn sha256_reader(mut reader: impl Read) -> Result<String> {
+    let mut hasher = Sha256::new();
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        let read = reader.read(&mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
     }
-    String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .map(str::trim)
-        .find(|line| line.len() == 64 && line.bytes().all(|byte| byte.is_ascii_hexdigit()))
-        .map(str::to_ascii_lowercase)
-        .context("certutil returned an invalid SHA-256 digest")
+    Ok(format!("{:x}", hasher.finalize()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sha256_reader;
+
+    #[test]
+    fn calculates_sha256_without_external_commands() {
+        let digest = sha256_reader(&b"abc"[..]).unwrap();
+        assert_eq!(
+            digest,
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+    }
+
+    #[test]
+    fn calculates_the_empty_input_digest() {
+        let digest = sha256_reader(&b""[..]).unwrap();
+        assert_eq!(
+            digest,
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+    }
 }
