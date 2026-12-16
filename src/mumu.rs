@@ -40,11 +40,6 @@ fn find_cli() -> Result<PathBuf> {
 }
 
 #[cfg(windows)]
-fn run_cli(args: &[&str]) -> Result<()> {
-    run_cli_with_timeout(args, COMMAND_TIMEOUT)
-}
-
-#[cfg(windows)]
 fn run_cli_with_timeout(args: &[&str], timeout: Duration) -> Result<()> {
     let cli = find_cli()?;
     let output = command::run(&cli.to_string_lossy(), args, timeout)
