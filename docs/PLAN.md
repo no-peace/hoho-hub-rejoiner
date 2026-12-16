@@ -1,192 +1,99 @@
 # Engineering roadmap
 
-**Purpose:** Remaining work only. Implemented features are baseline, not tasks.  
-**Worker instructions:** `docs/WORKER-BRIEF.md`  
-**Product map:** `docs/PRODUCT-MAP.md`  
-**Verify against source before marking anything complete.**
+**Status date:** 2026-12-16  
+**Purpose:** Remaining work only. Implemented features are baseline, not pending tasks.  
+**Product map:** [README](../README.md) · [Architecture](ARCHITECTURE.md) · [Runtime modes](MODES.md)  
+**Working rule:** Verify source and tests before changing status.
 
 ## Product scope and constraints
 
-- Support **any** Roblox experience (no single-game hard-coding).
-- Runtimes: Android/Termux (primary, shipped), Windows ADB host mode (in progress; MuMu first, generic ADB phones/cloud phones also required), Android APK (separate product).
-- APK feature expansion is **out of scope** for the Windows/MuMu workstream unless a task explicitly includes it.
-- **No** anti-AFK, macros, synthetic taps/movement, or gameplay input in CLI/Windows.
-- **No** CI, GitHub Actions, or required PR workflow.
-- Process presence ≠ session health; launch acceptance ≠ join success. Never claim otherwise in UX or docs.
+- Support any Roblox experience; do not hard-code one game.
+- Android/Termux is the established local runtime.
+- Windows is the host controller for MuMu instances and explicit ADB devices.
+- The Android APK is a separate product. APK work is out of scope unless explicitly requested.
+- No CI, GitHub Actions, or required PR workflow.
+- No anti-AFK, macros, synthetic taps/movement, or gameplay input.
+- No credential harvesting, cookie extraction, session injection, CAPTCHA bypass, or automated 2FA.
+- Process presence is not session health; launch acceptance is not join success.
 
-## 1. Implemented baseline — not pending work
+## Implemented baseline
 
-### Rust / Termux CLI
-- Commands: setup, validate, config show/validate, status, paths, start (picker / --target / --all), stop, restart, test, logs, update, target add/list/remove/enable/disable, doctor, version.
-- Schema v1 config; multi-profile; Place ID / public URL / private link / access-code + Job ID; validation; secret redaction; legacy import where supported.
-- Process detection; hysteresis; package-scoped VIEW launch; launch verification; cooldown + exponential backoff; cold-start-only accounting.
-- Foreground monitor; Ctrl+C; authenticated Unix control socket; cross-session stop; status snapshots; logs; Discord webhooks (bounded, deduped).
-- Termux installer/uninstaller; Termux Rust toolchain; verified binary replace; optional managed aliases.
-- Unit tests for config, URLs, profile selection, process matching, launch accounting, retry timing, webhooks, SemVer.
+### Rust CLI / Android Termux
+- CLI, guided setup, profile picker, target management, configuration validation, status, doctor, logs, update check, and version commands.
+- Versioned JSON config and supported legacy import.
+- Public Place IDs/game URLs, private/share links, and access-code profiles.
+- Local Android package/process detection and package-scoped launch requests.
+- Launch verification, repeated absence checks, cooldowns, exponential backoff, and bounded failure handling.
+- Foreground monitoring, graceful shutdown, authenticated local control, status snapshots, and operational logs.
+- Optional Discord notifications with bounded delivery and duplicate suppression.
+- Termux installer/uninstaller and verified binary replacement.
 
-### Android APK (separate)
-- Accessibility disconnect phrases; reconnect click; deep-link fallback; optional root force-stop (off by default); Start/Stop monitoring.
-- Treat as independent product; do not dual-monitor the same package with the CLI.
+### Windows / MuMu / ADB
+- MuMu CLI discovery and typed inventory parsing with VM-to-endpoint identity.
+- MuMu list/start/stop and live endpoint inspection.
+- Windows Doctor checks for MuMu inventory, ADB state, assignments, and Roblox package presence.
+- Account-to-VM assignment UI and deterministic default assignment for unassigned accounts.
+- Duplicate VM assignment prevention and preservation of explicit ADB serial assignments.
+- Startup flow that waits for player/Android/ADB readiness within bounded deadlines.
+- ADB endpoint refresh/reconnect after transient transport failures.
+- Separate backend and monitor runtime per account; `start --all` requires distinct device assignments.
+- Authenticated Windows local monitor control and graceful stop.
+- Safe handling of ambiguous launch outcomes: a potentially accepted launch is not blindly repeated.
+- Windows Credential Manager set/status/remove commands for optional credentials. Retrieval is not connected to login recovery.
 
-### Windows / ADB single-device source implementation (verification pending)
-- `rejoiner mumu list|start|stop|endpoints`; endpoint extraction from MuMu's live inventory.
-- `rejoiner adb list|connect`; ADB discovery and endpoint connection.
-- Per-profile optional `adb_serial`; old schema-v1 profiles default to local mode.
-- `DeviceBackend`, `LocalBackend`, and `AdbBackend`; existing monitor state machine can run against one already-online ADB device.
-- Windows config and status-snapshot replacement use the shared `MoveFileExW(REPLACE_EXISTING | WRITE_THROUGH)` helper instead of relying on `fs::rename`.
-- **Not verified:** Windows build, cargo checks, one-device smoke test, or real MuMu inventory parser against a fresh local capture.
+### Separate Android APK
+- Accessibility-based best-effort disconnect phrase/reconnect control observation.
+- Optional root force-stop, disabled by default.
+- Independent APK lifecycle and version.
 
-## Sprint 1 implementation snapshot (2026-12-15)
+## Remaining work
 
-The first shared-device-backend implementation has been written to the Rust source:
+### Priority 0 — secret handling and login-state recovery
+- [ ] Harden in-memory credential retrieval before any consumer is added (redacted Debug, zeroization on drop, short-lived secret buffers).
+- [ ] Implement login-state classification independently of password entry: logged-in, logged-out, challenge required, loading, network error, unknown.
+- [ ] Use sanitized synthetic UI hierarchy fixtures; do not save raw UI dumps or screenshots containing personal data.
+- [ ] Fail closed on unknown state; never resume monitoring as authenticated without a positive signal.
+- [ ] Keep login user-controlled. No automatic password typing, CAPTCHA bypass, or 2FA automation.
 
-- `DeviceBackend` abstraction with local and ADB implementations.
-- Existing Termux `pm` / `pidof` / `ps` / `am` behavior remains in `platform.rs` and is wrapped by `LocalBackend`.
-- ADB backend uses a selected serial for every device operation, bounded command timeouts, package-scoped VIEW launch, and process detection.
-- Optional force-stop hook requests ADB root with a short timeout and verifies `uid=0`; it returns a safe skip when root is unavailable. The monitor does not currently call this hook.
-- ADB device listing, endpoint connection, profile serial assignment, and MuMu live-endpoint parsing commands are present.
-- The monitor accepts a backend and can run against a selected ADB profile on Windows; the Windows control channel / cross-session stop is still unsupported.
+### Priority 1 — Windows/MuMu verification
+- [ ] Run a clean Windows release build and all local Cargo gates after the next implementation batch.
+- [ ] Validate MuMu inventory parsing against fresh sanitized output from the installed MuMu version.
+- [ ] Test start/stop/readiness/reconnect on each selected VM without using guessed endpoints.
+- [ ] Test two different Roblox accounts on two different VMs before claiming account/session isolation.
+- [ ] Test device disappearance and recovery while monitoring; confirm no cross-device command leakage.
 
-**Verification status:** local Rust verification has not yet been run for this snapshot. Do not mark Sprint 1 complete until all four requested Cargo checks pass and the one-device smoke test succeeds.
+### Priority 2 — Termux regression
+- [ ] Re-run installation, setup, monitor, stop/restart, update, and uninstall flows on a real Termux device.
+- [ ] Verify package/process visibility and launch behavior on current Android versions.
+- [ ] Record battery/background constraints and root/no-root behavior accurately.
 
-## 2. Current Windows / ADB boundary (do not oversell)
+### Priority 3 — reliability and release
+- [ ] Add fake ADB/MuMu command fixtures for failure, timeout, endpoint-change, and cancellation scenarios where valuable.
+- [ ] Review Windows ACLs for configuration, logs, and runtime files.
+- [ ] Review configuration output and logs for accidental exposure of private links, access codes, Job IDs, and webhook URLs.
+- [ ] Verify installer upgrade/rollback and checksum handling for each published architecture.
+- [ ] Complete release gates in [RELEASING.md](RELEASING.md).
 
-| Implemented in source | Still missing or unverified |
-|---|---|
-| MuMu list/start/stop and live ADB endpoint extraction | Typed VM inventory and stable VM identity |
-| ADB list/connect and serial-scoped device operations | Automatic ADB reconnect after disconnect |
-| One selected serial saved on a game profile | Profile-to-MuMu-VM assignment |
-| Shared monitor with LocalBackend / AdbBackend | Multi-instance monitor and independent state |
-| Foreground Windows monitor for an already-running ADB device | Windows single-instance lock and cross-session stop |
-| Windows atomic config replacement helper | Windows build and config-save test |
-| Pure parser/config tests added | Cargo checks and real device smoke test |
+## Verification record at this snapshot
 
-The source no longer rejects every Windows `start`: an ADB-assigned profile can select `AdbBackend`. A profile without an ADB serial still requires local Termux. A successful ADB or MuMu CLI command is not proof of Android readiness or a successful Roblox server join.
+The most recent recorded local Windows check for the credential-vault implementation passed:
+- `cargo fmt --check`
+- `cargo check --locked`
+- `cargo test --locked` — 55 passed, 0 failed
+- `cargo clippy --locked -- -D warnings`
+- `git diff --check`
+- `git status --short --branch` — clean
+- `git rev-list --left-right --count HEAD...origin/main` — `0 0`
 
-## 3. Verified MuMu evidence (user device)
+This is a source/build/test record, not a claim that the current MuMu instances were online or that separate-account Roblox behavior was verified in this run. No CI was run.
 
-- MuMu 15 on Windows 11; VMs 0 and 1 observed.
-- Example ADB endpoints (not constants): `127.0.0.1:16384`, `127.0.0.1:16416`.
-- Scoped ADB worked; root/`id` observed at that time.
-- Same Roblox account on two VMs confounded isolation tests — **different-account test still required** before claiming isolation.
-- Copy Info Android properties are **not** unique instance IDs.
-- Always refresh live inventory after start/restart.
+## Non-goals and invariants
 
-Details: `DEVICE-TESTING-AND-MUMU-ADB.md`, `MUMU-WINDOWS-CONTROLLER.md`.
-
-## 4. Priority 0 — platform correctness
-
-- [ ] Split Android/Termux dispatch from Windows host-controller dispatch.
-- [ ] Mark each command cross-platform / android-only / windows-mumu-only; clear errors on mismatch.
-- [ ] Audit Windows paths, config write/replace, doctor, status, logging, update.
-- [x] Add a shared Windows-safe atomic replacement helper used by config writes and monitor status snapshots; Windows build/runtime verification is still pending.
-- [ ] Canonical Windows config/data/log/runtime paths.
-- [ ] Platform-aware doctor.
-- [ ] Preserve Termux Unix socket + permission semantics.
-
-**Exit:** Windows loads/saves config, reports platform-appropriate diagnostics, and uses AdbBackend only for an ADB-assigned profile; it must not fall through to Termux-only platform commands.
-
-## 5. Priority 1 — MuMu and ADB adapter
-
-- [ ] Discover mumu-cli and adb independently; overrides; actionable errors.
-- [ ] Upgrade endpoint extraction to typed VM inventory records; current parser extracts host:port only and has pure fixtures for key/value, table, and JSON forms.
-- [ ] Bound stdout/stderr; keep exit code and timeout separate.
-- [ ] Refresh ADB endpoints from live inventory; never hard-code ports.
-- [x] Every device-specific ADB operation uses `-s SERIAL`.
-- [ ] Readiness pipeline with deadlines.
-- [ ] Decide whether to expose an explicit ADB-root preference; current force-stop hook attempts root only if called, verifies `id`, and is not used by the monitor.
-- [ ] Keep ADB local; no LAN exposure.
-
-**Exit:** Identify and query each selected emulator after cold boot/restart.
-
-## 6. Priority 2 — Windows configuration and setup
-
-- [ ] Versioned Windows controller config + explicit migrations.
-- [ ] Profile data separate from emulator assignment (no secret duplication).
-- [ ] Setup wizard: instances + profiles + assignments + auto-start.
-- [ ] Validation for missing instances, duplicate maps, disabled profiles.
-- [ ] Commands: list / assign / unassign / inspect.
-- [ ] Redact secrets in all output.
-
-**Exit:** Safe profile↔VM mapping without hand-editing JSON.
-
-## 7. Priority 3 — automatic startup (`rejoiner start` on Windows)
-
-Flow: resolve assignment → inventory → optional VM launch → readiness → ADB serial → package check → scoped VIEW intent → process observe → monitor.
-
-- [ ] Orchestration state machine with cancel + deadlines.
-- [ ] Never launch Roblox before serial is validated.
-- [ ] Distinct stages: VM ready / ADB up / booted / intent accepted / process seen.
-- [ ] No duplicate launch if process already present.
-- [ ] One instance first; no cross-serial mistakes.
-- [ ] Preserve Termux start / --target / --all behavior.
-
-**Exit:** `rejoiner start --target PROFILE` cold-starts assigned MuMu and monitors one instance.
-
-## 8. Priority 4 — multi-instance monitor
-
-- [ ] Independent state machines per instance.
-- [ ] All Android ops scoped by serial.
-- [ ] Per-instance and global stop; leave MuMu running by default.
-- [ ] Survive ADB disconnect, port change, sleep/resume with bounded retries.
-- [ ] Windows-native lock + local authenticated control channel.
-- [ ] Atomic status; per-instance logs; secret redaction.
-
-**Exit:** ≥2 instances concurrent with no cross-talk.
-
-## 9. Priority 5 — shared infrastructure
-
-- [ ] Bounded command capture + timeout + process-tree kill on Windows and Unix.
-- [x] Use atomic replacement for config writes and monitor status snapshots in source; Windows runtime verification is pending.
-- [ ] Restrictive permissions for Windows user data where supported.
-- [ ] Log rotation; corrupt snapshot handling.
-- [ ] Schema migration discipline before Windows fields.
-- [ ] Webhook limits/observability without leaking URLs.
-- [ ] Update-check edge cases (malformed release, rate limit).
-- [ ] Cancellation propagation.
-
-## 10. Priority 6 — tests and manual verification
-
-No CI. Local + device only.
-
-- [ ] MuMu parse fixtures from real sanitized output.
-- [ ] Fake mumu/adb binaries for orchestration tests.
-- [ ] Windows path/config/lock/timeout tests.
-- [ ] Keep existing Rust tests green.
-- [ ] Manual Termux install/start/stop/update/uninstall.
-- [ ] One-instance Windows auto-start before multi-instance.
-- [ ] Two-instance isolation with **different** Roblox accounts.
-- [ ] ADB endpoint refresh after MuMu + adb server restart.
-
-## 11. Priority 7 — documentation and release
-
-- [ ] README matches real platform support only.
-- [ ] Separate Termux vs Windows install docs when Windows start ships.
-- [ ] Update MUMU-WINDOWS-CONTROLLER, CONFIGURATION, TROUBLESHOOTING, DEVELOPMENT as behavior lands.
-- [ ] Changelog/version when behavior warrants.
-- [ ] Never claim multi-instance isolation before different-account proof.
-
-## 12. Non-goals and invariants
-
-- No APK rewrite in this workstream by default.
-- No anti-AFK / macros / synthetic input in CLI/Windows.
+- No APK rewrite in the Windows/login-recovery workstream.
 - No game-specific logic.
-- No hard-coded ADB ports or VM-index→port formulas.
+- No hard-coded ADB ports or VM-index-to-port formulas.
 - No unauthenticated LAN ADB.
-- No automatic MuMu shutdown on monitor stop unless explicit.
-- No CI/Actions.
-- Never log private links, access codes, webhooks.
-
-## 13. Technical references
-
-- MuMu developer / ADB: https://www.mumuplayer.com/help/win/developers-essentials-manual.html
-- Android ADB multi-device: https://developer.android.com/tools/adb
-- Project notes: `MUMU-WINDOWS-CONTROLLER.md`, `DEVICE-TESTING-AND-MUMU-ADB.md`
-
-## Working rules
-
-1. Small verified stages.  
-2. Read current source before coding.  
-3. Docs update with behavior.  
-4. “Written” ≠ “done” — need local build + relevant tests.  
-5. Prefer clear failure over silent wrong action.
+- No automatic MuMu shutdown when the monitor stops unless explicitly requested.
+- No gameplay macros, anti-AFK, synthetic input, or security-control bypass.
+- No CI/GitHub Actions.
+- Never log passwords, private links, access codes, session tokens, or webhook URLs.
