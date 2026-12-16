@@ -128,7 +128,9 @@ pub fn set(account: &str, username: &str, password: Zeroizing<String>) -> Result
     // Clear the original UTF-8 buffer as soon as its UTF-16 representation exists.
     password.as_mut().zeroize();
 
-    let blob_size = password_wide.len().saturating_mul(std::mem::size_of::<u16>());
+    let blob_size = password_wide
+.        len()
+.        .saturating_mul(std::mem::size_of::<u16>());
     if blob_size == 0 || blob_size > MAX_CREDENTIAL_BLOB {
         bail!("Password length is not supported by Windows Credential Manager.");
     }
