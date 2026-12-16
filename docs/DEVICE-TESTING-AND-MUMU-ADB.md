@@ -841,3 +841,23 @@ For the first live probe, require the user to have already started the VM and op
 ### Read-only availability check after implementation (2026-12-17)
 
 After local verification, Rejoiner's read-only `mumu list` and `adb list` commands were run. MuMu reported VM 0 and VM 1 both stopped, with no ADB endpoints reported; ADB reported no connected devices. Therefore the PID-scoped probe was **not** run. No VM lifecycle command was issued. The VM state was left unchanged.
+
+### PID parser hardening and regression verification (2026-12-17)
+
+A source review found that the diagnostic selected the first whitespace token containing only digits, which would also accept PID `0`. The parser now accepts only positive values that fit Android's numeric PID representation. The post-read identity check also treats a failed `pidof` command as inconclusive rather than relying only on its output.
+
+Regression coverage includes a single PID, multiple PIDs (first PID selected), surrounding whitespace/newline, zero followed by a valid PID, non-numeric output, and empty output. The first local test run exposed an incorrectly escaped newline in the new test fixture; the fixture was corrected and the full verification was repeated.
+
+**Verified locally on Windows after the correction:**
+- `cargo fmt --check`
+- `cargo check --locked`
+- `cargo test --locked` — **87 passed, 0 failed**
+- `cargo clippy --locked -- -D warnings`
+- `git diff --check`
+- `git status --short --branch` — clean `main`, synchronized with `origin/main` (0 ahead / 0 behind)
+
+No CI or GitHub Actions were run. No MuMu VM was started, stopped, or restarted. The runtime logcat probe remains unverified because both instances were stopped during the read-only availability check.
+
+### Same-account session collision remains an unresolved runtime constraint
+
+The existing two-instance experiment showed that concurrently using the **same Roblox account** in VM 0 and VM 1 can produce Roblox error 276 and disconnect the earlier session. Rejoiner currently guarantees distinct device assignments for enabled Windows accounts, but it does **not** independently verify which Roblox username is signed in on each Android instance. Separate Rejoiner profile names and separate MuMu VMs are not proof of separate Roblox identities. Until account-identity verification is implemented and validated, users must ensure each concurrently monitored instance is signed into a different Roblox account. Do not describe multi-instance monitoring as same-account-safe.
