@@ -306,19 +306,33 @@ pub(super) fn manage_login_status(paths: &AppPaths, command: LoginCommands) -> R
                 "Unknown (Roblox is not confirmed foreground)"
             } else {
                 match state {
-                    login_state::LoginState::ExperienceDisconnected => "Disconnected (explicit Roblox disconnect UI)",
+                    login_state::LoginState::ExperienceDisconnected => {
+                        "Disconnected (explicit Roblox disconnect UI)"
+                    }
                     login_state::LoginState::LoggedOut => "Not in experience (login required)",
-                    login_state::LoginState::ChallengeRequired => "Blocked by verification challenge",
+                    login_state::LoginState::ChallengeRequired => {
+                        "Blocked by verification challenge"
+                    }
                     login_state::LoginState::NetworkError => "Network error UI detected",
                     login_state::LoginState::Loading => "Loading UI detected",
-                    login_state::LoginState::LikelyLoggedIn => "Unknown (authenticated UI; experience not proven)",
-                    login_state::LoginState::Unknown => "Unknown (no reliable experience indicator)",
+                    login_state::LoginState::LikelyLoggedIn => {
+                        "Unknown (authenticated UI; experience not proven)"
+                    }
+                    login_state::LoginState::Unknown => {
+                        "Unknown (no reliable experience indicator)"
+                    }
                 }
             };
             println!("Account         : {}", target.name);
             println!("Device          : {}", backend.name());
-            println!("Process         : {}", if process_running { "running" } else { "absent" });
-            println!("Foreground      : {}", foreground.as_deref().unwrap_or("Unknown"));
+            println!(
+                "Process         : {}",
+                if process_running { "running" } else { "absent" }
+            );
+            println!(
+                "Foreground      : {}",
+                foreground.as_deref().unwrap_or("Unknown")
+            );
             println!("Screen state    : {}", state.label());
             println!("Experience state: {experience_state}");
             if capture_skipped {
