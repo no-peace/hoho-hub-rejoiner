@@ -230,25 +230,40 @@ pub fn run(
             if let Some(receiver) = runtime.session_probe.take() {
                 match receiver.try_recv() {
                     Ok(Ok(observation)) => {
-                        runtime.state.experience = observation.label().to_owned();
-                        runtime.session_probe_started_at = None;
-                        runtime.last_session_observation = Some(observation);
-                        runtime.last_session_observation_at = Some(now);
-                        match observation {
-                            crate::login_state::LoginState::ExperienceActive => {
-                                runtime.session_disconnect_checks = 0;
-                                runtime.session_recovery_until = None;
+                        if session_probe_timed_out(runtime.session_probe_started_at, now) {
+                            // A late result must not revive an expired observation.
+                            runtime.state.experience = "unknown (visual probe timed out)".into();
+                            runtime.last_session_observation = None;
+                            runtime.last_session_observation_at = None;
+                            runtime.session_disconnect_checks = 0;
+                        } else {
+                            runtime.state.experience = observation.label().to_owned();
+                            runtime.last_session_observation = Some(observation);
+                            runtime.last_session_observation_at = Some(now);
+                            match observation {
+                                crate::login_state::LoginState::ExperienceActive => {
+                                    runtime.session_disconnect_checks = 0;
+                                    runtime.session_recovery_until = None;
+                                }
+                                crate::login_state::LoginState::ExperienceDisconnected
+                                | crate::login_state::LoginState::NetworkError => {
+                                    runtime.session_disconnect_checks =
+                                        runtime.session_disconnect_checks.saturating_add(1);
+                                }
+                                _ => runtime.session_disconnect_checks = 0,
                             }
-                            crate::login_state::LoginState::ExperienceDisconnected
-                            | crate::login_state::LoginState::NetworkError => {
-                                runtime.session_disconnect_checks =
-                                    runtime.session_disconnect_checks.saturating_add(1);
-                            }
-                            _ => runtime.session_disconnect_checks = 0,
                         }
+                        runtime.session_probe_started_at = None;
                     }
                     Ok(Err(_)) => {
-                        runtime.state.experience = "unknown (visual probe unavailable)".into();
+                        runtime.state.experience = if session_probe_timed_out(
+                            runtime.session_probe_started_at,
+                            now,
+                        ) {
+                            "unknown (visual probe timed out)".into()
+                        } else {
+                            "unknown (visual probe unavailable)".into()
+                        };
                         runtime.session_probe_started_at = None;
                         runtime.last_session_observation = None;
                         runtime.last_session_observation_at = None;
@@ -257,16 +272,23 @@ pub fn run(
                     Err(TryRecvError::Empty) => {
                         if session_probe_timed_out(runtime.session_probe_started_at, now) {
                             runtime.state.experience = "unknown (visual probe timed out)".into();
-                            runtime.session_probe_started_at = None;
                             runtime.last_session_observation = None;
                             runtime.last_session_observation_at = None;
                             runtime.session_disconnect_checks = 0;
-                        } else {
-                            runtime.session_probe = Some(receiver);
                         }
+                        // Keep the receiver while the worker is still running. This
+                        // bounds each target to one probe thread, even if ADB hangs.
+                        runtime.session_probe = Some(receiver);
                     }
                     Err(TryRecvError::Disconnected) => {
-                        runtime.state.experience = "unknown (visual probe stopped)".into();
+                        runtime.state.experience = if session_probe_timed_out(
+                            runtime.session_probe_started_at,
+                            now,
+                        ) {
+                            "unknown (visual probe timed out)".into()
+                        } else {
+                            "unknown (visual probe stopped)".into()
+                        };
                         runtime.session_probe_started_at = None;
                         runtime.last_session_observation = None;
                         runtime.last_session_observation_at = None;
@@ -440,9 +462,11 @@ pub fn run(
                         runtime.last_session_observation_at = None;
                         runtime.session_disconnect_checks = 0;
                     }
-                    if runtime.session_probe.is_none()
-                        && session_probe_due(runtime.last_session_probe, now)
-                    {
+                    if session_probe_can_start(
+                        runtime.session_probe.is_some(),
+                        runtime.last_session_probe,
+                        now,
+                    ) {
                         let (sender, receiver) = mpsc::channel();
                         let backend = Arc::clone(&runtime.backend);
                         let package = runtime.target.package.clone();
@@ -787,6 +811,11 @@ fn session_probe_due(last_probe: Option<Instant>, now: Instant) -> bool {
     })
 }
 
+#[cfg(windows)]
+fn session_probe_can_start(in_flight: bool, last_probe: Option<Instant>, now: Instant) -> bool {
+    !in_flight && session_probe_due(last_probe, now)
+}
+
 fn should_write_snapshot(last_written: Instant, now: Instant, status_changed: bool) -> bool {
     status_changed || now.saturating_duration_since(last_written) >= STATUS_SNAPSHOT_INTERVAL
 }
@@ -1008,6 +1037,22 @@ mod tests {
             now + SESSION_PROBE_INTERVAL - Duration::from_secs(1)
         ));
         assert!(session_probe_due(Some(now), now + SESSION_PROBE_INTERVAL));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn timed_out_probe_worker_blocks_replacement_until_it_finishes() {
+        let now = Instant::now();
+        assert!(!super::session_probe_can_start(
+            true,
+            Some(now),
+            now + SESSION_PROBE_TIMEOUT * 4
+        ));
+        assert!(super::session_probe_can_start(
+            false,
+            Some(now),
+            now + SESSION_PROBE_INTERVAL
+        ));
     }
 
     #[test]
