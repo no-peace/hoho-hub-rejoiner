@@ -218,15 +218,26 @@ pub fn classify(xml: &str) -> Result<LoginState> {
 
     let sign_in_markers = ["sign in", "log in", "login"];
     let sign_in_ids = ["login", "sign_in", "signin"];
-    let sign_in_control = nodes.iter().any(|node| {
-        node.is_button()
-            && (node.has_label(&sign_in_markers) || contains_any(&node.resource_id, &sign_in_ids))
+    let login_form = nodes.iter().any(|button| {
+        if !button.is_button()
+            || !(button.has_label(&sign_in_markers)
+                || contains_any(&button.resource_id, &sign_in_ids))
+        {
+            return false;
+        }
+
+        let related_fields = nodes
+            .iter()
+            .filter(|field| field.parent == button.parent && field.is_edit_text());
+        let mut field_count = 0;
+        let mut has_password = false;
+        for field in related_fields {
+            field_count += 1;
+            has_password |= field.has_password_evidence();
+        }
+        field_count >= 2 && has_password
     });
-    let password_control = nodes
-        .iter()
-        .any(|node| node.is_edit_text() && node.has_password_evidence());
-    let edit_text_count = nodes.iter().filter(|node| node.is_edit_text()).count();
-    if sign_in_control && password_control && edit_text_count >= 2 {
+    if login_form {
         return Ok(LoginState::LoggedOut);
     }
 
@@ -280,6 +291,14 @@ mod tests {
     fn ignores_login_words_outside_a_login_control() {
         let xml = hierarchy(
             r#"<node class="android.widget.TextView" text="My login guide"/><node class="android.widget.EditText" password="true"/><node class="android.widget.EditText" text="Bio"/>"#,
+        );
+        assert_eq!(classify(&xml).unwrap(), LoginState::Unknown);
+    }
+
+    #[test]
+    fn does_not_combine_login_button_and_password_fields_from_separate_containers() {
+        let xml = hierarchy(
+            r#"<node class="android.view.ViewGroup"><node class="android.widget.EditText" text="Username"/><node class="android.widget.EditText" password="true"/></node><node class="android.view.ViewGroup"><node class="android.widget.Button" text="Log In" clickable="true"/></node>"#,
         );
         assert_eq!(classify(&xml).unwrap(), LoginState::Unknown);
     }
