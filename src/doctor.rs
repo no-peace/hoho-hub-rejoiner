@@ -45,7 +45,7 @@ struct Report {
 pub fn run(paths: &AppPaths, check_root: bool) -> Result<()> {
     #[cfg(windows)]
     {
-        return run_windows(paths, check_root);
+        run_windows(paths, check_root)
     }
     #[cfg(not(windows))]
     {
