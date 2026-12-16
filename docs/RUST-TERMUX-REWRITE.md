@@ -1,5 +1,7 @@
 # Hoho Rejoiner — Product and Engineering Specification
 
+> **Document status — historical baseline specification (2026-12-16):** This document records the original Android/Termux Rust rewrite requirements. It is not the current cross-platform implementation specification and some Windows/credential features were added later. For current behavior, use [Architecture](ARCHITECTURE.md), [Runtime modes](MODES.md), [PLAN](PLAN.md), and [README](../README.md). Where this document conflicts with those current references or source code, this document is superseded.
+
 **Status:** Active implementation specification  
 **Scope:** Android/Termux runtime specification. Windows currently has only a preliminary MuMu management-command scaffold; the Windows Roblox controller is specified separately in MUMU-WINDOWS-CONTROLLER.md.  
 **Command:** `rejoiner`  
