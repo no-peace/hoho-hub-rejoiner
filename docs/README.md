@@ -22,6 +22,7 @@ A historical audit or plan snapshot is not proof that a feature is still missing
 - [Runtime modes and platform support](MODES.md)
 - [Troubleshooting](TROUBLESHOOTING.md)
 - [MuMu Windows controller](MUMU-WINDOWS-CONTROLLER.md)
+- [MuMu tooling research and UI inspection findings](MUMU-TOOLING-RESEARCH.md)
 - [Roblox session and credential boundaries](ROBLOX-SESSION-RESEARCH.md)
 
 ## Engineering documentation
