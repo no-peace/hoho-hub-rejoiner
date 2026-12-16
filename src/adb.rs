@@ -505,4 +505,3 @@ mod tests {
         assert!(validate_serial("phone-01").is_ok());
     }
 }
-
