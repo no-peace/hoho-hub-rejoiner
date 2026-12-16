@@ -713,3 +713,8 @@ A controlled VM 0 test found that the first-match foreground parser could report
 
 
 The foreground parser correction and real-device command run passed local verification: `cargo fmt --check`, `cargo check --locked`, `cargo test --locked` (82 passed, 0 failed), `cargo clippy --locked -- -D warnings`, and `git diff --check`. Local branch was synchronized with `origin/main` (0 0). No CI was run.
+
+
+## 2026-12-17: Roblox UIAutomator hierarchy control and sanitized structure
+
+The MuMu Android 15 UIAutomator process exited with code 139 for both Android Settings and Roblox, but produced valid XML files in both cases. The Settings control hierarchy contained 22 nodes. The Roblox hierarchy root was `com.roblox.client` / `android.widget.FrameLayout` and contained six nodes: two `ScrollView`, two `TextView`, one `Button`, and the root container. Three nodes had non-empty text, none had password evidence, and one was clickable. Resource IDs were limited to generic alert title/message/button-panel/scroll-view identifiers. In-memory marker checks found no login, challenge, network/error, sign-out, authenticated-navigation, or loading markers; text values and raw XML were not printed or retained. `rejoiner login status "Main Account"` returned `Unknown`, correctly avoiding a guess. An earlier transient attempt returned `null root node returned by UiTestAutomationBridge`, while later attempts produced valid XML. This validates the code's file-based output check despite exit 139, but not any real login-state classification. VM 0 was stopped through Rejoiner after the test; VM 0 and VM 1 were confirmed stopped. ADB retained an `offline` transport row for VM 0.
