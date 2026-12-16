@@ -1,6 +1,6 @@
 # Windows / MuMuPlayer controller
 
-**Status date:** 2026-12-16  
+**Status date:** 2026-12-16
 **Implementation status:** MuMu lifecycle management, VM assignment, ADB readiness/reconnect, and independent per-account monitor runtimes are implemented in the Rust source. Local Windows Rust verification has passed. Live Roblox session isolation across different accounts still requires dedicated verification.
 
 ## Responsibilities
