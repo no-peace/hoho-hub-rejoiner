@@ -1,11 +1,16 @@
+#[cfg(not(windows))]
 use crate::command;
-use crate::{paths::AppPaths, platform, ui};
+use crate::{paths::AppPaths, ui};
+#[cfg(not(windows))]
+use crate::platform;
 use anyhow::{Context, Result};
 use serde::Serialize;
 use std::{
     env, fs,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{SystemTime, UNIX_EPOCH},
 };
+#[cfg(not(windows))]
+use std::time::Duration;
 
 #[derive(Serialize)]
 struct Check {
@@ -501,9 +506,11 @@ fn run_windows(paths: &AppPaths, check_root: bool) -> Result<()> {
     Ok(())
 }
 
+#[cfg(not(windows))]
 fn getprop(key: &str) -> String {
     command_output("getprop", &[key], Duration::from_secs(2)).unwrap_or_else(|| "unknown".into())
 }
+#[cfg(not(windows))]
 fn command_output(program: &str, args: &[&str], timeout: Duration) -> Option<String> {
     let output = command::run(program, args, timeout).ok()?;
     if !output.success() {
@@ -512,11 +519,13 @@ fn command_output(program: &str, args: &[&str], timeout: Duration) -> Option<Str
     let text = output.stdout.trim().to_owned();
     (!text.is_empty()).then_some(text)
 }
+#[cfg(not(windows))]
 fn find_on_path(program: &str) -> bool {
     env::var_os("PATH")
         .map(|paths| env::split_paths(&paths).any(|directory| directory.join(program).is_file()))
         .unwrap_or(false)
 }
+#[cfg(not(windows))]
 fn free_storage_mb() -> Option<u64> {
     let home = env::var("HOME").ok()?;
     let output = command_output("df", &["-Pk", &home], Duration::from_secs(4))?;
