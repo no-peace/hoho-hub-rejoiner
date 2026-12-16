@@ -33,14 +33,14 @@ impl AppPaths {
         let (default_config, default_data, default_state, default_runtime) = {
             let roaming = env::var_os("APPDATA")
                 .map(PathBuf::from)
-                .unwrap_or_else(|| home.join("AppData/Roaming"));
+                .unwrap_or_else(|| home.join("AppData").join("Roaming"));
             let local = env::var_os("LOCALAPPDATA")
                 .map(PathBuf::from)
-                .unwrap_or_else(|| home.join("AppData/Local"));
+                .unwrap_or_else(|| home.join("AppData").join("Local"));
             (
                 roaming,
                 local.join("HohoRejoiner"),
-                local.join("HohoRejoiner/State"),
+                local.join("HohoRejoiner").join("State"),
                 env::var_os("TEMP")
                     .map(PathBuf::from)
                     .unwrap_or_else(|| local.join("Temp")),
@@ -71,8 +71,8 @@ impl AppPaths {
             config_file: config_dir.join("config.json"),
             config_dir,
             data_dir: data_home.join("hoho-rejoiner"),
-            log_dir: state_home.join("hoho-rejoiner/logs"),
-            report_dir: state_home.join("hoho-rejoiner/reports"),
+            log_dir: state_home.join("hoho-rejoiner").join("logs"),
+            report_dir: state_home.join("hoho-rejoiner").join("reports"),
             runtime_dir: runtime_home.join("hoho-rejoiner"),
         })
     }
