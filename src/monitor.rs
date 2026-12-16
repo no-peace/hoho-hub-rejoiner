@@ -929,7 +929,7 @@ mod tests {
         should_write_snapshot, MIN_HEALTHY_SESSION,
     };
     #[cfg(windows)]
-    use super::{session_probe_due, SESSION_PROBE_INTERVAL};
+    use super::{session_probe_due, SESSION_PROBE_INTERVAL, SESSION_PROBE_TIMEOUT};
     use crate::config::GlobalConfig;
     use std::time::{Duration, Instant};
 
