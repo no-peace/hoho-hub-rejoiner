@@ -27,6 +27,7 @@ The Rust CLI follows Semantic Versioning. The 0.x series is under active develop
 - Replaced brittle `sed`-based JSON extraction in the Termux installer with a strict flat `stable.env` parser; a Rust test checks it against the JSON manifest.
 - Added shared `DeviceBackend` architecture with local Android and serial-scoped ADB implementations.
 - Added Windows MuMu CLI discovery and VM list/start/stop commands.
+- Added a subprocess runner with independent stdout/stderr byte limits, explicit truncation metadata, and continuous pipe draining for bounded commands.
 - Added live MuMu inventory parsing that retains VM-to-ADB-endpoint identity without deriving ports from VM indexes.
 - Added Windows account-to-MuMu assignment, deterministic default allocation for unassigned accounts, duplicate assignment prevention, and account management UI.
 - Added Windows startup readiness checks, ADB endpoint refresh/reconnect after transient failures, and separate device backends/monitor runtimes for assigned accounts.
@@ -42,6 +43,8 @@ The Rust CLI follows Semantic Versioning. The 0.x series is under active develop
 - Reviewed third-party MuMu wrappers/MCP tooling and documented why the existing Rust MuMu CLI + ADB integration remains the selected runtime. Recorded a live Android 15 UIAutomator experiment; no additional emulator runtime was introduced.
 - Scoped the pinned `quick-xml` parser to Windows builds only. Login UI inspection remains separate from the monitor and does not use stored credentials.
 - Windows monitor recovery now distinguishes temporary device/ADB errors from Roblox process absence and applies bounded cooldown/reconnect handling.
+- MuMu startup now allows up to five minutes for slow Android boots, retries transient inventory-query failures, and continues readiness polling after an ambiguous launch-CLI timeout instead of treating it as a definite startup failure. Startup timeout does not issue a VM shutdown.
+- Added bounded stdout/stderr capture for the MuMu launch request; PID-scoped logcat remains unimplemented.
 - Launch requests with uncertain outcomes are not automatically repeated.
 - Windows `start --all` validates distinct device assignments and monitors each assigned device independently.
 - The Termux installer now validates the stable manifest schema/channel, honors `enabled: false`, and restores the previous executable when an installation attempt exits before commit.
@@ -61,7 +64,7 @@ The Rust CLI follows Semantic Versioning. The 0.x series is under active develop
 - Redacted private-server URLs, access codes, and Job IDs from the profile picker, `target list`, and `config show` output; added a regression test for destination-summary redaction.
 
 ### Verification
-- Latest local Windows verification after the multi-display foreground parser correction and generic-alert regression test: `cargo fmt --check`, `cargo check --locked`, `cargo test --locked` (83 passed), `cargo clippy --locked -- -D warnings`, and `git diff --check` passed. Both installer shell scripts also passed syntax validation in the preceding installer verification. The controlled MuMu test was then cleaned up: VM 0 and VM 1 are stopped; ADB retains an `offline` transport row for the stopped VM.
+- Latest local Windows verification after bounded subprocess capture and MuMu startup-wait hardening: `cargo fmt --check`, `cargo check --locked`, `cargo test --locked` (86 passed), `cargo clippy --locked -- -D warnings`, and `git diff --check` passed. The local branch was clean and synchronized with `origin/main` (0 0). No MuMu instance was started during this code-only verification. Both installer shell scripts also passed syntax validation in the preceding installer verification. The controlled MuMu test was then cleaned up: VM 0 and VM 1 are stopped; ADB retains an `offline` transport row for the stopped VM.
 - The Termux installer manifest parser and disabled-channel guard were reviewed against the current `enabled: false` manifest; no live release download or installation was attempted.
 - The monitor snapshot test verifies immediate writes on visible status changes and a five-second heartbeat when unchanged.
 - Previous live command smoke test on MuMu VM 0 returned `Unknown` for the observed screen and VM 0 was stopped afterward; both VMs were confirmed stopped. This did not validate a known Roblox login screen.
