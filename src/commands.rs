@@ -303,10 +303,7 @@ pub(super) fn manage_login_status(paths: &AppPaths, command: LoginCommands) -> R
             };
             println!("Account  : {}", target.name);
             println!("Device   : {}", backend.name());
-            println!(
-                "Foreground: {}",
-                foreground.as_deref().unwrap_or("Unknown")
-            );
+            println!("Foreground: {}", foreground.as_deref().unwrap_or("Unknown"));
             println!("Login UI : {}", state.label());
             if capture_skipped {
                 ui::warning(
