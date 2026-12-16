@@ -188,7 +188,8 @@ mod tests {
                 "-NoProfile".to_owned(),
                 "-NonInteractive".to_owned(),
                 "-Command".to_owned(),
-                "[Console]::Out.Write(('o' * 100000)); [Console]::Error.Write(('e' * 100000))".to_owned(),
+                "[Console]::Out.Write(('o' * 100000)); [Console]::Error.Write(('e' * 100000))"
+                    .to_owned(),
             ],
         );
         #[cfg(not(windows))]
