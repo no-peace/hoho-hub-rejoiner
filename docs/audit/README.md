@@ -11,7 +11,7 @@ This folder preserves dated source reviews and technical research.
 
 ## Archive conventions
 
-These reports are historical source-level reviews. Their findings describe the exact snapshots they inspected and may have been superseded by later implementation work. Consult the current [engineering plan](../PLAN.md) and [implementation specification](../RUST-TERMUX-REWRITE.md) for present behavior.
+These reports are historical source-level reviews. Their findings describe the exact snapshots they inspected and may have been superseded by later implementation work. Consult the current [engineering plan](../PLAN.md), [architecture](../ARCHITECTURE.md), and [runtime modes](../MODES.md) for present behavior. The rewrite plan is retained for historical context only.
 
 Do not interpret a source review as evidence of successful runtime behavior. Physical Android and Termux verification must be recorded separately.
 
