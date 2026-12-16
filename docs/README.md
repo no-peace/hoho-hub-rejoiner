@@ -37,7 +37,7 @@ A historical audit or plan snapshot is not proof that a feature is still missing
 - [Versioning policy](VERSIONING.md)
 - [Release build and publishing procedure](RELEASING.md)
 - [Engineering roadmap](PLAN.md)
-- [Product specification](RUST-TERMUX-REWRITE.md)
+- [Historical Android/Termux rewrite baseline](RUST-TERMUX-REWRITE.md) — retained for context; not the current product specification or work tracker.
 - [Device testing record](DEVICE-TESTING-AND-MUMU-ADB.md)
 - [Audit overview](AUDIT.md)
 
