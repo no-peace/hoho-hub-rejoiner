@@ -402,6 +402,25 @@ mod tests {
     use super::sha256_reader;
 
     #[test]
+    fn stable_env_and_json_manifests_remain_in_sync() {
+        let json: super::UpdateManifest =
+            serde_json::from_str(include_str!("../updates/stable.json")).unwrap();
+        let mut values = std::collections::BTreeMap::new();
+        for line in include_str!("../updates/stable.env").lines() {
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let (key, value) = line.split_once('=').unwrap();
+            assert!(values.insert(key, value).is_none(), "duplicate field: {key}");
+        }
+        assert_eq!(values.get("schema_version"), Some(&json.schema_version.to_string().as_str()));
+        assert_eq!(values.get("enabled"), Some(&json.enabled.to_string().as_str()));
+        assert_eq!(values.get("channel"), Some(&json.channel.as_str()));
+        assert_eq!(values.get("version"), Some(&json.version.as_str()));
+        assert_eq!(values.get("tag"), Some(&json.tag.as_str()));
+    }
+
+    #[test]
     fn calculates_sha256_without_external_commands() {
         let digest = sha256_reader(&b"abc"[..]).unwrap();
         assert_eq!(
