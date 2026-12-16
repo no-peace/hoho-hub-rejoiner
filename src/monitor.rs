@@ -177,6 +177,7 @@ pub fn run(
         .unwrap_or_default()
         .as_secs();
     let mut last_status = Instant::now();
+    let mut last_snapshot = Instant::now();
     let mut last_dashboard = String::new();
     while running.load(Ordering::SeqCst) {
         let now = Instant::now();
@@ -415,17 +416,21 @@ pub fn run(
 
         if last_status.elapsed() >= Duration::from_secs(1) {
             let dashboard = status_text(&targets);
-            if dashboard != last_dashboard {
+            let status_changed = dashboard != last_dashboard;
+            if status_changed {
                 render_status(&dashboard);
                 last_dashboard = dashboard;
             }
-            write_snapshot(
-                &paths.data_dir.join("status.json"),
-                &targets,
-                true,
-                started_unix,
-                started_at.elapsed().as_secs(),
-            )?;
+            if should_write_snapshot(last_snapshot, Instant::now(), status_changed) {
+                write_snapshot(
+                    &paths.data_dir.join("status.json"),
+                    &targets,
+                    true,
+                    started_unix,
+                    started_at.elapsed().as_secs(),
+                )?;
+                last_snapshot = Instant::now();
+            }
             last_status = Instant::now();
         }
         let interval = if targets.iter().any(|item| item.state.state == "suspect") {
@@ -507,6 +512,12 @@ fn retry_delay(config: &GlobalConfig, failures: u32) -> Duration {
             .max(1.0)
             .round() as u64,
     )
+}
+
+const STATUS_SNAPSHOT_INTERVAL: Duration = Duration::from_secs(5);
+
+fn should_write_snapshot(last_written: Instant, now: Instant, status_changed: bool) -> bool {
+    status_changed || now.saturating_duration_since(last_written) >= STATUS_SNAPSHOT_INTERVAL
 }
 
 fn record_device_error(
@@ -616,9 +627,11 @@ fn write_snapshot(
 
 #[cfg(test)]
 mod tests {
-    use super::{counted_launch_total, required_absence_checks, retry_delay};
+    use super::{
+        counted_launch_total, required_absence_checks, retry_delay, should_write_snapshot,
+    };
     use crate::config::GlobalConfig;
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     #[test]
     fn accepted_cold_launch_increments_counter() {
@@ -664,5 +677,25 @@ mod tests {
         assert_eq!(retry_delay(&config, 1), Duration::from_secs(10));
         assert_eq!(retry_delay(&config, 2), Duration::from_secs(20));
         assert_eq!(retry_delay(&config, 3), Duration::from_secs(25));
+    }
+
+    #[test]
+    fn status_snapshot_is_written_on_change_or_five_second_heartbeat() {
+        let last_written = Instant::now();
+        assert!(!should_write_snapshot(
+            last_written,
+            last_written + Duration::from_secs(4),
+            false
+        ));
+        assert!(should_write_snapshot(
+            last_written,
+            last_written + Duration::from_secs(5),
+            false
+        ));
+        assert!(should_write_snapshot(
+            last_written,
+            last_written + Duration::from_secs(1),
+            true
+        ));
     }
 }
