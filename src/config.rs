@@ -1138,10 +1138,18 @@ fn manage_accounts_menu(paths: &AppPaths) -> Result<()> {
                     let endpoint = instance.adb_endpoint();
                     let adb_state = endpoint
                         .as_deref()
-                        .and_then(|endpoint| adb_devices.iter().find(|device| device.serial == endpoint))
+                        .and_then(|endpoint| {
+                            adb_devices.iter().find(|device| device.serial == endpoint)
+                        })
                         .map(|device| device.state.as_str())
-                        .unwrap_or(if endpoint.is_some() { "not connected" } else { "not reported" });
-                    let assigned_to = updated.targets.iter()
+                        .unwrap_or(if endpoint.is_some() {
+                            "not connected"
+                        } else {
+                            "not reported"
+                        });
+                    let assigned_to = updated
+                        .targets
+                        .iter()
                         .find(|account| account.mumu_vm_index == Some(instance.vm_index))
                         .map(|account| account.name.as_str())
                         .unwrap_or("unassigned");
@@ -1150,8 +1158,16 @@ fn manage_accounts_menu(paths: &AppPaths) -> Result<()> {
                         index + 1,
                         instance.vm_index,
                         instance.name,
-                        if instance.player_started { "running" } else { "stopped" },
-                        if instance.android_started { "ready" } else { "stopped" },
+                        if instance.player_started {
+                            "running"
+                        } else {
+                            "stopped"
+                        },
+                        if instance.android_started {
+                            "ready"
+                        } else {
+                            "stopped"
+                        },
                         adb_state,
                         if assigned_to == "unassigned" {
                             assigned_to.to_owned()
