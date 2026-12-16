@@ -378,13 +378,13 @@ pub fn ensure_instance_ready(vm_index: u32, auto_start: bool, timeout: Duration)
         })?;
         let current_instances = match instances_with_timeout(remaining.min(Duration::from_secs(10)))
         {
-                Ok(instances) => instances,
-                Err(error) => {
-                    last_state = format!("instance inventory temporarily unavailable: {error:#}");
-                    std::thread::sleep(remaining.min(Duration::from_secs(2)));
-                    continue;
-                }
-            };
+            Ok(instances) => instances,
+            Err(error) => {
+                last_state = format!("instance inventory temporarily unavailable: {error:#}");
+                std::thread::sleep(remaining.min(Duration::from_secs(2)));
+                continue;
+            }
+        };
         let current = match current_instances
             .into_iter()
             .find(|instance| instance.vm_index == vm_index)
