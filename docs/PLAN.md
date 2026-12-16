@@ -77,7 +77,7 @@
 - [ ] Verify installer upgrade/rollback and checksum handling for each published architecture.
 - [ ] Complete release gates in [RELEASING.md](RELEASING.md).
 
-The detailed Android foreground, UI hierarchy, network-counter, and PID-scoped logcat signal review is documented in [Session-health signal research](SESSION-HEALTH-RESEARCH.md). The foreground package probe is diagnostic only; no new session-health signal is wired into automatic recovery.
+The PID-scoped logcat review now confirms the AOSP semantics of `--pid`, `-t`, `-T`, and `-m`, but actual PID-filtered reads on MuMu remain unverified because the controlled VM startup did not reach Android/ADB readiness. The generic command runner currently buffers output without a byte limit, so it must not be used for logcat until a bounded-output path exists. No logcat signal is implemented or connected to recovery. The detailed Android foreground, UI hierarchy, network-counter, and PID-scoped logcat signal review is documented in [Session-health signal research](SESSION-HEALTH-RESEARCH.md). The foreground package probe is diagnostic only; no new session-health signal is wired into automatic recovery.
 
 ## Verification record at this snapshot
 
