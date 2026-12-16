@@ -79,7 +79,7 @@ Current Android/AOSP findings:
 - `-t N` requests the most recent N log entries and implies dump-and-exit; `-T N` requests a tail cursor but does not imply dump-and-exit. `-T TIME` supports timestamp-based reads, but time precision, clock changes, and device support need validation before it is used as a persistent cursor.
 - `-m N` limits emitted matches; `-e REGEX` filters messages. Regex filtering must not be treated as proof that unrecognized logs are irrelevant.
 - Android's documentation explicitly says available options depend on OS version and some options are root-only. Access to other UIDs' logs is restricted to root/log/system users.
-- A bounded one-shot diagnostic candidate is `logcat -d -t N --pid=PID`, with a small N. It is not yet implemented or validated against a running Roblox process.
+- A bounded one-shot diagnostic candidate is `logcat -d -t N --pid=PID`, with a small N. The Rust command layer now has independent stdout/stderr byte caps and pipe draining, and MuMu launch requests use it. The logcat command itself is not yet implemented or validated against a running Roblox process.
 - `src/command.rs::run` currently captures stdout and stderr into unbounded `Vec<u8>` buffers. Do not connect logcat to this runner until a bounded-output execution path is added; a line-count option alone is not a strict byte bound because individual messages can be large.
 
 If this is later prototyped:
