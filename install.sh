@@ -3,7 +3,6 @@ set -Eeuo pipefail
 
 REPO="no-peace/hoho-hub-rejoiner"
 RAW_BASE="https://raw.githubusercontent.com/${REPO}/main"
-API_BASE="https://api.github.com/repos/${REPO}"
 APP_BIN="${PREFIX:-}/bin/rejoiner"
 CONFIG_FILE="${HOME:-}/.config/hoho-rejoiner/config.json"
 META_DIR="${PREFIX:-}/share/hoho-rejoiner"
@@ -32,21 +31,45 @@ esac
 STAGE="$(mktemp -d "${TMPDIR:-$PREFIX/tmp}/hoho-rejoiner.XXXXXX")"
 NEW_BIN="$PREFIX/bin/.rejoiner.new.$$"
 BACKUP_BIN="$PREFIX/bin/.rejoiner.rollback.$$"
+INSTALL_ATTEMPTED=0
+INSTALL_COMMITTED=0
 cleanup() {
-    rm -f "$NEW_BIN"
-    rm -rf "$STAGE"
+    local status=$?
+    trap - EXIT
+    if [[ "$INSTALL_COMMITTED" != "1" && "$INSTALL_ATTEMPTED" == "1" ]]; then
+        rm -f "$APP_BIN" || true
+        if [[ -e "$BACKUP_BIN" ]]; then
+            if mv "$BACKUP_BIN" "$APP_BIN"; then
+                warn "The previous executable was restored after an incomplete installation."
+            else
+                warn "Could not restore the previous executable from $BACKUP_BIN."
+                status=1
+            fi
+        fi
+    fi
+    rm -f "$NEW_BIN" || true
+    rm -rf "$STAGE" || true
+    if [[ "$INSTALL_COMMITTED" == "1" ]]; then
+        rm -f "$BACKUP_BIN" || true
+    fi
+    exit "$status"
 }
 trap cleanup EXIT
 
 info "Checking the stable release channel..."
 curl --fail --silent --show-error --location "$RAW_BASE/updates/stable.json" -o "$STAGE/stable.json" ||
     fail "Could not read the stable update manifest."
+SCHEMA_VERSION="$(sed -n 's/.*"schema_version"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' "$STAGE/stable.json")"
 ENABLED="$(sed -n 's/.*"enabled"[[:space:]]*:[[:space:]]*\(true\|false\).*/\1/p' "$STAGE/stable.json")"
+CHANNEL="$(sed -n 's/.*"channel"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$STAGE/stable.json")"
 VERSION="$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$STAGE/stable.json")"
 TAG="$(sed -n 's/.*"tag"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$STAGE/stable.json")"
-[[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([+-][A-Za-z0-9.-]+)?$ ]] || fail "Stable manifest contains an invalid version."
-[[ "$TAG" =~ ^v[0-9A-Za-z._+-]+$ ]] || fail "Stable manifest contains an invalid release tag."
+[[ "$SCHEMA_VERSION" == "1" ]] || fail "Stable manifest has an unsupported or invalid schema version."
+[[ "$CHANNEL" == "stable" ]] || fail "Stable manifest has an invalid release channel."
 [[ "$ENABLED" == "true" || "$ENABLED" == "false" ]] || fail "Stable manifest is malformed."
+[[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([+-][A-Za-z0-9.-]+)?$ ]] || fail "Stable manifest contains an invalid version."
+[[ "$TAG" == "v$VERSION" ]] || fail "Stable manifest tag must match its version (v$VERSION)."
+[[ "$ENABLED" == "true" ]] || fail "The stable release channel is currently disabled. Installation is paused by the maintainer."
 
 ASSET="rejoiner-android-$ABI"
 RELEASE_URL="https://github.com/$REPO/releases/download/$TAG"
@@ -72,16 +95,12 @@ install -m 755 "$STAGE/$ASSET" "$NEW_BIN"
 if [[ -e "$APP_BIN" ]]; then
     mv "$APP_BIN" "$BACKUP_BIN"
 fi
-if ! mv "$NEW_BIN" "$APP_BIN"; then
-    [[ ! -e "$BACKUP_BIN" ]] || mv "$BACKUP_BIN" "$APP_BIN"
-    fail "Could not install the new binary; the previous version was restored."
-fi
+INSTALL_ATTEMPTED=1
+mv "$NEW_BIN" "$APP_BIN" || fail "Could not install the new binary."
 if ! "$APP_BIN" --version >/dev/null 2>&1; then
-    rm -f "$APP_BIN"
-    [[ ! -e "$BACKUP_BIN" ]] || mv "$BACKUP_BIN" "$APP_BIN"
-    fail "Installed binary failed its startup check; the previous version was restored."
+    fail "Installed binary failed its startup check; the previous version will be restored."
 fi
-rm -f "$BACKUP_BIN"
+INSTALL_COMMITTED=1
 printf '%s\n' "$VERSION" > "$META_DIR/version"
 printf '%s\n' "$TAG" > "$META_DIR/release-tag"
 ok "Hoho Rejoiner $VERSION installed at $APP_BIN."
