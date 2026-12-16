@@ -1,6 +1,8 @@
 use crate::cli::TargetCommands;
 #[cfg(windows)]
 use crate::cli::{CredentialCommands, LoginCommands};
+#[cfg(windows)]
+use crate::{adb, credentials, login_state, mumu};
 use crate::{
     config::{self, AppConfig, TargetConfig},
     control,
@@ -9,8 +11,6 @@ use crate::{
     paths::AppPaths,
     platform, ui,
 };
-#[cfg(windows)]
-use crate::{adb, credentials, login_state, mumu};
 use anyhow::{bail, Result};
 
 pub(super) fn show_status(paths: &AppPaths, json: bool) -> Result<()> {
