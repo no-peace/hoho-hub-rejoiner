@@ -34,6 +34,7 @@ The Rust CLI follows Semantic Versioning. The 0.x series is under active develop
 - Windows monitor recovery now distinguishes temporary device/ADB errors from Roblox process absence and applies bounded cooldown/reconnect handling.
 - Launch requests with uncertain outcomes are not automatically repeated.
 - Windows `start --all` validates distinct device assignments and monitors each assigned device independently.
+- The Termux installer now validates the stable manifest schema/channel, honors `enabled: false`, and restores the previous executable when an installation attempt exits before commit.
 - Documentation now distinguishes implementation, local verification, and live device evidence.
 - Expanded the maintainer documentation map, credential memory-handling notes, and decision-record process. The Rust CLI remains `0.1.0`; documentation and ordinary development commits do not independently bump the product version.
 
