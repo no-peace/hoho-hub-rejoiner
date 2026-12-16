@@ -16,7 +16,7 @@ pkg install curl
 curl -fsSL https://raw.githubusercontent.com/no-peace/hoho-hub-rejoiner/main/install.sh | bash
 ```
 
-The installer detects the Android ABI, reads the stable release manifest, and stops immediately when the maintainer has disabled the stable channel. When enabled, it downloads the matching binary from the configured stable GitHub Release, verifies SHA-256 and the executable version, then replaces the installed binary. If an installation attempt fails after the previous executable has been moved, the exit handler attempts to restore it. The installer does not build from source or overwrite the account configuration.
+The installer detects the Android ABI, reads the flat `updates/stable.env` release manifest, and stops immediately when the maintainer has disabled the stable channel. The Rust self-updater continues to read `updates/stable.json` for compatibility with already-installed builds; a Rust unit test verifies that both manifests contain identical values. When enabled, it downloads the matching binary from the configured stable GitHub Release, verifies SHA-256 and the executable version, then replaces the installed binary. If an installation attempt fails after the previous executable has been moved, the exit handler attempts to restore it. The installer does not build from source or overwrite the account configuration.
 
 Supported Android ABIs are published only when matching release assets exist:
 
