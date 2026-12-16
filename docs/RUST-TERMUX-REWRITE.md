@@ -1,9 +1,9 @@
-# Hoho Rejoiner — Product and Engineering Specification
+# Hoho Rejoiner — Historical Android/Termux Rewrite Specification
 
-> **Document status — historical baseline specification (2026-12-16):** This document records the original Android/Termux Rust rewrite requirements. It is not the current cross-platform implementation specification and some Windows/credential features were added later. For current behavior, use [Architecture](ARCHITECTURE.md), [Runtime modes](MODES.md), [PLAN](PLAN.md), and [README](../README.md). Where this document conflicts with those current references or source code, this document is superseded.
+> **Historical document — 2026-12-16 baseline.** This preserves the original Android/Termux Rust rewrite proposal and its status at that time. Its command lists, implementation labels, checkboxes, and remaining-work list are historical and may be stale; do not use them to determine current behavior or unfinished work. For the current product and commands, use [README](../README.md). For current technical behavior, use [Architecture](ARCHITECTURE.md) and [Runtime modes](MODES.md). For current remaining work, use [PLAN](PLAN.md). Source code and tests take precedence.
 
-**Status:** Active implementation specification  
-**Scope:** Android/Termux runtime specification. Windows currently has only a preliminary MuMu management-command scaffold; the Windows Roblox controller is specified separately in MUMU-WINDOWS-CONTROLLER.md.  
+**Status:** Historical baseline; superseded for current implementation status  
+**Scope:** Original Android/Termux rewrite only. The Windows/MuMu controller, Credential Manager integration, and read-only login inspection were added later and are documented in the current architecture and plan.  
 **Command:** `rejoiner`  
 **Version:** `0.1.0`  
 **CI policy:** Do not add, trigger, or rely on GitHub Actions/CI.
