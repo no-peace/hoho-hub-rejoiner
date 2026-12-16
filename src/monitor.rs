@@ -50,6 +50,7 @@ struct Runtime {
     missed_checks: u32,
     loading_until: Option<Instant>,
     cooldown_until: Option<Instant>,
+    running_since: Option<Instant>,
     pending_launch_accepted: bool,
     pending_launch_was_cold: bool,
     launch_on_start: bool,
@@ -111,6 +112,7 @@ pub fn run(
                 missed_checks: 0,
                 loading_until: None,
                 cooldown_until: None,
+                running_since: None,
                 pending_launch_accepted: false,
                 pending_launch_was_cold: false,
                 launch_on_start,
@@ -196,13 +198,13 @@ pub fn run(
             let alive = match runtime.backend.is_process_running(&runtime.target.package) {
                 Ok(alive) => {
                     if recovering_from_device_error {
-                        runtime.state.consecutive_failures = 0;
                         runtime.state.last_error.clear();
                         runtime.cooldown_until = None;
                     }
                     alive
                 }
                 Err(error) => {
+                    runtime.running_since = None;
                     let detail = record_device_error(runtime, &config.global, &error);
                     ui::warning(&format!("{} · {detail}", runtime.target.name));
                     let _ = webhook.notify(
@@ -215,6 +217,11 @@ pub fn run(
                 }
             };
             if alive {
+                let running_since = *runtime.running_since.get_or_insert(now);
+                if healthy_session_stable(running_since, now) {
+                    runtime.state.consecutive_failures = 0;
+                    runtime.state.last_error.clear();
+                }
                 runtime.launch_on_start = false;
                 if runtime.pending_launch_accepted {
                     let previous_total = runtime.state.launches_started;
@@ -247,10 +254,9 @@ pub fn run(
                 runtime.loading_until = None;
                 runtime.cooldown_until = None;
                 runtime.state.state = "running".into();
-                runtime.state.consecutive_failures = 0;
-                runtime.state.last_error.clear();
                 continue;
             }
+            runtime.running_since = None;
             if let Some(deadline) = runtime.loading_until {
                 if now < deadline {
                     runtime.state.state = "launching".into();
@@ -514,6 +520,12 @@ fn retry_delay(config: &GlobalConfig, failures: u32) -> Duration {
     )
 }
 
+const MIN_HEALTHY_SESSION: Duration = Duration::from_secs(25);
+
+fn healthy_session_stable(running_since: Instant, now: Instant) -> bool {
+    now.saturating_duration_since(running_since) >= MIN_HEALTHY_SESSION
+}
+
 const STATUS_SNAPSHOT_INTERVAL: Duration = Duration::from_secs(5);
 
 fn should_write_snapshot(last_written: Instant, now: Instant, status_changed: bool) -> bool {
@@ -628,7 +640,8 @@ fn write_snapshot(
 #[cfg(test)]
 mod tests {
     use super::{
-        counted_launch_total, required_absence_checks, retry_delay, should_write_snapshot,
+        counted_launch_total, healthy_session_stable, required_absence_checks, retry_delay,
+        should_write_snapshot, MIN_HEALTHY_SESSION,
     };
     use crate::config::GlobalConfig;
     use std::time::{Duration, Instant};
@@ -677,6 +690,19 @@ mod tests {
         assert_eq!(retry_delay(&config, 1), Duration::from_secs(10));
         assert_eq!(retry_delay(&config, 2), Duration::from_secs(20));
         assert_eq!(retry_delay(&config, 3), Duration::from_secs(25));
+    }
+
+    #[test]
+    fn failure_counter_resets_only_after_twenty_five_continuous_healthy_seconds() {
+        let running_since = Instant::now();
+        assert!(!healthy_session_stable(
+            running_since,
+            running_since + MIN_HEALTHY_SESSION - Duration::from_secs(1)
+        ));
+        assert!(healthy_session_stable(
+            running_since,
+            running_since + MIN_HEALTHY_SESSION
+        ));
     }
 
     #[test]
