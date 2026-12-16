@@ -452,7 +452,8 @@ mod tests {
     fn detects_only_the_primary_process_not_secondary_or_argument_matches() {
         let output = "USER PID NAME ARGS\nu0_a60 100 com.roblox.client com.roblox.client\nu0_a60 101 com.roblox.client:network com.roblox.client:network\nu0_a60 102 com.roblox.client2 com.roblox.client2\nu0_a60 103 com.example.other com.roblox.client\n";
         assert!(process_list_contains(output, "com.roblox.client"));
-        let secondary_only = "USER PID NAME ARGS\nu0_a60 101 com.roblox.client:network com.roblox.client:network\n";
+        let secondary_only =
+            "USER PID NAME ARGS\nu0_a60 101 com.roblox.client:network com.roblox.client:network\n";
         assert!(!process_list_contains(secondary_only, "com.roblox.client"));
         assert!(!process_list_contains(output, "com.example.roblox"));
         let argument_only = "USER PID NAME ARGS\nu0_a60 104 com.example.other com.roblox.client\n";
