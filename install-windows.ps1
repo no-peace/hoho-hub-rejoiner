@@ -84,6 +84,5 @@ try {
     Write-Host "Run: rejoiner"
 }
 finally {
-    if (Test-Path $Backup) { Remove-Item $Backup -Force -ErrorAction SilentlyContinue }
     if (Test-Path $Stage) { Remove-Item $Stage -Recurse -Force -ErrorAction SilentlyContinue }
 }
