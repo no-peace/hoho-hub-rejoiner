@@ -15,12 +15,13 @@ use std::{
     path::Path,
     sync::{
         atomic::{AtomicBool, Ordering},
-        mpsc::{self, Receiver, TryRecvError},
         Arc,
     },
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+#[cfg(windows)]
+use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 #[derive(Clone, Serialize)]
 struct TargetStatus {
@@ -321,7 +322,9 @@ pub fn run(
                 #[cfg(windows)]
                 {
                     if runtime.session_disconnect_checks >= SESSION_DISCONNECT_CONFIRMATIONS
-                        && runtime.session_recovery_until.is_none_or(|deadline| now >= deadline)
+                        && runtime
+                            .session_recovery_until
+                            .is_none_or(|deadline| now >= deadline)
                     {
                         if runtime.state.consecutive_failures
                             >= config.global.max_consecutive_failures
@@ -330,7 +333,10 @@ pub fn run(
                             runtime.state.last_error =
                                 "Session recovery paused after reaching the consecutive failure limit".into();
                             runtime.session_recovery_until = Some(
-                                now + retry_delay(&config.global, runtime.state.consecutive_failures),
+                                now + retry_delay(
+                                    &config.global,
+                                    runtime.state.consecutive_failures,
+                                ),
                             );
                         } else {
                             runtime.state.consecutive_failures =
@@ -339,7 +345,9 @@ pub fn run(
                                 Ok(()) => {
                                     runtime.session_disconnect_checks = 0;
                                     runtime.session_recovery_until = Some(
-                                        now + Duration::from_secs(config.global.loading_timeout_seconds),
+                                        now + Duration::from_secs(
+                                            config.global.loading_timeout_seconds,
+                                        ),
                                     );
                                     runtime.last_session_probe = Some(now);
                                     runtime.state.state = "rejoining".into();
@@ -356,25 +364,36 @@ pub fn run(
                                     );
                                     let _ = append_event(
                                         paths,
-                                        &format!("{}: disconnect UI confirmed; rejoin requested", runtime.target.name),
+                                        &format!(
+                                            "{}: disconnect UI confirmed; rejoin requested",
+                                            runtime.target.name
+                                        ),
                                     );
                                 }
                                 Err(error) => {
                                     runtime.session_recovery_until = Some(
-                                        now + retry_delay(&config.global, runtime.state.consecutive_failures),
+                                        now + retry_delay(
+                                            &config.global,
+                                            runtime.state.consecutive_failures,
+                                        ),
                                     );
                                     runtime.state.state = "cooldown".into();
                                     runtime.state.last_error =
                                         format!("Session rejoin request failed: {error:#}");
                                     let _ = append_event(
                                         paths,
-                                        &format!("{}: session rejoin request failed: {}", runtime.target.name, runtime.state.last_error),
+                                        &format!(
+                                            "{}: session rejoin request failed: {}",
+                                            runtime.target.name, runtime.state.last_error
+                                        ),
                                     );
                                 }
                             }
                         }
                     }
-                    if runtime.session_recovery_until.is_some_and(|deadline| now < deadline)
+                    if runtime
+                        .session_recovery_until
+                        .is_some_and(|deadline| now < deadline)
                         && runtime.last_session_observation
                             != Some(crate::login_state::LoginState::ExperienceActive)
                     {
@@ -393,8 +412,7 @@ pub fn run(
                                     .login_state(&package)
                                     .map_err(|error| format!("{error:#}"));
                                 let _ = sender.send(result);
-                            })
-                        {
+                            }) {
                             Ok(_) => {
                                 runtime.session_probe = Some(receiver);
                                 runtime.last_session_probe = Some(now);
@@ -888,10 +906,7 @@ mod tests {
             Some(now),
             now + SESSION_PROBE_INTERVAL - Duration::from_secs(1)
         ));
-        assert!(session_probe_due(
-            Some(now),
-            now + SESSION_PROBE_INTERVAL
-        ));
+        assert!(session_probe_due(Some(now), now + SESSION_PROBE_INTERVAL));
     }
 
     #[test]
