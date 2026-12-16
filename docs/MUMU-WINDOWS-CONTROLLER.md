@@ -117,6 +117,7 @@ The shared Rust CLI now has a Windows host path and a typed MuMu inventory model
 - A VM index cannot be assigned to multiple accounts.
 - Starting a selected account can start its MuMu VM, wait for MuMu/Android readiness, connect ADB, and wait for `sys.boot_completed=1`.
 - The monitor now uses a separate device backend per account. Windows accounts can therefore monitor different MuMu instances concurrently.
+- The MuMu backend rechecks Android readiness after ADB failures, rediscovers the assigned VM's current endpoint, and reconnects before retrying an operation. It does not keep using a stale endpoint after an emulator restart.
 - Windows has its own AppData paths and an authenticated loopback control channel for single-instance locking and `stop` requests.
 
 ### Current verification boundary
