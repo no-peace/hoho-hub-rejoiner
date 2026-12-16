@@ -1,6 +1,7 @@
 # Roblox account sessions and Rejoiner automation
 
-**Research date:** 2026-12-16  
+**Research baseline:** 2026-12-16  
+**Implementation status updated:** 2026-12-17  
 **Scope:** Roblox account/session handling, Android app storage, MuMu multi-instance operation, and safe automation boundaries.
 
 ## Findings
@@ -49,8 +50,8 @@ Sources:
 5. Wait for MuMu's Android-ready state, then ADB device state, then Android boot completion before issuing app commands. An ADB device state alone does not prove Android has finished booting.
 6. Launch the configured Place ID or supported Roblox link in the assigned instance. Detect app process state independently for every instance.
 7. Keep Roblox sign-in user-controlled. On first setup, if Roblox is not signed in, launch the app and ask the user to complete sign-in normally. Once signed in, the separate MuMu instance retains its own app state.
-8. Do not read, export, modify, copy, or inject Roblox credentials, cookies, session tokens, private databases, or Android Keystore material.
-9. Do not implement password storage, repeated login attempts, CAPTCHA handling, or synthetic UI taps. This protects user accounts and avoids relying on undocumented authentication internals.
+8. Do not read, export, modify, copy, or inject Roblox cookies, session tokens, private databases, or Android Keystore material.
+9. Optional Windows username/password storage was later implemented using the current user's Credential Manager. Retrieval is internal groundwork only and is not connected to sign-in. Do not automate password entry, repeated login attempts, CAPTCHA handling, or synthetic UI taps. This protects user accounts and avoids relying on undocumented authentication internals.
 10. Report what is actually known: VM running, ADB connected, Android boot completed, Roblox package installed, Roblox process running, and launch intent accepted. None of these alone proves that a game server join succeeded.
 
 ## Windows controller design
@@ -90,7 +91,7 @@ For multiple accounts, run one independent monitor state machine per assigned VM
 - Roblox notes that enforcement against one account can affect alternate accounts it determines belong to the same user. Multiple accounts are not an isolation boundary from Roblox moderation.
 - This project is a device/app lifecycle utility. It must not add gameplay macros, anti-AFK input, CAPTCHA automation, credential harvesting, or mechanisms to bypass Roblox security controls.
 
-This document records public product documentation and design constraints. It does not claim that the Windows multi-instance controller is implemented or tested.
+This document began as research/design input and is not a current implementation status report. The Windows multi-instance controller was implemented later; consult [Architecture](ARCHITECTURE.md), [MuMu controller](MUMU-WINDOWS-CONTROLLER.md), and the [device-testing record](DEVICE-TESTING-AND-MUMU-ADB.md) for current source and runtime evidence.
 
 
 ## Additional verified findings from the December 2026 implementation review
@@ -129,3 +130,15 @@ Sources:
 The Android process being alive is not evidence that Roblox is connected to a game server. Reliable detection of an in-game disconnect screen would require a separate, version-sensitive UI observation layer (for example, screenshots plus image/OCR classification). That feature should be optional, tested against current Roblox UI versions, and report uncertainty. It must not claim a successful rejoin solely because an activity launch or process start was accepted.
 
 A future UI-observation feature must not read credential screens, scrape account tokens, or automate login. It should focus narrowly on identifying known Roblox connection/error states and requesting a normal relaunch when confidence is high.
+
+
+## Implementation update — 2026-12-17
+
+The Windows credential-storage groundwork now exists in `src/credentials.rs`:
+
+- `credentials set/status/remove` operate on the current Windows user's Credential Manager.
+- Password retrieval is represented by a redacted `SecretString` backed by `zeroize::Zeroizing<String>`.
+- Credential retrieval is not called by the monitor and does not sign into Roblox.
+- No login-state classifier has been implemented yet. The next step is a separate, fail-closed state observer; it must not inspect or retain unrelated account information from the UI hierarchy.
+
+See [ADR-0001](decisions/0001-windows-credential-storage.md) for the rationale and [Security](SECURITY.md) for memory-handling limitations.
