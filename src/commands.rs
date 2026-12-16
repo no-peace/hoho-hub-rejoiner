@@ -293,9 +293,7 @@ pub(super) fn manage_login_status(paths: &AppPaths, command: LoginCommands) -> R
             }
 
             let foreground = backend.foreground_package()?;
-            let capture_skipped = foreground
-                .as_deref()
-                .is_some_and(|package| package != target.package);
+            let capture_skipped = foreground.as_deref() != Some(target.package.as_str());
             let state = if capture_skipped {
                 login_state::LoginState::Unknown
             } else {
@@ -307,7 +305,7 @@ pub(super) fn manage_login_status(paths: &AppPaths, command: LoginCommands) -> R
             println!("Login UI : {}", state.label());
             if capture_skipped {
                 ui::warning(
-                    "UI hierarchy capture skipped because the configured app is not the foreground package.",
+                    "UI hierarchy capture skipped because Rejoiner could not verify Roblox is the foreground package.",
                 );
             } else {
                 match state {
