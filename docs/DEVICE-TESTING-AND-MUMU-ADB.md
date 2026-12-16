@@ -1,23 +1,24 @@
 # Device Testing Record and MuMu ADB Integration
 
-**Last updated:** 2026-12-15  
+**Last updated:** 2026-12-16  
 **Project:** Hoho Rejoiner  
-**Scope:** Rust/Termux CLI, Android ARM64 executable, MuMu Player testing, and the experimental single-device Windows ADB backend.  
-**Status:** This is a record of tests actually performed and observations reported by the user. It is not a claim that multi-instance support is implemented.
+**Scope:** Rust/Termux CLI, Android ARM64 executable, Windows/MuMu controller, ADB integration, and local Rust verification.  
+**Status:** This is an evidence log. It distinguishes source/unit verification from live device and Roblox session verification. It does not claim that separate Roblox accounts have been proven isolated across MuMu instances.
 
-This document is intended to preserve reproducible test evidence and design decisions for future development. Keep new results in the relevant section, including the exact command, environment, output, and whether the result was independently observed or reported by the user.
+This document preserves reproducible test evidence and design decisions. Add the exact environment, command, observed result, and limitations for every new device test. Never include passwords, private-server links, access codes, cookies, or session tokens.
 
 ## 1. Current conclusions
 
-1. The Rust CLI can be cross-compiled from WSL for Android ARM64 and the resulting executable ran in MuMu's Termux environment.
-2. MuMu Player's device-specific ADB executable can connect to a running emulator instance.
-3. For the tested running instance, `adb root` restarted adbd as root. A subsequent `adb shell id` confirmed `uid=0(root)`.
-4. With Roblox open in that instance, ADB could find the Roblox process, force-stop Roblox, and launch it again.
-5. The initial ADB operations were verified on one instance. On 2026-12-15, two MuMu instances were independently discovered and addressed by their reported localhost ADB ports; ADB root was verified on both. Roblox process isolation has **not** yet been tested because `pidof com.roblox.client` returned no output on both instances during the two-instance check.
-6. The Termux `sudo` experiment did not establish that Termux itself has usable root access. The user's latest report was that `sudo id` failed and prompted for root authorization. Do not equate this with a successful root grant.
-7. The Rust source now has a serial-scoped ADB backend and CLI commands for listing/connecting devices and assigning one serial to a profile. The shared monitor can use this backend on Windows for an already-running device. This source-level implementation has not yet passed local Cargo checks or a Windows device smoke test; it does not automatically manage MuMu startup or multiple instances.
-8. MuMu's `mumu-cli.exe info --vmindex all` reported two started Android 15 instances: VM index `0` (`Android Device`) at `127.0.0.1:16384`, and VM index `1` (`Android Device-1`) at `127.0.0.1:16416`. Both reported `is_android_started=true`, `is_process_started=true`, and `player_state=start_finished`.
-9. Connecting the device-specific ADB client to both reported endpoints made both instances appear in `adb devices -l`. Both had the same reported Android product/model/device values (`p3q` / `SM_G9980` / `p3q`), consistent with the user's report that MuMu Copy Info was enabled. Those properties must not be used as unique instance identifiers.
+1. The Rust CLI has previously been cross-compiled from WSL for Android ARM64 and the executable ran in MuMu's Termux environment.
+2. MuMu Player's device-specific ADB executable can connect to running emulator instances. MuMu inventory exposes live ADB endpoints; the controller must refresh this inventory rather than derive ports from VM indexes.
+3. Earlier manual tests confirmed that the selected ADB endpoint could be queried and, after an explicit root request, returned `uid=0(root)`. This does not imply that Termux itself has root access or that root is required by the current monitor.
+4. The Windows controller now includes MuMu list/start/stop, typed inventory parsing, live endpoint discovery, account-to-VM assignment, readiness waits, ADB refresh/reconnect, per-account backends, and independent monitor runtimes.
+5. The latest local Windows verification for commit `81d6b3d` passed `cargo fmt --check`, `cargo check --locked`, `cargo test --locked` (55 passed), `cargo clippy --locked -- -D warnings`, and `git diff --check`.
+6. The Credential Manager round-trip test stored, read, verified, and removed a temporary dummy credential. It did not use a real Roblox password.
+7. A live two-instance experiment used the same Roblox account in both MuMu instances and produced a Roblox session conflict (reported as error 276). This is evidence that concurrent use of the same account is unsafe for the test; it is **not** evidence of independent-account isolation.
+8. On the latest inspection, both MuMu instances were stopped and `adb devices -l` showed no connected devices. Therefore no live MuMu readiness/reconnect test was performed as part of the 2026-12-16 credential-vault verification.
+9. Windows Credential Manager commands are implemented, but credential retrieval is not integrated with Roblox login recovery. Automatic password entry, CAPTCHA/2FA automation, cookie extraction, and session-token injection are not implemented.
+10. Process presence still does not prove a healthy Roblox server session. Launch acceptance and process observation must be reported as separate stages.
 
 ## 2. Test environment
 
@@ -529,3 +530,43 @@ The user then ran a force-stop scoped to VM 0:
 The user reported that Roblox closed in the targeted instance, but the other Roblox session was also kicked. Both emulator instances were signed into the **same Roblox account**. Roblox account-session enforcement is therefore a confounding factor: the ADB command was explicitly scoped to VM 0, but the observed account kick prevents this test from proving independent Roblox session isolation.
 
 **Conclusion:** separate ADB targeting and process discovery are verified. Independent Roblox session behavior is **not yet verified**. Repeat the force-stop/launch test later with a different Roblox account in each instance. Do not mark the isolation requirement complete until that test succeeds.
+
+
+## 10. 2026-12-16 — Windows credential vault and repository verification
+
+### Source and local verification
+
+- Repository: `no-peace/hoho-hub-rejoiner`
+- Local working directory: `C:\\Users\\Nipun\\Desktop\\projects\\game_projects\\Roblox\\Joiner\\rust_joiner`
+- Branch: `main`
+- Verified commit: `81d6b3dfb889289c38dc5b8c700666d5315657fc`
+- Local branch state before the documentation batch: clean and synchronized with `origin/main` (`0 0` ahead/behind).
+
+Commands completed successfully:
+
+```powershell
+cargo fmt --check
+cargo check --locked
+cargo test --locked
+cargo clippy --locked -- -D warnings
+git diff --check
+git status --short --branch
+git rev-list --left-right --count HEAD...origin/main
+```
+
+Test result: **55 passed, 0 failed**. The Credential Manager integration test used a temporary test-only username/password and a cleanup guard. No real account credentials were used.
+
+### Credential-vault behavior verified
+
+- Windows Credential Manager generic-credential APIs are used.
+- Entries are namespaced as `HohoRejoiner/Roblox/<account-name>`.
+- CLI commands are `rejoiner credentials set/status/remove`.
+- Password input is hidden during entry.
+- The password is not stored in `config.json`, logs, or doctor reports.
+- Retrieval exists as an internal function but is not used by the monitor or a login workflow.
+
+### Live-device limitation at this verification point
+
+The Windows host was online, but MuMu instances were stopped and ADB returned no connected devices. No live VM start, boot-readiness, Roblox process, reconnect, or server-join test was performed in this verification batch.
+
+No CI or GitHub Actions were run.
