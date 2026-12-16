@@ -303,8 +303,23 @@ impl crate::device::DeviceBackend for MumuBackend {
         self.with_backend(|backend| backend.foreground_package())
     }
 
-    fn login_state(&self) -> Result<crate::login_state::LoginState> {
-        self.with_backend(|backend| backend.login_state())
+    fn login_state(&self, package: &str) -> Result<crate::login_state::LoginState> {
+        // Clone the lightweight ADB transport and release the MuMu mutex before
+        // screenshot capture/OCR, which can take several seconds.
+        let backend = {
+            let mut guard = self
+                .backend
+                .lock()
+                .map_err(|_| anyhow::anyhow!("MuMu device backend lock was poisoned"))?;
+            if guard.is_none() {
+                *guard = Some(self.connect_backend(STARTUP_TIMEOUT)?);
+            }
+            guard
+                .as_ref()
+                .map(|(_, backend)| backend.clone())
+                .context("MuMu backend was not initialized")?
+        };
+        backend.login_state(package)
     }
 
     fn launch(&self, target: &crate::config::TargetConfig) -> Result<()> {
