@@ -309,10 +309,7 @@ mod windows_impl {
                 }
             });
 
-            Ok(Self {
-                info_path,
-                running,
-            })
+            Ok(Self { info_path, running })
         }
     }
 
@@ -402,26 +399,27 @@ mod windows_impl {
         expected
             .iter()
             .zip(supplied)
-            .fold(0_u8, |difference, (left, right)| difference | (left ^ right))
+            .fold(0_u8, |difference, (left, right)| {
+                difference | (left ^ right)
+            })
             == 0
     }
 }
 
-    #[cfg(all(test, windows))]
-    mod tests {
-        use super::windows_impl::constant_time_equal;
+#[cfg(all(test, windows))]
+mod tests {
+    use super::windows_impl::constant_time_equal;
 
-        #[test]
-        fn windows_control_token_comparison_accepts_matching_tokens() {
-            assert!(constant_time_equal(b"secure-token", b"secure-token"));
-        }
-
-        #[test]
-        fn windows_control_token_comparison_rejects_mismatches() {
-            assert!(!constant_time_equal(b"secure-token", b"other-token"));
-        }
+    #[test]
+    fn windows_control_token_comparison_accepts_matching_tokens() {
+        assert!(constant_time_equal(b"secure-token", b"secure-token"));
     }
 
+    #[test]
+    fn windows_control_token_comparison_rejects_mismatches() {
+        assert!(!constant_time_equal(b"secure-token", b"other-token"));
+    }
+}
 
 #[cfg(windows)]
 pub use windows_impl::{is_monitor_active, request_stop, ControlServer};
