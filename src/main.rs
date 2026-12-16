@@ -928,16 +928,34 @@ mod tests {
             .contains("More than one saved profile"));
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn all_mode_rejects_duplicate_enabled_packages() {
         let config = profiles();
         assert!(validate_all_profiles(&config).is_err());
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn all_mode_accepts_distinct_enabled_packages() {
         let mut config = profiles();
         config.targets[1].package = "com.roblox.alternate".into();
         assert!(validate_all_profiles(&config).is_ok());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_all_mode_accepts_same_roblox_package_on_distinct_mumu_instances() {
+        let mut config = profiles();
+        config.targets[0].mumu_vm_index = Some(0);
+        config.targets[1].mumu_vm_index = Some(1);
+        assert!(validate_all_profiles(&config).is_ok());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_all_mode_rejects_accounts_without_device_assignments() {
+        let config = profiles();
+        assert!(validate_all_profiles(&config).is_err());
     }
 }
