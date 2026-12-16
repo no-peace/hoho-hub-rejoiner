@@ -346,9 +346,8 @@ mod tests {
         let old_message = hierarchy(
             r#"<node class="android.widget.TextView" text="Lost connection to the game server, please reconnect"/>"#,
         );
-        let error_code = hierarchy(
-            r#"<node class="android.widget.TextView" text="Error Code: 277"/>"#,
-        );
+        let error_code =
+            hierarchy(r#"<node class="android.widget.TextView" text="Error Code: 277"/>"#);
         assert_eq!(
             classify(&old_message).unwrap(),
             LoginState::ExperienceDisconnected
