@@ -6,6 +6,7 @@
 **Product overview:** [README.md](../README.md)
 **Architecture:** [ARCHITECTURE.md](ARCHITECTURE.md)
 **Documentation map:** [docs/README.md](README.md)
+**Decision records:** [docs/decisions/README.md](decisions/README.md)
 
 ## Read these first
 
@@ -52,4 +53,4 @@ Do not implement a feature merely because an old audit or planning document ment
 
 ## Current next priorities
 
-See [PLAN.md](PLAN.md). The next major technical work is hardening short-lived in-memory credential handling and implementing fail-closed login-state classification without automating password entry or bypassing Roblox challenges.
+See [PLAN.md](PLAN.md). Password-buffer hardening and credential-storage rationale are documented and implemented. The next technical work is fail-closed login-state classification without automating password entry or bypassing Roblox challenges. See [PLAN.md](PLAN.md) for the exact remaining tasks.
