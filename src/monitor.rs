@@ -538,13 +538,21 @@ fn counted_launch_total(
 }
 
 fn stop_hint() -> &'static str {
-    #[cfg(unix)]
+    #[cfg(target_os = "android")]
     {
         "Ctrl+C to stop · or run rejoiner stop from another Termux session"
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
     {
-        "Ctrl+C to stop · Windows cross-session stop is not available yet"
+        "Ctrl+C to stop · or run rejoiner stop from another terminal"
+    }
+    #[cfg(all(unix, not(target_os = "android")))]
+    {
+        "Ctrl+C to stop · or run rejoiner stop from another terminal"
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        "Ctrl+C to stop"
     }
 }
 
