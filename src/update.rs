@@ -252,7 +252,7 @@ fn install_release(paths: &AppPaths, agent: &ureq::Agent, manifest: &UpdateManif
         #[cfg(windows)]
         {
             schedule_windows_update(&stage_dir, &staged, &current, &manifest.version)?;
-            return Ok(());
+            Ok(())
         }
         #[cfg(target_os = "android")]
         {
