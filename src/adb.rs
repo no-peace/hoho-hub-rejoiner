@@ -309,39 +309,8 @@ pub fn parse_devices(output: &str) -> Vec<AdbDevice> {
 }
 
 fn process_list_contains(output: &str, package: &str) -> bool {
-    let mut lines = output.lines().filter(|line| !line.trim().is_empty());
-    let header: Vec<&str> = lines
-        .next()
-        .unwrap_or_default()
-        .split_whitespace()
-        .collect();
-    let name_column = header
-        .iter()
-        .position(|column| column.eq_ignore_ascii_case("NAME"))
-        .or_else(|| {
-            header
-                .iter()
-                .position(|column| column.eq_ignore_ascii_case("CMD"))
-        })
-        .or_else(|| {
-            header
-                .iter()
-                .position(|column| column.eq_ignore_ascii_case("ARGS"))
-        })
-        .unwrap_or_else(|| header.len().saturating_sub(1));
-
-    lines.any(|line| {
-        let columns: Vec<&str> = line.split_whitespace().collect();
-        columns.get(name_column).is_some_and(|column| {
-            let name = column.rsplit('/').next().unwrap_or(column);
-            name == package
-                || name
-                    .strip_prefix(package)
-                    .is_some_and(|suffix| suffix.starts_with(':'))
-        })
-    })
+    crate::process::process_list_contains(output, package)
 }
-
 fn validate_serial(value: &str) -> Result<()> {
     if value.is_empty()
         || value.len() > 256
@@ -480,14 +449,15 @@ mod tests {
     }
 
     #[test]
-    fn detects_exact_and_secondary_process_names() {
+    fn detects_only_the_primary_process_not_secondary_or_argument_matches() {
         let output = "USER PID NAME ARGS\nu0_a60 100 com.roblox.client com.roblox.client\nu0_a60 101 com.roblox.client:network com.roblox.client:network\nu0_a60 102 com.roblox.client2 com.roblox.client2\nu0_a60 103 com.example.other com.roblox.client\n";
         assert!(process_list_contains(output, "com.roblox.client"));
+        let secondary_only = "USER PID NAME ARGS\nu0_a60 101 com.roblox.client:network com.roblox.client:network\n";
+        assert!(!process_list_contains(secondary_only, "com.roblox.client"));
         assert!(!process_list_contains(output, "com.example.roblox"));
         let argument_only = "USER PID NAME ARGS\nu0_a60 104 com.example.other com.roblox.client\n";
         assert!(!process_list_contains(argument_only, "com.roblox.client"));
     }
-
     #[test]
     fn validates_host_port_and_bracketed_ipv6_endpoints() {
         assert!(validate_endpoint("127.0.0.1").is_err());
