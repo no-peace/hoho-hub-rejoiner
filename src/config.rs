@@ -227,6 +227,10 @@ impl AppConfig {
             {
                 bail!("{label}.name must contain 1-80 printable characters without surrounding whitespace");
             }
+            #[cfg(not(windows))]
+            if target.adb_serial.is_some() || target.mumu_vm_index.is_some() {
+                bail!("ADB and MuMu instance assignments are supported only by the Windows build.");
+            }
             if !valid_package(&target.package) {
                 bail!("{label}.package is not a valid Android package identifier");
             }
