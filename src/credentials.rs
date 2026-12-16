@@ -35,7 +35,7 @@ struct CredentialW {
 }
 
 #[link(name = "Advapi32")]
-unsafe extern "system" {
+extern "system" {
     fn CredWriteW(credential: *const CredentialW, flags: u32) -> i32;
     fn CredReadW(
         target_name: *const u16,
