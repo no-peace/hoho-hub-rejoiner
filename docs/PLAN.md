@@ -50,13 +50,15 @@
 
 ### Priority 0 — secret handling and login-state recovery
 - [x] Harden the currently implemented credential retrieval foundation: password buffers use `Zeroizing<String>`, the `SecretString` and `RobloxCredentials` debug representations redact contents, and UTF-16 password buffers are zeroized on drop. This is best-effort process-memory hygiene, not a guarantee that every OS/runtime copy is erased. Keep retrieval short-lived and do not connect it to sign-in until the UI-state and user-consent design is validated.
-- [ ] Implement login-state classification independently of password entry: logged-in, logged-out, challenge required, loading, network error, unknown. The 2026-12-17 MuMu Android 15 UIAutomator experiment produced readable XML despite non-zero exit codes, but did not provide a reliable authenticated-state signal; see [MuMu tooling research](MUMU-TOOLING-RESEARCH.md).
-- [ ] Use sanitized synthetic UI hierarchy fixtures; do not save raw UI dumps or screenshots containing personal data.
-- [ ] Fail closed on unknown state; never resume monitoring as authenticated without a positive signal.
+- [x] Implement Windows-only, read-only login UI inspection with bounded temporary XML capture, in-memory parsing, cleanup, and zeroizing buffers.
+- [x] Add synthetic fixtures for login form, challenge, network error, likely-authenticated UI, generic Play label, wrong package, and malformed/oversized XML.
+- [x] Fail closed to `Unknown` when package identity or strong UI indicators are missing. The command is not connected to monitor decisions.
+- [ ] Validate the classifier against known real Roblox logged-out, logged-in, CAPTCHA/2FA, loading, and network-error screens before relying on it for automated recovery.
 - [ ] Keep login user-controlled. No automatic password typing, CAPTCHA bypass, or 2FA automation.
 
 ### Priority 1 — Windows/MuMu verification
-- [ ] Run a clean Windows release build and all local Cargo gates after the next implementation batch.
+- [x] Run Windows local formatting, check, test, and Clippy gates for the login inspection implementation.
+- [ ] Run a clean Windows release build before publishing a release.
 - [ ] Validate MuMu inventory parsing against fresh sanitized output from the installed MuMu version.
 - [ ] Test start/stop/readiness/reconnect on each selected VM without using guessed endpoints.
 - [ ] Test two different Roblox accounts on two different VMs before claiming account/session isolation.
@@ -76,11 +78,15 @@
 
 ## Verification record at this snapshot
 
-The latest recorded full local Windows code verification remains the credential-vault implementation check (55 tests passed). During the 2026-12-17 MuMu tooling research, `cargo run --locked -- mumu start 0` and `cargo run --locked -- mumu stop 0` compiled/executed successfully and VM 0 was returned to stopped state; VM 1 remained stopped. ADB package/process/UI inspection was performed on VM 0. This is a focused live device experiment, not a full Cargo test/lint run or a successful login-state classification. Documentation edits themselves do not constitute new code verification. The previously recorded local Windows check passed:
+The latest local Windows verification for the login inspection implementation passed:
 - `cargo fmt --check`
 - `cargo check --locked`
-- `cargo test --locked` — 55 passed, 0 failed
+- `cargo test --locked` — 64 passed, 0 failed
 - `cargo clippy --locked -- -D warnings`
+- `cargo run --locked -- login --help` and `cargo run --locked -- login status --help`
+- `git diff --check`
+
+A live command smoke test started VM 0 (confirmed stopped before test), ran `rejoiner login status \"Main Account\"`, returned `Unknown` without exposing UI text, and stopped VM 0 afterward. Final MuMu inventory showed VM 0 and VM 1 stopped. ADB retained an offline transport row after shutdown; this is not a running VM. The test did not validate a known Roblox login screen. No CI or GitHub Actions were run.
 - `git diff --check`
 - `git status --short --branch` — clean
 - `git rev-list --left-right --count HEAD...origin/main` — `0 0`
