@@ -302,11 +302,12 @@ pub fn classify_ocr(text: &str) -> LoginState {
         return LoginState::Unknown;
     }
 
-    let normalized = text
-        .to_ascii_lowercase()
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
+    let normalized = Zeroizing::new(
+        text.to_ascii_lowercase()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" "),
+    );
     if normalized.is_empty() {
         return LoginState::Unknown;
     }
