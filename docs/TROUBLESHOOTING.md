@@ -28,7 +28,7 @@ An accepted Activity Manager request does not prove the app started or joined a 
 
 ### The monitor repeatedly requests launches
 
-Process inspection can be restricted or vary by Android version. Rejoiner uses `pidof` with a `ps` fallback. A process-lookup failure is not proof of a disconnected Roblox session. Inspect the doctor report and recent logs.
+Process inspection can be restricted or vary by Android version. Rejoiner uses `pidof` with a `ps` fallback. If the process-list fallback itself fails, the monitor now reports the device as temporarily unavailable and backs off instead of treating the failed lookup as proof that Roblox is absent. Likewise, package-manager errors are not treated as proof that Roblox is uninstalled. Inspect the doctor report and recent logs.
 
 ### Roblox shows a disconnect/kick screen while the app remains open
 
