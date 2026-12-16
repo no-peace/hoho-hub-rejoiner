@@ -39,11 +39,13 @@ The project does not use CI/GitHub Actions. Verification is performed locally an
 - Stores optional Windows Roblox username/password entries in Windows Credential Manager. This is groundwork only; automatic Roblox login is not implemented.
 - On Windows, `rejoiner login status ACCOUNT` performs read-only inspection of the assigned device's Roblox UI. It never starts MuMu or enters credentials, and reports `Unknown` when evidence is insufficient.
 
-## Important detection limits
+## Detection and recovery limits
 
-The Rust monitor detects **Android process state**, not Roblox server-session health. A Roblox process can remain open on a disconnect screen. Likewise, an accepted Android launch request does not prove that Roblox joined the intended experience.
+The Windows/MuMu Rust monitor combines primary Roblox process checks with periodic visual session inspection. It captures the Android display actually hosting Roblox, runs Windows-native OCR, and uses UIAutomator as a fallback. Visual checks run asynchronously every 15 seconds so they do not block the fast process poll.
 
-The APK has a separate best-effort AccessibilityService that can observe only UI elements exposed through Android Accessibility. It is not a universal screen reader and has no state bridge into the Rust monitor.
+The monitor can recognize explicit Roblox disconnect/network-error UI and likely active gameplay text. It requires two consecutive disconnect observations before requesting a rejoin. Loading, Roblox Home, backgrounding, Unknown, stale observations, and ADB/device errors do not trigger session recovery. After a rejoin request, it waits for fresh screen evidence.
+
+**Visual evidence is not authoritative server health.** A likely-active label means the screen contains generic gameplay indicators; it does not independently prove that Roblox's game server still considers the player connected. Detection has been live-tested on MuMu Android 15 with Blox Fruits, but other games and emulator versions still need validation. The APK's separate best-effort AccessibilityService is not used by the Rust monitor and has no state bridge into it.
 
 ## Install
 
