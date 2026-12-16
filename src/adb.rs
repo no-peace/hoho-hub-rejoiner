@@ -335,12 +335,16 @@ pub fn parse_devices(output: &str) -> Vec<AdbDevice> {
 /// Parse the most authoritative foreground component available in dumpsys output.
 /// Prefer top-resumed activity; use focused-window fields only as fallbacks.
 pub fn parse_foreground_package(output: &str) -> Option<String> {
+    // MuMu Android 15 exposes multiple displays. A stale launcher task can
+    // appear before the active app's topResumedActivity, so prefer the
+    // top-display focused root task when dumpsys provides it.
     const MARKERS: &[&str] = &[
+        "topdisplayfocusedroottask",
+        "mcurrentfocus",
         "topresumedactivity",
         "mresumedactivity",
         "resumedactivity",
         "mfocusedapp",
-        "mcurrentfocus",
     ];
     for marker in MARKERS {
         for line in output.lines() {
@@ -351,8 +355,13 @@ pub fn parse_foreground_package(output: &str) -> Option<String> {
                             && character != '.'
                             && character != '_'
                             && character != '/'
+                            && character != ':'
+                            && character != '='
                     });
-                    let (package, _) = token.split_once('/')?;
+                    let package = token
+                        .split_once('/')
+                        .map(|(package, _)| package)
+                        .or_else(|| token.rsplit_once(':').map(|(_, package)| package))?;
                     if platform::valid_package(package) {
                         Some(package.to_owned())
                     } else {
@@ -528,6 +537,30 @@ mod tests {
         assert_eq!(
             parse_foreground_package(focused).as_deref(),
             Some("com.android.launcher")
+        );
+    }
+
+    #[test]
+    fn foreground_parser_prefers_top_display_focus_over_stale_launcher_task() {
+        let output = concat!(
+            "topResumedActivity=ActivityRecord{ab12 u0 app.lawnchair/.LawnchairLauncher t2}\n",
+            "topDisplayFocusedRootTask=Task{ab13 #49 type=standard A=10060:com.roblox.client}"
+        );
+        assert_eq!(
+            parse_foreground_package(output).as_deref(),
+            Some("com.roblox.client")
+        );
+    }
+
+    #[test]
+    fn foreground_parser_uses_focused_window_when_multiple_displays_are_reported() {
+        let output = concat!(
+            "Display 0 mCurrentFocus=null\n",
+            "Display 2 mCurrentFocus=Window{ab13 u0 com.roblox.client/com.roblox.client.ActivityNativeMain}"
+        );
+        assert_eq!(
+            parse_foreground_package(output).as_deref(),
+            Some("com.roblox.client")
         );
     }
 
