@@ -34,7 +34,7 @@ The script produces:
 | `rejoiner-windows-x86_64.exe` | Windows x64 |
 | `SHA256SUMS.txt` | SHA-256 checksums for all binaries |
 
-Use `-AndroidOnly` to skip the Windows binary. The script checks that each target output exists and generates checksums from the actual artifacts.
+Use `-AndroidOnly` to skip the Windows binary. Use `-WindowsOnly` to build the Windows binary without an NDK. The script checks that each target output exists and generates checksums from the actual artifacts.
 
 ## Publish a stable release
 
