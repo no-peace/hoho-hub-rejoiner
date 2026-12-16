@@ -16,7 +16,7 @@ pkg install curl
 curl -fsSL https://raw.githubusercontent.com/no-peace/hoho-hub-rejoiner/main/install.sh | bash
 ```
 
-The installer detects the Android ABI, downloads the matching binary from the configured stable GitHub Release, verifies SHA-256 and the executable version, then replaces the installed binary atomically. It does not build from source and does not overwrite the account configuration.
+The installer detects the Android ABI, reads the stable release manifest, and stops immediately when the maintainer has disabled the stable channel. When enabled, it downloads the matching binary from the configured stable GitHub Release, verifies SHA-256 and the executable version, then replaces the installed binary. If an installation attempt fails after the previous executable has been moved, the exit handler attempts to restore it. The installer does not build from source or overwrite the account configuration.
 
 Supported Android ABIs are published only when matching release assets exist:
 
@@ -48,7 +48,7 @@ irm https://raw.githubusercontent.com/no-peace/hoho-hub-rejoiner/main/install-wi
 The installer downloads the Windows x64 release, verifies its SHA-256 checksum and version, and installs it under:
 
 ```text
-%LOCALAPPDATA%\Programs\HohoRejoiner
+%LOCALAPPDATA%\\Programs\\HohoRejoiner
 ```
 
 It adds that directory to the current user's PATH. Open a new terminal after installation.
@@ -85,7 +85,7 @@ Rejoiner can start an assigned stopped MuMu VM, wait for Android boot completion
 The configuration is stored outside the executable and is preserved across upgrades.
 
 - Android: `$HOME/.config/hoho-rejoiner/config.json`
-- Windows: `%APPDATA%\hoho-rejoiner\config.json`
+- Windows: `%APPDATA%\\hoho-rejoiner\\config.json`
 
 The setup process can import the original Python `roblox_rejoin_noroot_config.json` accounts and game catalogue where compatible. It does not import anti-idle behavior or forced-restart settings.
 
@@ -95,7 +95,7 @@ Private-server links, access codes, and Job IDs are preserved in the account con
 
 The application checks the GitHub stable manifest no more than once per 24 hours. The maintainer controls whether a new stable version is offered by editing `updates/stable.json`:
 
-- `enabled: false`: clients do not offer the new update.
+- `enabled: false`: clients do not offer the new update, and the Termux installer refuses to install from the stable channel.
 - `enabled: true`: clients compare the configured version/tag with their installed version and ask before installing.
 
 The matching GitHub Release must be published with the correct platform assets and `SHA256SUMS.txt` before enabling the switch. Users can also run `rejoiner update` for a manual check.
