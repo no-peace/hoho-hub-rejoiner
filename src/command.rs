@@ -181,12 +181,20 @@ mod tests {
 
     #[test]
     fn bounded_runner_truncates_stdout_and_stderr_independently_and_drains_both() {
-        let script = if cfg!(windows) {
-            "powershell.exe -NoProfile -NonInteractive -Command \"[Console]::Out.Write('o' * 100000); [Console]::Error.Write('e' * 100000)\""
-        } else {
-            "head -c 100000 /dev/zero | tr '\\0' o; head -c 100000 /dev/zero | tr '\\0' e >&2"
-        };
-        let (program, args) = command_args(script);
+        #[cfg(windows)]
+        let (program, args) = (
+            "powershell.exe".to_owned(),
+            vec![
+                "-NoProfile".to_owned(),
+                "-NonInteractive".to_owned(),
+                "-Command".to_owned(),
+                "[Console]::Out.Write(('o' * 100000)); [Console]::Error.Write(('e' * 100000))".to_owned(),
+            ],
+        );
+        #[cfg(not(windows))]
+        let (program, args) = command_args(
+            "head -c 100000 /dev/zero | tr '\\0' o; head -c 100000 /dev/zero | tr '\\0' e >&2",
+        );
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         let result = run_bounded(&program, &args, Duration::from_secs(5), 128, 64).unwrap();
 
