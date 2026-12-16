@@ -318,10 +318,17 @@ pub fn run(
                 runtime.missed_checks = 0;
                 runtime.loading_until = None;
                 runtime.cooldown_until = None;
-                runtime.state.state = "running".into();
+                #[cfg(windows)]
+                let session_recovery_paused = runtime.state.state == "paused";
                 #[cfg(windows)]
                 {
-                    if runtime.session_disconnect_checks >= SESSION_DISCONNECT_CONFIRMATIONS
+                    runtime.state.state = if session_recovery_paused {
+                        "paused".into()
+                    } else {
+                        "running".into()
+                    };
+                    if !session_recovery_paused
+                        && session_disconnect_confirmed(runtime.session_disconnect_checks)
                         && runtime
                             .session_recovery_until
                             .is_none_or(|deadline| now >= deadline)
@@ -391,9 +398,10 @@ pub fn run(
                             }
                         }
                     }
-                    if runtime
-                        .session_recovery_until
-                        .is_some_and(|deadline| now < deadline)
+                    if !session_recovery_paused
+                        && runtime
+                            .session_recovery_until
+                            .is_some_and(|deadline| now < deadline)
                         && runtime.last_session_observation
                             != Some(crate::login_state::LoginState::ExperienceActive)
                     {
@@ -425,6 +433,10 @@ pub fn run(
                             }
                         }
                     }
+                }
+                #[cfg(not(windows))]
+                {
+                    runtime.state.state = "running".into();
                 }
                 continue;
             }
@@ -713,6 +725,11 @@ const SESSION_PROBE_INTERVAL: Duration = Duration::from_secs(15);
 const SESSION_DISCONNECT_CONFIRMATIONS: u32 = 2;
 
 #[cfg(windows)]
+fn session_disconnect_confirmed(checks: u32) -> bool {
+    checks >= SESSION_DISCONNECT_CONFIRMATIONS
+}
+
+#[cfg(windows)]
 fn session_probe_due(last_probe: Option<Instant>, now: Instant) -> bool {
     last_probe.is_none_or(|last| now.saturating_duration_since(last) >= SESSION_PROBE_INTERVAL)
 }
@@ -895,6 +912,14 @@ mod tests {
             running_since,
             running_since + MIN_HEALTHY_SESSION
         ));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_single_disconnect_observation_does_not_trigger_recovery() {
+        assert!(!super::session_disconnect_confirmed(0));
+        assert!(!super::session_disconnect_confirmed(1));
+        assert!(super::session_disconnect_confirmed(2));
     }
 
     #[cfg(windows)]
