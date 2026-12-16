@@ -1,6 +1,7 @@
 use crate::{command, config::TargetConfig, device::DeviceBackend, platform};
 use anyhow::{bail, Context, Result};
 use std::{net::Ipv6Addr, path::PathBuf, time::Duration};
+use zeroize::Zeroizing;
 
 const ADB_TIMEOUT: Duration = Duration::from_secs(8);
 const ROOT_TIMEOUT: Duration = Duration::from_secs(5);
@@ -108,7 +109,7 @@ impl AdbBackend {
         );
         let _ = self.shell(&["rm", "-f", &remote_path]);
 
-        let capture = (|| -> Result<String> {
+        let capture = (|| -> Result<Zeroizing<String>> {
             let _ = self.run(
                 &["shell", "uiautomator", "dump", "--compressed", &remote_path],
                 UI_DUMP_TIMEOUT,
@@ -132,7 +133,7 @@ impl AdbBackend {
             if !output.success() || output.stdout.len() > MAX_UI_DUMP_BYTES {
                 bail!("Android UI hierarchy could not be read within the safe size limit.");
             }
-            Ok(output.stdout)
+            Ok(Zeroizing::new(output.stdout))
         })();
 
         let cleanup = self.shell(&["rm", "-f", &remote_path]);
