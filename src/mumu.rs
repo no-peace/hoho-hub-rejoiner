@@ -320,7 +320,7 @@ pub fn stop(_vm_index: u32) -> Result<()> {
 mod adb_inventory_tests {
     #[test]
     fn parses_typed_mumu_instances_and_preserves_vm_to_endpoint_mapping() {
-        let output = r#"{"0":{"index":"0","name":"Main","is_process_started":true,"is_android_started":true,"adb_host":"127.0.0.1","adb_port":16384,"player_state":"start_finished"},"1":{"index":"1","name":"Alt","is_process_started":false,"is_android_started":false}}"#;
+        let output = r#"{"0":{"index":"0","name":"Main","is_process_started":true,"is_android_started":true,"adb_host_ip":"127.0.0.1","adb_port":16384,"player_state":"start_finished"},"1":{"index":"1","name":"Alt","is_process_started":false,"is_android_started":false}}"#;
         let instances = super::parse_instances(output).unwrap();
         assert_eq!(instances.len(), 2);
         assert_eq!(instances[0].vm_index, 0);
