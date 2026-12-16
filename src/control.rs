@@ -421,6 +421,51 @@ mod tests {
     }
 }
 
+
+#[cfg(all(test, windows))]
+mod windows_integration_tests {
+    use super::{is_monitor_active, request_stop, ControlServer};
+    use crate::paths::AppPaths;
+    use std::{
+        path::PathBuf,
+        sync::{
+            atomic::{AtomicBool, Ordering},
+            Arc,
+        },
+        time::{SystemTime, UNIX_EPOCH},
+    };
+
+    #[test]
+    fn windows_monitor_control_channel_stops_and_cleans_up() {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "hoho-control-test-{}-{unique}",
+            std::process::id()
+        ));
+        let paths = AppPaths {
+            config_dir: root.join("config"),
+            config_file: root.join("config/config.json"),
+            data_dir: root.join("data"),
+            log_dir: root.join("logs"),
+            report_dir: root.join("reports"),
+            runtime_dir: root.join("runtime"),
+        };
+        let running = Arc::new(AtomicBool::new(true));
+        let server = ControlServer::start(&paths, Arc::clone(&running)).unwrap();
+
+        assert!(is_monitor_active(&paths));
+        request_stop(&paths).unwrap();
+        assert!(!running.load(Ordering::SeqCst));
+
+        drop(server);
+        assert!(!is_monitor_active(&paths));
+        std::fs::remove_dir_all(PathBuf::from(root)).unwrap();
+    }
+}
+
 #[cfg(windows)]
 pub use windows_impl::{is_monitor_active, request_stop, ControlServer};
 
