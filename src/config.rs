@@ -1084,7 +1084,10 @@ fn manage_accounts_menu(paths: &AppPaths) -> Result<()> {
                 }
             );
             if let Some(vm_index) = account.mumu_vm_index {
-                println!("     MuMu VM: {vm_index} · auto-start: {}", account.mumu_auto_start);
+                println!(
+                    "     MuMu VM: {vm_index} · auto-start: {}",
+                    account.mumu_auto_start
+                );
             } else if let Some(serial) = &account.adb_serial {
                 println!("     ADB device: {serial}");
             }
@@ -1122,13 +1125,20 @@ fn manage_accounts_menu(paths: &AppPaths) -> Result<()> {
                         "  VM {} · {} · {}",
                         instance.vm_index,
                         instance.name,
-                        if instance.player_started { "running" } else { "stopped" }
+                        if instance.player_started {
+                            "running"
+                        } else {
+                            "stopped"
+                        }
                     );
                 }
                 let account_number = prompt_number("Account number", 1, updated.targets.len())?;
                 let vm_index = prompt_u64("MuMu VM index", 0)?;
                 let vm_index = u32::try_from(vm_index).context("MuMu VM index is too large")?;
-                if !instances.iter().any(|instance| instance.vm_index == vm_index) {
+                if !instances
+                    .iter()
+                    .any(|instance| instance.vm_index == vm_index)
+                {
                     ui::warning("That VM index was not found in MuMu's current inventory.");
                     continue;
                 }
@@ -1145,7 +1155,9 @@ fn manage_accounts_menu(paths: &AppPaths) -> Result<()> {
                 let name = account.name.clone();
                 updated.validate()?;
                 updated.save(&paths.config_file)?;
-                ui::success(&format!("Account '{name}' is assigned to MuMu VM {vm_index}."));
+                ui::success(&format!(
+                    "Account '{name}' is assigned to MuMu VM {vm_index}."
+                ));
             }
             "t" => {
                 let mut updated = AppConfig::load(&paths.config_file)?;
@@ -1556,5 +1568,4 @@ mod tests {
             .to_string()
             .contains("cannot use both a fixed ADB serial and a MuMu VM assignment"));
     }
-
 }
