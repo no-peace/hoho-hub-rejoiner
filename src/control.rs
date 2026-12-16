@@ -395,7 +395,7 @@ mod windows_impl {
         Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
     }
 
-    fn constant_time_equal(expected: &[u8], supplied: &[u8]) -> bool {
+    pub(super) fn constant_time_equal(expected: &[u8], supplied: &[u8]) -> bool {
         if expected.len() != supplied.len() {
             return false;
         }
