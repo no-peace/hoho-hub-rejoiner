@@ -58,13 +58,16 @@
 
 ### Priority 0 — actual Roblox experience-session detection
 
-- [x] Add a distinct read-only UI classification for explicit Roblox Error 277 / lost-game-server disconnect messages, with a generic-disconnect false-positive test.
-- [ ] Collect sanitized real UI hierarchy fixtures for active experience, Roblox Home, Error 277 disconnect, login, challenge, loading, and generic native alerts on MuMu Android 15.
-- [ ] Determine whether Roblox's custom-rendered disconnect dialog is exposed to UIAutomator. If not, evaluate screenshot/OCR or a minimal authenticated accessibility bridge; do not guess from SurfaceView presence.
-- [ ] Add a structured session observation model that keeps process, foreground, login/challenge, explicit disconnect, and active-experience evidence separate.
-- [ ] Validate positive active-experience evidence and explicit disconnect evidence across repeated transitions before wiring either into automatic recovery.
-- [ ] Run slow session probes outside the fast process poll; cache observations with timestamps and expire stale results to Unknown.
-- [ ] Add recovery hysteresis and tests so transient loading, backgrounding, unknown UI, ADB failures, and stale observations cannot trigger a relaunch.
+- [x] Add a distinct read-only UI classification for explicit Roblox Error 277 / lost-game-server disconnect messages and network-error dialogs, with generic-disconnect false-positive tests.
+- [x] Validate live MuMu Android 15 display selection: Roblox was focused on logical display 2 while the launcher was on display 0; capture the Roblox display by its physical SurfaceFlinger ID rather than assuming the default display.
+- [x] Implement bounded temporary screenshot capture and Windows-native OCR, with UIAutomator as a fallback when OCR cannot establish a state. Raw screenshots, hierarchy XML, and OCR text are not retained or logged.
+- [x] Add a structured visual observation to monitor status, keeping process state separate from likely active, loading, network-error, explicit disconnect, and Unknown UI evidence.
+- [x] Run visual probes asynchronously every 15 seconds, independently of the fast process poll; expire stalled probes and observations to Unknown after 45 seconds.
+- [x] Add two-observation disconnect hysteresis; loading, backgrounding, Unknown, stale results, and device/ADB errors do not trigger session recovery.
+- [x] Live-test repeated transitions on MuMu Android 15 with Blox Fruits: likely active → Error 1026 network-disconnect UI → automatic monitor rejoin request → loading → likely active. The process remained alive, so this did not increment the cold-start counter.
+- [ ] Validate the generic gameplay classifier and disconnect UI across several unrelated Roblox experiences and additional Android/MuMu versions.
+- [ ] Add richer sanitized OCR fixtures for Home, login, challenge, loading, network errors, and active experiences without storing full raw screen text.
+- [ ] Measure false-positive/false-negative behavior over longer monitoring sessions before treating visual activity as authoritative server health.
 
 ### Priority 1 — Windows/MuMu verification
 - [x] Run Windows local formatting, check, test, and Clippy gates for the login inspection implementation.
