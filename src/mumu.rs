@@ -333,11 +333,29 @@ pub fn ensure_instance_ready(vm_index: u32, auto_start: bool, timeout: Duration)
         }
         let remaining = remaining_timeout(deadline)?;
         let index = vm_index.to_string();
-        run_cli_with_timeout(
+        let cli = find_cli()?;
+        let launch = command::run_bounded(
+            &cli.to_string_lossy(),
             &["control", "--vmindex", &index, "launch"],
-            remaining.min(Duration::from_secs(30)),
+            remaining.min(Duration::from_secs(60)),
+            16 * 1024,
+            16 * 1024,
         )
-        .with_context(|| format!("MuMu accepted no confirmed startup request for VM {vm_index}"))?;
+        .with_context(|| format!("Could not request startup for MuMu VM {vm_index}"))?;
+
+        // A timeout is ambiguous: MuMu may have accepted the request before
+        // its CLI stopped responding. Continue observing the VM instead of
+        // treating the timeout as proof that startup failed.
+        if !launch.output.success() && !launch.output.timed_out {
+            let detail = if !launch.output.stderr.trim().is_empty() {
+                launch.output.stderr.trim()
+            } else if !launch.output.stdout.trim().is_empty() {
+                launch.output.stdout.trim()
+            } else {
+                "MuMu CLI rejected the startup request"
+            };
+            bail!("Could not start MuMu VM {vm_index}: {detail}");
+        }
     }
 
     let mut last_state = format!(
