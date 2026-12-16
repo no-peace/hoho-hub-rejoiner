@@ -15,6 +15,7 @@ pub enum LoginState {
     LikelyLoggedIn,
     LoggedOut,
     ChallengeRequired,
+    ExperienceDisconnected,
     NetworkError,
     Loading,
     Unknown,
@@ -26,6 +27,7 @@ impl LoginState {
             Self::LikelyLoggedIn => "Likely logged in (UI indicators only)",
             Self::LoggedOut => "Logged out",
             Self::ChallengeRequired => "Additional verification required",
+            Self::ExperienceDisconnected => "Disconnected from Roblox experience",
             Self::NetworkError => "Network or connection error",
             Self::Loading => "Loading",
             Self::Unknown => "Unknown",
@@ -199,6 +201,26 @@ pub fn classify(xml: &str) -> Result<LoginState> {
         return Ok(LoginState::ChallengeRequired);
     }
 
+    // Explicit Roblox experience-disconnect evidence is stronger than a
+    // generic network warning. Keep this separate so the monitor can later
+    // distinguish a lost game session from an app/process failure.
+    let disconnect_phrases = [
+        "lost connection to the game server",
+        "lost connection to game server",
+        "error code: 277",
+        "error code 277",
+        "error 277",
+        "disconnected from the game",
+        "disconnected from this experience",
+    ];
+    let experience_disconnected = nodes.iter().any(|node| {
+        (node.class.contains("textview") || node.class.contains("webview"))
+            && node.has_label(&disconnect_phrases)
+    });
+    if experience_disconnected {
+        return Ok(LoginState::ExperienceDisconnected);
+    }
+
     let network_phrases = [
         "network error",
         "connection error",
@@ -317,6 +339,32 @@ mod tests {
             r#"<node class="android.webkit.WebView" resource-id="com.roblox.client:id/captcha_container"/>"#,
         );
         assert_eq!(classify(&xml).unwrap(), LoginState::ChallengeRequired);
+    }
+
+    #[test]
+    fn detects_explicit_roblox_experience_disconnect_messages() {
+        let old_message = hierarchy(
+            r#"<node class="android.widget.TextView" text="Lost connection to the game server, please reconnect"/>"#,
+        );
+        let error_code = hierarchy(
+            r#"<node class="android.widget.TextView" text="Error Code: 277"/>"#,
+        );
+        assert_eq!(
+            classify(&old_message).unwrap(),
+            LoginState::ExperienceDisconnected
+        );
+        assert_eq!(
+            classify(&error_code).unwrap(),
+            LoginState::ExperienceDisconnected
+        );
+    }
+
+    #[test]
+    fn generic_disconnect_wording_is_not_enough_to_claim_experience_disconnect() {
+        let xml = hierarchy(
+            r#"<node class="android.widget.TextView" text="Your device was disconnected"/>"#,
+        );
+        assert_eq!(classify(&xml).unwrap(), LoginState::Unknown);
     }
 
     #[test]
