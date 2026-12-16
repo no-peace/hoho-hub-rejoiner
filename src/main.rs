@@ -1,11 +1,14 @@
+#[cfg(windows)]
 mod adb;
 mod command;
 mod config;
 mod control;
 mod device;
 mod doctor;
+#[cfg(target_os = "android")]
 mod fsutil;
 mod monitor;
+#[cfg(windows)]
 mod mumu;
 mod paths;
 mod platform;
@@ -25,7 +28,7 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 #[command(
     name = "rejoiner",
     version = VERSION,
-    about = "Roblox experience recovery for Android/Termux and ADB-connected devices"
+    about = "Roblox experience recovery for Android/Termux and Windows/MuMuPlayer"
 )]
 #[command(styles = ui::clap_styles())]
 struct Cli {
@@ -42,6 +45,7 @@ enum ConfigCommands {
     /// Validate the saved configuration.
     Validate,
 }
+#[cfg(windows)]
 #[derive(Debug, Subcommand)]
 enum MumuCommands {
     /// Discover MuMu instances and display their current state and ADB endpoints.
@@ -53,6 +57,7 @@ enum MumuCommands {
     /// Parse the current MuMu inventory and print its live ADB endpoints.
     Endpoints,
 }
+#[cfg(windows)]
 #[derive(Debug, Subcommand)]
 enum AdbCommands {
     /// List ADB devices and their current connection states.
@@ -72,11 +77,13 @@ enum TargetCommands {
     Enable { name: String },
     /// Disable a saved game profile.
     Disable { name: String },
+    #[cfg(windows)]
     /// Assign an ADB serial to a profile.
     Device {
         name: String,
         serial: Option<String>,
     },
+    #[cfg(windows)]
     /// Assign a MuMu VM index to an account. Omit the index to clear the assignment.
     Mumu { name: String, vm_index: Option<u32> },
 }
@@ -114,7 +121,7 @@ enum Commands {
     },
     /// Stop the active monitor and start it again in the foreground.
     Restart,
-    /// Request a graceful stop from another Termux session.
+    /// Request a graceful stop from another Rejoiner terminal session.
     Stop,
     /// Send one manual launch request for a configured target (does not count as a monitor launch).
     Test { target: String },
@@ -125,11 +132,13 @@ enum Commands {
         #[arg(long, default_value_t = 100)]
         lines: usize,
     },
+    #[cfg(windows)]
     /// Discover or connect Android devices through ADB.
     Adb {
         #[command(subcommand)]
         command: AdbCommands,
     },
+    #[cfg(windows)]
     /// Manage MuMu Player instances on the Windows host.
     Mumu {
         #[command(subcommand)]
@@ -202,6 +211,7 @@ fn run() -> Result<()> {
         Commands::Test { target } => test_target(&paths, &target),
         Commands::Logs { lines } => show_logs(&paths, lines),
         Commands::Update => update::run(),
+        #[cfg(windows)]
         Commands::Adb { command } => match command {
             AdbCommands::List => {
                 let devices = adb::AdbBackend::list_devices()?;
@@ -220,6 +230,7 @@ fn run() -> Result<()> {
             }
             AdbCommands::Connect { endpoint } => adb::AdbBackend::connect(&endpoint),
         },
+        #[cfg(windows)]
         Commands::Mumu { command } => match command {
             MumuCommands::List => mumu::list(),
             MumuCommands::Start { vm_index } => mumu::start(vm_index),
@@ -289,7 +300,7 @@ fn show_status(paths: &AppPaths, json: bool) -> Result<()> {
         .and_then(serde_json::Value::as_array);
     let snapshot = serde_json::json!({
         "application": "Hoho Rejoiner", "version": VERSION, "monitor": monitor_state,
-        "monitor_active": if cfg!(unix) { Some(monitor_active) } else { None::<bool> }, "last_monitor_snapshot": monitor_snapshot.clone(),
+        "monitor_active": if cfg!(any(unix, windows)) { Some(monitor_active) } else { None::<bool> }, "last_monitor_snapshot": monitor_snapshot.clone(),
         "configuration": if config.is_some() { "valid" } else { "not_configured_or_invalid" },
         "targets": config.as_ref().map(|value| value.targets.iter().map(|target| serde_json::json!({
             "name": target.name, "package": target.package, "enabled": target.enabled
@@ -362,10 +373,10 @@ fn show_status(paths: &AppPaths, json: bool) -> Result<()> {
     println!();
     println!("  Start          rejoiner start");
     println!("  Diagnostics    rejoiner doctor");
-    #[cfg(unix)]
-    println!("  Stop           Ctrl+C or rejoiner stop in a second Termux session");
-    #[cfg(not(unix))]
-    println!("  Stop           Ctrl+C (Windows cross-session stop is not available yet)");
+    #[cfg(any(unix, windows))]
+    println!("  Stop           Ctrl+C or rejoiner stop in another terminal session");
+    #[cfg(not(any(unix, windows)))]
+    println!("  Stop           Ctrl+C");
     Ok(())
 }
 
@@ -379,17 +390,7 @@ fn test_target(paths: &AppPaths, query: &str) -> Result<()> {
             target.name
         );
     }
-    let backend: Box<dyn DeviceBackend> = if let Some(vm_index) = target.mumu_vm_index {
-        Box::new(mumu::MumuBackend::new(vm_index, target.mumu_auto_start))
-    } else if let Some(serial) = &target.adb_serial {
-        Box::new(adb::AdbBackend::new(serial.clone())?)
-    } else if platform::is_termux() {
-        Box::new(LocalBackend)
-    } else {
-        anyhow::bail!(
-            "This Windows account has no MuMu VM assignment. Run 'rejoiner mumu list', then 'rejoiner target mumu ACCOUNT VM_INDEX'."
-        );
-    };
+    let backend = build_backend(target)?;
     if !backend.is_package_installed(&target.package)? {
         anyhow::bail!("The configured Android package is not installed on the selected device.");
     }
@@ -400,6 +401,39 @@ fn test_target(paths: &AppPaths, query: &str) -> Result<()> {
     ));
     Ok(())
 }
+fn build_backend(target: &crate::config::TargetConfig) -> Result<Box<dyn DeviceBackend>> {
+    #[cfg(windows)]
+    {
+        if let Some(vm_index) = target.mumu_vm_index {
+            return Ok(Box::new(mumu::MumuBackend::new(
+                vm_index,
+                target.mumu_auto_start,
+            )));
+        }
+        if let Some(serial) = &target.adb_serial {
+            return Ok(Box::new(adb::AdbBackend::new(serial.clone())?));
+        }
+        anyhow::bail!(
+            "Windows account '{}' has no device assignment. Assign a MuMu instance in Manage Accounts or use 'rejoiner target mumu ACCOUNT VM_INDEX'.",
+            target.name
+        );
+    }
+
+    #[cfg(target_os = "android")]
+    {
+        if target.mumu_vm_index.is_some() || target.adb_serial.is_some() {
+            anyhow::bail!("ADB and MuMu host assignments are supported only by the Windows build.");
+        }
+        Ok(Box::new(LocalBackend))
+    }
+
+    #[cfg(not(any(windows, target_os = "android")))]
+    {
+        let _ = target;
+        anyhow::bail!("Rejoiner supports Android/Termux and Windows/MuMuPlayer builds only.");
+    }
+}
+
 fn show_logs(paths: &AppPaths, requested_lines: usize) -> Result<()> {
     let path = paths.log_dir.join("rejoiner.log");
     let backup = paths.log_dir.join("rejoiner.log.1");
@@ -497,9 +531,11 @@ fn manage_target(paths: &AppPaths, command: TargetCommands) -> Result<()> {
         }
         TargetCommands::Enable { name } => set_target_enabled(paths, &name, true),
         TargetCommands::Disable { name } => set_target_enabled(paths, &name, false),
+        #[cfg(windows)]
         TargetCommands::Device { name, serial } => {
             set_target_device(paths, &name, serial.as_deref())
         }
+        #[cfg(windows)]
         TargetCommands::Mumu { name, vm_index } => set_target_mumu(paths, &name, vm_index),
     }
 }
@@ -764,19 +800,10 @@ fn start_monitor(paths: &AppPaths, requested_target: Option<&str>, all: bool) ->
     // but independently instantiated for each account runtime.
     let mut backends: Vec<Box<dyn DeviceBackend>> = Vec::with_capacity(config.targets.len());
     for target in &config.targets {
-        let backend: Box<dyn DeviceBackend> = if !target.enabled {
-            Box::new(LocalBackend)
-        } else if let Some(vm_index) = target.mumu_vm_index {
-            Box::new(mumu::MumuBackend::new(vm_index, target.mumu_auto_start))
-        } else if let Some(serial) = &target.adb_serial {
-            Box::new(adb::AdbBackend::new(serial.clone())?)
-        } else if platform::is_termux() {
-            Box::new(LocalBackend)
+        let backend: Box<dyn DeviceBackend> = if target.enabled {
+            build_backend(target)?
         } else {
-            anyhow::bail!(
-                "Windows account '{}' has no MuMu VM assignment. Run 'rejoiner mumu list', then 'rejoiner target mumu ACCOUNT VM_INDEX'.",
-                target.name
-            );
+            Box::new(LocalBackend)
         };
         backends.push(backend);
     }
