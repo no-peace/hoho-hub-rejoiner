@@ -8,9 +8,6 @@ use std::{
     io::{self, Write},
 };
 
-#[cfg(windows)]
-use crate::mumu;
-
 fn prompt_target(
     index: usize,
     detected_packages: &[String],
