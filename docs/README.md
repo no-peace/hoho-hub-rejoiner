@@ -39,6 +39,7 @@ A historical audit or plan snapshot is not proof that a feature is still missing
 - [Engineering roadmap](PLAN.md)
 - [Historical Android/Termux rewrite baseline](RUST-TERMUX-REWRITE.md) — retained for context; not the current product specification or work tracker.
 - [Device testing record](DEVICE-TESTING-AND-MUMU-ADB.md)
+- [Android session-health signal research](SESSION-HEALTH-RESEARCH.md) — signal reliability, permission limits, and validation sequence.
 - [Audit overview](AUDIT.md)
 
 ## Where to record future work
