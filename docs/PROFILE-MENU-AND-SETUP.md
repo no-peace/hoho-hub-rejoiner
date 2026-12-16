@@ -40,9 +40,12 @@ Disabled profiles remain visible so the user can see what is saved. Selecting on
 
 ### All-profile monitoring
 
-`rejoiner start --all` is an advanced mode. It monitors every enabled profile without opening the picker or issuing a single user-selected initial launch. Because process presence is package-scoped rather than profile-scoped, this mode rejects duplicate enabled package IDs: it must not start two independent monitor loops for the same Roblox process.
+`rejoiner start --all` is an advanced mode. It monitors every enabled profile without opening the picker or issuing a single user-selected initial launch.
 
-When all-profile monitoring is used with unique package IDs, the existing recovery engine launches each configured destination only when its corresponding process is absent and the recovery conditions are met.
+- **Android / Termux:** process presence is package-scoped on one device, so duplicate enabled package IDs are rejected. Multiple profiles can share a package for interactive selection, but cannot be monitored as separate processes on the same Android installation.
+- **Windows:** every enabled account must have a distinct MuMu VM or explicit ADB device assignment. Different VMs may use the same Roblox package because each has its own Android runtime. Rejoiner validates device assignments and creates separate backend/monitor runtimes.
+
+In both modes, process presence does not establish that the Roblox server session is healthy.
 
 ## Setup behavior
 
