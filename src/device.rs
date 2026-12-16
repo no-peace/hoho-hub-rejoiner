@@ -8,6 +8,12 @@ pub trait DeviceBackend: Send + Sync {
     fn is_process_running(&self, package: &str) -> Result<bool>;
     fn launch(&self, target: &TargetConfig) -> Result<()>;
 
+    /// Read-only foreground package probe; None means the device did not expose a reliable result.
+    #[cfg(windows)]
+    fn foreground_package(&self) -> Result<Option<String>> {
+        Ok(None)
+    }
+
     /// Read-only Roblox login UI inspection on Windows-hosted ADB devices.
     #[cfg(windows)]
     fn login_state(&self) -> Result<crate::login_state::LoginState>;
