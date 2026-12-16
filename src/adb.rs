@@ -96,13 +96,7 @@ impl AdbBackend {
             println!("No logcat data was read.");
             return Ok(());
         }
-        let pid = pid_result
-            .output
-            .stdout
-            .split_whitespace()
-            .find(|candidate| {
-                !candidate.is_empty() && candidate.bytes().all(|byte| byte.is_ascii_digit())
-            });
+        let pid = first_pid(&pid_result.output.stdout);
         let Some(pid) = pid else {
             println!("Roblox process PID: not currently visible.");
             println!("No logcat data was read.");
@@ -118,13 +112,7 @@ impl AdbBackend {
             4_096,
         )?;
         let pid_after = run_bounded(&["pidof", package], ADB_TIMEOUT, 256, 1_024)?;
-        let current_pid = pid_after
-            .output
-            .stdout
-            .split_whitespace()
-            .find(|candidate| {
-                !candidate.is_empty() && candidate.bytes().all(|byte| byte.is_ascii_digit())
-            });
+        let current_pid = first_pid(&pid_after.output.stdout);
         let diagnostic = format!(
             "{} {}",
             read.output.stdout.to_ascii_lowercase(),
@@ -136,7 +124,10 @@ impl AdbBackend {
             println!(
                 "PID-scoped logcat read: output exceeded the capture limit; result is incomplete."
             );
-        } else if pid_after.output.timed_out || current_pid != Some(pid) {
+        } else if pid_after.output.timed_out
+            || !pid_after.output.success()
+            || current_pid != Some(pid)
+        {
             println!("PID-scoped logcat read: process PID changed or became unavailable; result is Unknown.");
         } else if diagnostic.contains("permission denied")
             || diagnostic.contains("not allowed to read")
@@ -481,6 +472,15 @@ pub fn parse_foreground_package(output: &str) -> Option<String> {
 fn process_list_contains(output: &str, package: &str) -> bool {
     crate::process::process_list_contains(output, package)
 }
+
+/// Select the primary positive numeric PID from Android's pidof output.
+fn first_pid(output: &str) -> Option<&str> {
+    output.split_whitespace().find(|candidate| {
+        candidate
+            .parse::<u32>()
+            .is_ok_and(|pid| pid > 0)
+    })
+}
 fn validate_serial(value: &str) -> Result<()> {
     if value.is_empty()
         || value.len() > 256
@@ -689,6 +689,16 @@ mod tests {
         let argument_only = "USER PID NAME ARGS\nu0_a60 104 com.example.other com.roblox.client\n";
         assert!(!process_list_contains(argument_only, "com.roblox.client"));
     }
+    #[test]
+    fn parses_only_positive_numeric_pids_from_pidof_output() {
+        assert_eq!(first_pid("1919"), Some("1919"));
+        assert_eq!(first_pid("1919 1920"), Some("1919"));
+        assert_eq!(first_pid("  1919\\n"), Some("1919"));
+        assert_eq!(first_pid("0 1919"), Some("1919"));
+        assert_eq!(first_pid("not-a-pid"), None);
+        assert_eq!(first_pid(""), None);
+    }
+
     #[test]
     fn validates_host_port_and_bracketed_ipv6_endpoints() {
         assert!(validate_endpoint("127.0.0.1").is_err());
