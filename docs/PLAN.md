@@ -78,20 +78,24 @@
 
 ## Verification record at this snapshot
 
-The latest local Windows verification for the login inspection implementation passed:
+The latest local Windows verification, after the monitor snapshot-cadence change, passed:
 - `cargo fmt --check`
 - `cargo check --locked`
-- `cargo test --locked` — 64 passed, 0 failed
+- `cargo test --locked` — 65 passed, 0 failed
 - `cargo clippy --locked -- -D warnings`
-- `cargo run --locked -- login --help` and `cargo run --locked -- login status --help`
+- `bash -n install.sh`
+- `bash -n uninstall.sh`
 - `git diff --check`
 
-A live command smoke test started VM 0 (confirmed stopped before test), ran `rejoiner login status \"Main Account\"`, returned `Unknown` without exposing UI text, and stopped VM 0 afterward. Final MuMu inventory showed VM 0 and VM 1 stopped. ADB retained an offline transport row after shutdown; this is not a running VM. The test did not validate a known Roblox login screen. No CI or GitHub Actions were run.
-- `git diff --check`
+The new monitor test verifies that a JSON snapshot is written immediately when visible status changes and otherwise no more often than the five-second heartbeat. The terminal dashboard remains on its one-second refresh cadence. The Termux installer now validates manifest schema/channel, refuses a disabled stable channel, and attempts to restore the previous executable if installation exits before commit. Both shell scripts passed syntax validation; the disabled-channel behavior was reviewed against the current manifest (`enabled: false`) but the installer was not run against a live release.
+
+Previous live command smoke test (2026-12-17): VM 0 was started for `rejoiner login status "Main Account"`, which returned `Unknown` without exposing UI text. VM 0 was stopped afterward, and final MuMu inventory showed VM 0 and VM 1 stopped. ADB retained an offline transport row after shutdown; this is not a running VM. The test did not validate a known Roblox login screen.
+
+No MuMu instance was started during the latest code/installer verification. No CI or GitHub Actions were run.
 - `git status --short --branch` — clean
 - `git rev-list --left-right --count HEAD...origin/main` — `0 0`
 
-This is a source/build/test record, not a claim that the current MuMu instances were online or that separate-account Roblox behavior was verified in this run. No CI was run.
+This is a source/build/test record, not a claim that Roblox server-session behavior or separate-account MuMu isolation was verified.
 
 ## Non-goals and invariants
 
