@@ -8,11 +8,11 @@ mod credentials;
 mod device;
 mod doctor;
 mod fsutil;
+#[cfg(windows)]
+mod login_state;
 mod monitor;
 #[cfg(windows)]
 mod mumu;
-#[cfg(windows)]
-mod login_state;
 mod paths;
 mod platform;
 mod ui;
@@ -621,7 +621,7 @@ fn manage_credentials(paths: &AppPaths, command: CredentialCommands) -> Result<(
             }
             let username = username.trim().to_owned();
             let password = zeroize::Zeroizing::new(rpassword::prompt_password(
-                "Roblox password (input hidden): "
+                "Roblox password (input hidden): ",
             )?);
             if password.is_empty() {
                 anyhow::bail!("Password cannot be empty.");
@@ -1265,3 +1265,5 @@ mod tests {
         assert!(validate_all_profiles(&config).is_err());
     }
 }
+
+[executed on device: LAPTOP-IMF92QBC (efda119c-91a6-4721-8982-4dac3bec9988)]
