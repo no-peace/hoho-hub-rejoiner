@@ -100,6 +100,7 @@ On Windows, `rejoiner credentials set/status/remove` stores optional credentials
 - Use argument vectors; never build shell commands by interpolating profile data.
 - Treat unknown device state as unavailable, not as proof of Roblox process absence.
 - Treat local Android package/process command failures as device errors, not as proof that Roblox is absent or uninstalled.
+- On Termux, if the basic `/proc/self/status` versus `/proc/1/status` probe suggests cross-process visibility is restricted, a missing package process is reported as an unavailable observation and the monitor backs off rather than launching on an unverified absence. The doctor reports this as a warning; the probe is heuristic and does not guarantee visibility of every app.
 - Do not automatically repeat non-idempotent launch requests after ambiguous timeouts.
 - Keep secrets out of logs, diagnostics, and normal status output.
 - Stop or back off safely when a device is unavailable.
