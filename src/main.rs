@@ -15,6 +15,8 @@ mod login_state;
 mod monitor;
 #[cfg(windows)]
 mod mumu;
+#[cfg(windows)]
+mod ocr;
 mod paths;
 mod platform;
 mod process;
