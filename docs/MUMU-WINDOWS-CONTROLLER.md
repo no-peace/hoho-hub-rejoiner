@@ -1,6 +1,6 @@
 # Windows / MuMuPlayer controller
 
-**Status date:** 2026-12-16
+**Status date:** 2026-12-17
 **Implementation status:** MuMu lifecycle management, VM assignment, ADB readiness/reconnect, and independent per-account monitor runtimes are implemented in the Rust source. Local Windows Rust verification has passed. Live Roblox session isolation across different accounts still requires dedicated verification.
 
 ## Responsibilities
@@ -86,7 +86,7 @@ rejoiner credentials status "Account name"
 rejoiner credentials remove "Account name"
 ```
 
-They store optional username/password data in the current Windows user's Credential Manager. The retrieval function is not yet consumed by a login workflow. These commands do **not** perform automatic sign-in. Do not use cookies, session-token injection, password typing into an uncertain foreground window, CAPTCHA bypass, or automated 2FA.
+They store optional username/password data in the current Windows user's Credential Manager. The retrieval function is not yet consumed by a login workflow. These commands do **not** perform automatic sign-in. The retrieved password wrapper uses zeroizing application-owned buffers and redacted debug formatting, but this is not a guarantee that every operating-system or runtime copy is erased. The login-state detector is not implemented yet. Do not use cookies, session-token injection, password typing into an uncertain foreground window, CAPTCHA bypass, or automated 2FA.
 
 ## Verification boundary
 
