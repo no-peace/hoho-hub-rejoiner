@@ -37,6 +37,7 @@ The project does not use CI/GitHub Actions. Verification is performed locally an
 - Assigns each Windows account to a distinct MuMu VM and monitors separate devices independently.
 - Reconnects to a refreshed MuMu ADB endpoint after recoverable transport failures.
 - Stores optional Windows Roblox username/password entries in Windows Credential Manager. This is groundwork only; automatic Roblox login is not implemented.
+- On Windows, `rejoiner login status ACCOUNT` performs read-only inspection of the assigned device's Roblox UI. It never starts MuMu or enters credentials, and reports `Unknown` when evidence is insufficient.
 
 ## Important detection limits
 
@@ -119,7 +120,7 @@ rejoiner credentials status "Account name"
 rejoiner credentials remove "Account name"
 ```
 
-Credential commands operate only on the Windows Credential Manager vault. They do not currently automate Roblox sign-in. Do not send passwords, cookies, recovery codes, or 2FA codes to anyone.
+Credential commands operate only on the Windows Credential Manager vault. `login status` requires the assigned device to already be running and performs no input. Its likely-logged-in label is a UI indication, not proof of a server session. Neither command automates Roblox sign-in. Do not send passwords, cookies, recovery codes, or 2FA codes to anyone.
 
 ## Data and privacy
 
