@@ -94,4 +94,4 @@ The APK version is independent from the Rust CLI version.
 ### Verification
 - APK source-level implementation is documented separately. No APK build or physical-device result is implied by the Rust CLI verification above.
 
-- Research-only: confirmed AOSP PID-filtering and bounded-tail semantics for logcat. Identified unbounded stdout/stderr capture in the generic command runner as a prerequisite blocker. A controlled MuMu startup probe did not reach Android/ADB readiness; VM 0 was stopped and both instances were confirmed stopped. No logcat code or monitor integration was added.
+- Research-only: confirmed AOSP PID-filtering and bounded-tail semantics for logcat. Added and tested a bounded subprocess runner with independent stdout/stderr byte caps and pipe draining; MuMu launch requests use this path. A controlled MuMu startup probe did not establish Android/ADB readiness and was followed by an explicit manual VM 0 shutdown. The startup-wait implementation itself does not issue shutdown. No logcat code or monitor integration was added.
