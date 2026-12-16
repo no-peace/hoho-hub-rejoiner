@@ -41,8 +41,13 @@ fn find_cli() -> Result<PathBuf> {
 
 #[cfg(windows)]
 fn run_cli(args: &[&str]) -> Result<()> {
+    run_cli_with_timeout(args, COMMAND_TIMEOUT)
+}
+
+#[cfg(windows)]
+fn run_cli_with_timeout(args: &[&str], timeout: Duration) -> Result<()> {
     let cli = find_cli()?;
-    let output = command::run(&cli.to_string_lossy(), args, COMMAND_TIMEOUT)
+    let output = command::run(&cli.to_string_lossy(), args, timeout)
         .with_context(|| format!("Could not execute MuMu CLI at {}", cli.display()))?;
 
     if !output.success() {
@@ -178,11 +183,16 @@ fn collect_json_instances(
 /// read from the current inventory; they are not derived from VM indexes.
 #[cfg(windows)]
 pub fn instances() -> Result<Vec<MumuInstance>> {
+    instances_with_timeout(COMMAND_TIMEOUT)
+}
+
+#[cfg(windows)]
+fn instances_with_timeout(timeout: Duration) -> Result<Vec<MumuInstance>> {
     let cli = find_cli()?;
     let output = command::run(
         &cli.to_string_lossy(),
         &["info", "--vmindex", "all"],
-        COMMAND_TIMEOUT,
+        timeout,
     )
     .context("Could not query MuMu's current instance inventory")?;
     if !output.success() {
@@ -276,27 +286,52 @@ impl crate::device::DeviceBackend for MumuBackend {
 
 #[cfg(windows)]
 pub fn ensure_instance_ready(vm_index: u32, auto_start: bool, timeout: Duration) -> Result<String> {
-    let initial = instances()?
+    let deadline = std::time::Instant::now() + timeout;
+    let initial_timeout = remaining_timeout(deadline)?.min(Duration::from_secs(15));
+    let initial = instances_with_timeout(initial_timeout)?
         .into_iter()
         .find(|instance| instance.vm_index == vm_index)
         .with_context(|| format!("MuMu VM {vm_index} does not exist"))?;
+
     if !initial.player_started {
         if !auto_start {
             bail!(
                 "MuMu VM {vm_index} is stopped and automatic start is disabled for this account."
             );
         }
-        start(vm_index)?;
+        let remaining = remaining_timeout(deadline)?;
+        let index = vm_index.to_string();
+        run_cli_with_timeout(
+            &["control", "--vmindex", &index, "launch"],
+            remaining.min(Duration::from_secs(30)),
+        )
+        .with_context(|| format!("MuMu accepted no confirmed startup request for VM {vm_index}"))?;
     }
 
-    let deadline = std::time::Instant::now() + timeout;
+    let mut last_state = format!(
+        "player={}, Android={}, state={}",
+        if initial.player_started { "running" } else { "stopped" },
+        if initial.android_started { "started" } else { "stopped" },
+        initial.player_state.as_deref().unwrap_or("unknown")
+    );
     loop {
-        let current = instances()?
+        let remaining = remaining_timeout(deadline)
+            .with_context(|| format!("Timed out waiting for MuMu VM {vm_index}; last observed state: {last_state}"))?;
+        let current = instances_with_timeout(remaining.min(Duration::from_secs(10)))?
             .into_iter()
             .find(|instance| instance.vm_index == vm_index)
             .with_context(|| {
-                format!("MuMu VM {vm_index} disappeared from the instance inventory")
+                format!(
+                    "MuMu VM {vm_index} disappeared from the instance inventory; last observed state: {last_state}"
+                )
             })?;
+        last_state = format!(
+            "player={}, Android={}, state={}",
+            if current.player_started { "running" } else { "stopped" },
+            if current.android_started { "started" } else { "stopped" },
+            current.player_state.as_deref().unwrap_or("unknown")
+        );
+
         let last_adb_error = if current.player_started && current.android_started {
             if let Some(endpoint) = current.adb_endpoint() {
                 match crate::adb::AdbBackend::connect(&endpoint)
@@ -316,11 +351,21 @@ pub fn ensure_instance_ready(vm_index: u32, auto_start: bool, timeout: Duration)
             "MuMu player or Android is not ready yet".to_owned()
         };
 
-        if std::time::Instant::now() >= deadline {
-            bail!("Timed out waiting for MuMu VM {vm_index} to become ready: {last_adb_error}");
-        }
-        std::thread::sleep(Duration::from_secs(2));
+        let remaining = remaining_timeout(deadline).with_context(|| {
+            format!(
+                "Timed out waiting for MuMu VM {vm_index}: {last_adb_error}; last observed state: {last_state}"
+            )
+        })?;
+        std::thread::sleep(remaining.min(Duration::from_secs(2)));
     }
+}
+
+#[cfg(windows)]
+fn remaining_timeout(deadline: std::time::Instant) -> Result<Duration> {
+    deadline
+        .checked_duration_since(std::time::Instant::now())
+        .filter(|remaining| !remaining.is_zero())
+        .context("MuMu startup deadline expired")
 }
 
 #[cfg(windows)]
