@@ -93,6 +93,8 @@ The Rust monitor is process-level:
 - `ps` parsing examines only the `NAME`, `CMD`, or `ARGS` column, never arbitrary command-line arguments.
 - Consecutive failure history is reset only after 25 seconds of continuously observed primary-process presence. A brief launch followed by a crash therefore retains its backoff history.
 - None of these proves that Roblox joined the intended experience or remains connected to a server.
+- The read-only UI classifier can now identify explicit Error 277 / "lost connection to the game server" wording as `ExperienceDisconnected`, distinct from generic network errors. This is a classifier capability only: it is not called by the monitor, and real Roblox/MuMu accessibility fixtures are still required before it can drive recovery.
+- A different foreground package means Roblox is backgrounded, not necessarily disconnected. A Roblox SurfaceView means the renderer owns a surface, not necessarily that an experience is active.
 
 The APK's AccessibilityService is a separate best-effort screen-observation path. There is no authenticated bridge from APK screen state into the Rust monitor.
 
