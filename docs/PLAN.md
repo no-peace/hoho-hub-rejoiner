@@ -77,7 +77,7 @@
 - [ ] Verify installer upgrade/rollback and checksum handling for each published architecture.
 - [ ] Complete release gates in [RELEASING.md](RELEASING.md).
 
-The PID-scoped logcat review confirms the AOSP semantics of `--pid`, `-t`, `-T`, and `-m`, but actual PID-filtered reads on MuMu remain unverified because the previous controlled VM startup did not reach Android/ADB readiness. A bounded-output subprocess path now exists and is used for MuMu launch requests; logcat still needs a dedicated diagnostic integration and runtime validation. No logcat signal is implemented or connected to recovery. The detailed Android foreground, UI hierarchy, network-counter, and PID-scoped logcat signal review is documented in [Session-health signal research](SESSION-HEALTH-RESEARCH.md). The foreground package probe is diagnostic only; no new session-health signal is wired into automatic recovery.
+The PID-scoped logcat review confirms the AOSP semantics of `--pid`, `-t`, `-T`, and `-m`, but actual PID-filtered reads on MuMu remain unverified. A bounded-output subprocess path exists and is used for MuMu launch requests; logcat still needs a dedicated diagnostic integration and runtime validation. No logcat signal is implemented or connected to recovery. The detailed Android foreground, UI hierarchy, network-counter, and PID-scoped logcat signal review is documented in [Session-health signal research](SESSION-HEALTH-RESEARCH.md). The foreground package probe is diagnostic only; no new session-health signal is wired into automatic recovery.
 
 ## Verification record at this snapshot
 
@@ -94,7 +94,7 @@ Configuration responsibilities are now split into `schema.rs`, `validate.rs`, `m
 
 Previous live command smoke test (2026-12-17): VM 0 was started for `rejoiner login status "Main Account"`, which returned `Unknown` without exposing UI text. VM 0 was stopped afterward, and final MuMu inventory showed VM 0 and VM 1 stopped. ADB retained an offline transport row after shutdown; this is not a running VM. The test did not validate a known Roblox login screen. A later read-only `rejoiner mumu list` inventory check confirmed VM 0 and VM 1 remained stopped; no instance was started for the foreground-preflight or classifier changes.
 
-No MuMu instance was started during the latest code verification. The prior inconclusive startup probe was followed by manual cleanup that stopped VM 0; the new code has not yet had a live boot-duration test. No CI or GitHub Actions were run.
+No MuMu instance was started during the latest code verification. The earlier startup probe was followed by an explicit manual shutdown of VM 0 after the readiness check failed to establish ADB readiness. That cleanup was not performed by the startup-wait code. The next runtime test must leave the VM running throughout its boot period and must not issue shutdown on timeout or inconclusive ADB state; stop only after the test is complete and only when explicitly authorized. No CI or GitHub Actions were run.
 - `git status --short --branch` — clean
 - `git rev-list --left-right --count HEAD...origin/main` — `0 0`
 
