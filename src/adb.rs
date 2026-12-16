@@ -475,11 +475,9 @@ fn process_list_contains(output: &str, package: &str) -> bool {
 
 /// Select the primary positive numeric PID from Android's pidof output.
 fn first_pid(output: &str) -> Option<&str> {
-    output.split_whitespace().find(|candidate| {
-        candidate
-            .parse::<u32>()
-            .is_ok_and(|pid| pid > 0)
-    })
+    output
+        .split_whitespace()
+        .find(|candidate| candidate.parse::<u32>().is_ok_and(|pid| pid > 0))
 }
 fn validate_serial(value: &str) -> Result<()> {
     if value.is_empty()
