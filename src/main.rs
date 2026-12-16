@@ -828,7 +828,10 @@ fn profile_destination_summary(target: &crate::config::TargetConfig) -> String {
         if target.place_id.is_empty() {
             "private server details configured".into()
         } else {
-            format!("private server details configured · Place ID {}", target.place_id)
+            format!(
+                "private server details configured · Place ID {}",
+                target.place_id
+            )
         }
     } else if !target.place_id.is_empty() {
         format!("Place ID {}", target.place_id)
@@ -891,7 +894,10 @@ fn show_config(paths: &AppPaths) -> Result<()> {
             },
             target.game
         );
-        println!("      Destination: {}", profile_destination_summary(&target));
+        println!(
+            "      Destination: {}",
+            profile_destination_summary(&target)
+        );
     }
     Ok(())
 }
