@@ -663,7 +663,6 @@ mod tests {
         );
     }
 
-
     #[test]
     fn sanitized_ocr_state_fixtures_cover_common_non_active_and_active_screens() {
         let fixtures = [
@@ -682,11 +681,7 @@ mod tests {
                 "Verify your identity Enter verification code",
                 LoginState::ChallengeRequired,
             ),
-            (
-                "loading",
-                "Joining server Please wait",
-                LoginState::Loading,
-            ),
+            ("loading", "Joining server Please wait", LoginState::Loading),
             (
                 "network_error",
                 "Please check your internet connection and try again",
