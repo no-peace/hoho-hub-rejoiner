@@ -1,0 +1,49 @@
+# Security model and boundaries
+
+## Sensitive data
+
+The configuration file may contain private-server links, access codes, Job IDs, and a Discord webhook URL. Protect it as user data. Windows Credential Manager may separately contain an optional Roblox username/password pair saved through the Windows-only credentials commands.
+
+Never commit or publish:
+- Real configuration files.
+- Roblox passwords, recovery codes, or 2FA codes.
+- `.ROBLOSECURITY` cookies or other session tokens.
+- Private-server URLs or access codes.
+- Discord webhook URLs.
+- Raw UI hierarchy dumps or diagnostic captures containing account data.
+
+## Credential storage
+
+The optional Windows credential vault uses the current Windows user's Credential Manager generic-credential API. Its target is namespaced by account name. The CLI can save, check, and remove entries without printing the password.
+
+The retrieval function is not yet integrated into a login workflow. The monitor does not currently read saved credentials. Credential storage is not an automatic-login feature and should be considered groundwork only.
+
+Roblox authentication remains user-controlled. Use the Roblox app's normal sign-in flow or official Quick Login. Rejoiner must not extract/replay cookies, read private Roblox app databases, inject session tokens, type passwords into an uncertain foreground window, bypass CAPTCHA, or automate 2FA.
+
+## Process and device commands
+
+- Execute external programs using argument arrays, not shell strings built from user-controlled input.
+- Bound process execution with timeouts.
+- Scope ADB operations to the selected serial.
+- Discover MuMu ADB endpoints from current MuMu inventory; never infer ports from VM index.
+- Treat stale or unavailable ADB state as a device error, not as proof that Roblox is absent.
+- Do not repeat a launch request automatically when a timeout leaves its outcome uncertain.
+
+## Logs and diagnostics
+
+Operational logs and doctor reports must not contain passwords, cookies, access codes, private URLs, or webhook credentials. Diagnostic output should contain only the minimum device and application information needed to troubleshoot.
+
+When sharing a report, inspect it first for device identifiers or personal information. Never attach a raw credential-vault export or Roblox UI dump.
+
+## Product safety invariants
+
+- No anti-AFK behavior, gameplay macros, synthetic taps, movement, or input automation.
+- No CAPTCHA bypass or 2FA automation.
+- No credential harvesting, cookie extraction, session replay, or token injection.
+- No unauthenticated LAN ADB exposure.
+- Do not claim a successful Roblox server join from process presence or Android launch acceptance.
+- Do not claim account isolation until different-account multi-instance testing supports it.
+
+## Reporting a security issue
+
+Do not post secrets or exploit details in a public issue. Provide a concise description, affected version/platform, reproducible non-sensitive steps, and sanitized logs. Keep credentials and real Roblox account identifiers out of the report.
