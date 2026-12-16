@@ -99,6 +99,29 @@ impl AdbBackend {
         Ok(parse_devices(&output.stdout))
     }
 
+    /// Return the package owning the top-resumed activity, with older Android
+    /// activity/window fields as conservative fallbacks.
+    pub fn foreground_package(&self) -> Result<Option<String>> {
+        let activity = self.run(
+            &["shell", "dumpsys", "activity", "activities"],
+            Duration::from_secs(5),
+        )?;
+        if !activity.timed_out && activity.success() {
+            if let Some(package) = parse_foreground_package(&activity.stdout) {
+                return Ok(Some(package));
+            }
+        }
+
+        let window = self.run(
+            &["shell", "dumpsys", "window"],
+            Duration::from_secs(5),
+        )?;
+        if !window.timed_out && window.success() {
+            return Ok(parse_foreground_package(&window.stdout));
+        }
+        Ok(None)
+    }
+
     /// Inspect the selected device's Roblox UI without retaining or printing its contents.
     /// UIAutomator may return a non-zero exit status while still writing a valid dump,
     /// so the bounded output file is validated independently of that exit status.
@@ -226,6 +249,10 @@ impl DeviceBackend for AdbBackend {
         Ok(process_list_contains(&ps.stdout, package))
     }
 
+    fn foreground_package(&self) -> Result<Option<String>> {
+        AdbBackend::foreground_package(self)
+    }
+
     fn login_state(&self) -> Result<crate::login_state::LoginState> {
         AdbBackend::login_state(self)
     }
@@ -306,6 +333,41 @@ pub fn parse_devices(output: &str) -> Vec<AdbDevice> {
             })
         })
         .collect()
+}
+
+/// Parse the most authoritative foreground component available in dumpsys output.
+/// Prefer top-resumed activity; use focused-window fields only as fallbacks.
+pub fn parse_foreground_package(output: &str) -> Option<String> {
+    const MARKERS: &[&str] = &[
+        "topresumedactivity",
+        "mresumedactivity",
+        "resumedactivity",
+        "mfocusedapp",
+        "mcurrentfocus",
+    ];
+    for marker in MARKERS {
+        for line in output.lines() {
+            if line.to_ascii_lowercase().contains(marker) {
+                if let Some(package) = line.split_whitespace().find_map(|token| {
+                    let token = token.trim_matches(|character: char| {
+                        !character.is_ascii_alphanumeric()
+                            && character != '.'
+                            && character != '_'
+                            && character != '/'
+                    });
+                    let (package, _) = token.split_once('/')?;
+                    if platform::valid_package(package) {
+                        Some(package.to_owned())
+                    } else {
+                        None
+                    }
+                }) {
+                    return Some(package);
+                }
+            }
+        }
+    }
+    None
 }
 
 fn process_list_contains(output: &str, package: &str) -> bool {
