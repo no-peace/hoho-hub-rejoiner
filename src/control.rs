@@ -420,7 +420,6 @@ mod tests {
     }
 }
 
-
 #[cfg(all(test, windows))]
 mod windows_integration_tests {
     use super::{is_monitor_active, request_stop, ControlServer};
@@ -439,10 +438,8 @@ mod windows_integration_tests {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let root = std::env::temp_dir().join(format!(
-            "hoho-control-test-{}-{unique}",
-            std::process::id()
-        ));
+        let root =
+            std::env::temp_dir().join(format!("hoho-control-test-{}-{unique}", std::process::id()));
         let paths = AppPaths {
             config_dir: root.join("config"),
             config_file: root.join("config/config.json"),
