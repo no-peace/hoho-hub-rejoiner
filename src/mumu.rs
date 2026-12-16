@@ -208,9 +208,8 @@ impl MumuBackend {
         }
     }
 
-    fn connect_backend(&self) -> Result<(String, crate::adb::AdbBackend)> {
-        let endpoint =
-            ensure_instance_ready(self.vm_index, self.auto_start, Duration::from_secs(180))?;
+    fn connect_backend(&self, timeout: Duration) -> Result<(String, crate::adb::AdbBackend)> {
+        let endpoint = ensure_instance_ready(self.vm_index, self.auto_start, timeout)?;
         let backend = crate::adb::AdbBackend::new(endpoint.clone())?;
         Ok((endpoint, backend))
     }
@@ -224,7 +223,7 @@ impl MumuBackend {
             .lock()
             .map_err(|_| anyhow::anyhow!("MuMu device backend lock was poisoned"))?;
         if guard.is_none() {
-            *guard = Some(self.connect_backend()?);
+            *guard = Some(self.connect_backend(Duration::from_secs(180))?);
         }
 
         let first = {
@@ -239,8 +238,8 @@ impl MumuBackend {
         // transport is healthy. Refresh the endpoint from MuMu's live inventory
         // and retry the failed operation once before reporting a device error.
         *guard = Some(
-            self.connect_backend()
-                .context("MuMu ADB operation failed and the device could not be reconnected")?,
+            self.connect_backend(Duration::from_secs(45))
+                .context("MuMu ADB operation failed and the device could not be reconnected within 45 seconds")?,
         );
         let (_, backend) = guard
             .as_ref()
