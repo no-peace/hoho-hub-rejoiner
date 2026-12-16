@@ -83,6 +83,22 @@ A controlled VM 0 test confirmed the multi-display issue:
 
 The test did not interact with Roblox controls, authenticate, capture screen pixels, or retain raw UI hierarchy text. After the parser fix, `rejoiner login status "Main Account"` reported foreground `com.roblox.client`, successfully ran the bounded UIAutomator capture, and returned `Unknown`. A sanitized in-memory structural inspection showed a six-node Roblox hierarchy: root `android.widget.FrameLayout`, two `ScrollView`, two `TextView`, one `Button`, three text-bearing nodes, no password fields, and one clickable node. Resource IDs were limited to a generic alert title/message/button panel and scroll view. No sign-in, challenge, network-error, sign-out, authenticated-navigation, or loading markers were present. No text values or raw XML were printed or retained. This is one real Roblox hierarchy sample, but it does not establish a known logged-in/logged-out state. The command completed without a capture-skipped warning. VM 0 was then stopped through Rejoiner; final inventory confirmed VM 0 and VM 1 stopped. ADB retained an `offline` row for the stopped VM.
 
+## Live screenshot OCR and automatic rejoin validation (2026-12-17)
+
+A second controlled MuMu Android 15 test validated the screenshot/OCR path and its connection to the Rust monitor:
+
+- MuMu VM 0 was running as Android 15 at ADB endpoint `127.0.0.1:16384`; VM 1 remained stopped. The Roblox package was `com.roblox.client`.
+- The VM exposes logical displays 0, 2, and 3. The launcher owns display 0; Roblox's focused window and activity are on display 2. `dumpsys display` maps logical display 2 to physical SurfaceFlinger display ID `4619827767814508545`. A default-display screenshot showed the launcher and would have been the wrong evidence.
+- Rejoiner now parses the focused-window display, maps it to the physical display ID, captures that display with ADB `screencap -d`, and runs Windows-native OCR. The temporary screenshot is deleted from both host and device after recognition. No OCR text or image was persisted.
+- On the Blox Fruits `Pick A Side` screen, OCR supplied generic gameplay evidence (including Bounty/Honor/team-related text); `rejoiner login status "Main Account"` reported likely inside a Roblox experience. This is visual evidence, not authoritative proof of server connectivity.
+- A controlled temporary Wi-Fi interruption produced Roblox's in-client `Disconnected` dialog with the text "Please check your internet connection and try again" and Error Code 1026. The classifier returned `NetworkError`, even though the Roblox process remained running.
+- After Wi-Fi restoration, a manual launch request returned to the Blox Fruits loading screen and then to likely active experience state.
+- The monitor now performs asynchronous visual probes every 15 seconds, requires two consecutive explicit disconnect/network-error observations, and expires pending probes/observations after 45 seconds. Loading, Unknown, backgrounding, stale observations, and ADB/device errors do not trigger session rejoin.
+- In the automatic test, `rejoiner start --all` displayed the active experience. After a controlled 20-second Wi-Fi interruption and restoration, the monitor displayed `Network or connection error`, then `rejoining` with "A confirmed Roblox disconnect was detected; rejoin requested". It subsequently displayed `Loading` and finally `running` with "Likely inside a Roblox experience". The process remained alive, so the cold-start counter correctly remained at zero.
+- The monitor was stopped with `rejoiner stop`. MuMu VM 0 was left running, Wi-Fi was verified enabled, and Roblox remained in the experience. No VM shutdown/restart, APK changes, CI, or GitHub Actions were used.
+
+This validates one end-to-end live recovery cycle on one Roblox game and one MuMu Android 15 instance. It does not establish that all Roblox games expose equally readable gameplay text, nor does it prove server connectivity independently of the client UI. The generic classifier must be validated on additional games before claiming broad detection accuracy.
+
 ## /proc and network counter correction
 
 /proc/<pid>/net exposes network information for the process's network namespace, not counters owned by that PID. In particular, /proc/<pid>/net/dev reports interface-level statistics, so sampling it cannot attribute RakNet traffic to Roblox.
