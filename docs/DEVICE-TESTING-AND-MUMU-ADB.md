@@ -767,3 +767,18 @@ A review was triggered by concern that the VM was being stopped before Android f
 The Windows `mumu start` and account-backend startup paths wait for MuMu's player/Android state, the current inventory-reported ADB endpoint, and `sys.boot_completed=1`. The readiness path does not issue a shutdown command when startup is slow, ADB is unavailable, or its deadline expires. `mumu stop` is a separate explicit command.
 
 During the earlier inconclusive startup probe, VM 0 was explicitly stopped afterward as manual cleanup. That shutdown was not initiated by `ensure_instance_ready`; however, doing cleanup immediately after an inconclusive boot probe can interrupt a VM that is still loading. Future runtime validation must leave the instance powered on while it boots, continue observing readiness until the configured deadline, record a timeout as inconclusive, and not stop/restart the VM unless the user explicitly authorizes it. Do not use an empty ADB device list by itself as evidence that the VM should be shut down.
+
+
+## 2026-12-17: Initial MuMu inventory retry hardening
+
+A source review after the premature manual cleanup found one remaining startup edge case: the first MuMu inventory query could fail immediately before the retry loop began. That meant a transient CLI/inventory failure at the start of boot could abort readiness checking early, even though it did not shut the VM down.
+
+The initial inventory lookup now retries transient query failures against the same overall five-minute startup deadline. It reports the last observed inventory error if the deadline expires. A successfully parsed inventory that does not contain the requested VM still returns a clear "VM does not exist" error; it is not treated as a transient boot delay.
+
+Lifecycle safety remains unchanged:
+- Readiness timeout never calls MuMu shutdown.
+- Rejoiner does not automatically stop or restart an instance after a failed or inconclusive startup wait.
+- Runtime validation must leave a slow VM powered on unless the user explicitly authorizes stopping it.
+- An empty ADB list is an observation, not a shutdown condition.
+
+This is a source change only. It has not yet been locally verified in this update, and no MuMu instance was started or stopped.
