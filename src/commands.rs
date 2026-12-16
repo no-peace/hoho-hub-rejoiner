@@ -1,6 +1,6 @@
-use crate::cli::{TargetCommands, VERSION};
 #[cfg(windows)]
 use crate::cli::{CredentialCommands, LoginCommands};
+use crate::cli::{TargetCommands, VERSION};
 #[cfg(windows)]
 use crate::{adb, credentials, login_state, mumu};
 use crate::{
