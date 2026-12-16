@@ -112,10 +112,7 @@ impl AdbBackend {
             }
         }
 
-        let window = self.run(
-            &["shell", "dumpsys", "window"],
-            Duration::from_secs(5),
-        )?;
+        let window = self.run(&["shell", "dumpsys", "window"], Duration::from_secs(5))?;
         if !window.timed_out && window.success() {
             return Ok(parse_foreground_package(&window.stdout));
         }
@@ -521,7 +518,8 @@ mod tests {
 
     #[test]
     fn foreground_parser_falls_back_to_resumed_activity_and_focused_window() {
-        let resumed = "mResumedActivity: ActivityRecord{ab12 u0 com.roblox.client/.MainActivity t12}";
+        let resumed =
+            "mResumedActivity: ActivityRecord{ab12 u0 com.roblox.client/.MainActivity t12}";
         assert_eq!(
             parse_foreground_package(resumed).as_deref(),
             Some("com.roblox.client")
