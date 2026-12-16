@@ -429,7 +429,13 @@ pub fn classify_ocr(text: &str) -> LoginState {
         "defeat",
         "battle",
     ];
-    let has_gameplay_marker = contains_any(&normalized, &gameplay_markers);
+    // Require more than one independent HUD/gameplay indicator. A single
+    // generic word such as "level" or "players" can appear on Roblox Home,
+    // game cards, or overlays and is not enough to infer an active experience.
+    let gameplay_marker_count = gameplay_markers
+        .iter()
+        .filter(|marker| normalized.contains(**marker))
+        .count();
     let generic_words = [
         "roblox",
         "menu",
@@ -490,7 +496,7 @@ pub fn classify_ocr(text: &str) -> LoginState {
         .filter(|word| word.len() >= 4 && !generic_words.contains(word))
         .collect::<std::collections::HashSet<_>>();
 
-    if has_gameplay_marker && content_words.len() >= 5 {
+    if gameplay_marker_count >= 2 && content_words.len() >= 5 {
         LoginState::ExperienceActive
     } else {
         LoginState::Unknown
@@ -655,6 +661,64 @@ mod tests {
             classify_ocr(&"x".repeat(32 * 1024 + 1)),
             LoginState::Unknown
         );
+    }
+
+
+    #[test]
+    fn sanitized_ocr_state_fixtures_cover_common_non_active_and_active_screens() {
+        let fixtures = [
+            (
+                "home",
+                "Home Discover Search games Recommended for you Continue playing",
+                LoginState::Unknown,
+            ),
+            (
+                "login",
+                "Log In Username Password Forgot password",
+                LoginState::LoggedOut,
+            ),
+            (
+                "challenge",
+                "Verify your identity Enter verification code",
+                LoginState::ChallengeRequired,
+            ),
+            (
+                "loading",
+                "Joining server Please wait",
+                LoginState::Loading,
+            ),
+            (
+                "network_error",
+                "Please check your internet connection and try again",
+                LoginState::NetworkError,
+            ),
+            (
+                "experience_disconnect",
+                "Lost connection to the game server Error Code 277",
+                LoginState::ExperienceDisconnected,
+            ),
+            (
+                "generic_active_experience",
+                "Round 3 Players 8 Objective Secure the point Timer 04:32",
+                LoginState::ExperienceActive,
+            ),
+        ];
+
+        for (screen, text, expected) in fixtures {
+            assert_eq!(classify_ocr(text), expected, "fixture: {screen}");
+        }
+    }
+
+    #[test]
+    fn ocr_requires_multiple_gameplay_signals_before_claiming_active() {
+        let text = "Level 42 Explore the world and collect rewards with friends";
+        assert_eq!(classify_ocr(text), LoginState::Unknown);
+    }
+
+    #[test]
+    fn ocr_home_with_game_card_metadata_is_not_active_gameplay() {
+        let text = "Home Discover Level 42 Health 100 Team Blue Score 120";
+        assert_eq!(classify_ocr(text), LoginState::Unknown);
     }
 
     #[test]
