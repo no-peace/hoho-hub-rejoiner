@@ -14,6 +14,7 @@ The Rust CLI follows Semantic Versioning. The 0.x series is under active develop
 - Reworked the read-only login UI classifier to preserve per-node structure, require a sign-in control and password-bearing fields in the same UI container, and recognize locale-independent resource-ID markers; added synthetic false-positive tests.
 - Added a foreground-package preflight to the manual login-status command and fail-closed UIAutomator capture: the hierarchy is captured only when the configured Roblox package is positively confirmed as foreground.
 - Fixed the foreground parser for MuMu Android 15 multi-display output by preferring the top-display focused root task and focused-window evidence over stale launcher activity records; added regression tests.
+- Live MuMu Android 15 validation confirmed the Roblox foreground probe and six-node UI hierarchy. UIAutomator exited 139 but produced valid XML for both Roblox and Settings; file-based validation correctly accepts this. The classifier conservatively returned `Unknown` because no strong state markers were exposed.
 - Added a read-only ADB foreground-package probe using top-resumed activity with older activity/window fallbacks; manual login inspection skips UIAutomator when another foreground package is reliably identified.
 - Added support for public Place IDs/game URLs, private/share links, and private-server access-code profiles.
 - Added validation, legacy configuration import, private-value handling, and platform-aware storage paths.
