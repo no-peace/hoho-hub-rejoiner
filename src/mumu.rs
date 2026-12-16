@@ -192,6 +192,120 @@ pub fn instances() -> Result<Vec<MumuInstance>> {
 }
 
 #[cfg(windows)]
+pub struct MumuBackend {
+    vm_index: u32,
+    auto_start: bool,
+    backend: std::sync::Mutex<Option<(String, crate::adb::AdbBackend)>>,
+}
+
+#[cfg(windows)]
+impl MumuBackend {
+    pub fn new(vm_index: u32, auto_start: bool) -> Self {
+        Self {
+            vm_index,
+            auto_start,
+            backend: std::sync::Mutex::new(None),
+        }
+    }
+
+    fn connect_backend(&self) -> Result<(String, crate::adb::AdbBackend)> {
+        let endpoint = ensure_instance_ready(
+            self.vm_index,
+            self.auto_start,
+            Duration::from_secs(180),
+        )?;
+        let backend = crate::adb::AdbBackend::new(endpoint.clone())?;
+        Ok((endpoint, backend))
+    }
+
+    fn with_backend<T>(
+        &self,
+        operation: impl Fn(&crate::adb::AdbBackend) -> Result<T>,
+    ) -> Result<T> {
+        let mut guard = self
+            .backend
+            .lock()
+            .map_err(|_| anyhow::anyhow!("MuMu device backend lock was poisoned"))?;
+        if guard.is_none() {
+            *guard = Some(self.connect_backend()?);
+        }
+
+        let first = operation(&guard.as_ref().expect("backend initialized").1);
+        if first.is_ok()
+            || matches!(
+                guard
+                    .as_ref()
+                    .expect("backend initialized")
+                    .1
+                    .is_boot_completed(),
+                Ok(true)
+            )
+        {
+            return first;
+        }
+
+        *guard = Some(self.connect_backend()?);
+        operation(&guard.as_ref().expect("backend reconnected").1)
+    }
+}
+
+#[cfg(windows)]
+impl crate::device::DeviceBackend for MumuBackend {
+    fn name(&self) -> &'static str {
+        "MuMu / ADB"
+    }
+
+    fn is_package_installed(&self, package: &str) -> Result<bool> {
+        self.with_backend(|backend| {
+            crate::device::DeviceBackend::is_package_installed(backend, package)
+        })
+    }
+
+    fn is_process_running(&self, package: &str) -> Result<bool> {
+        self.with_backend(|backend| {
+            crate::device::DeviceBackend::is_process_running(backend, package)
+        })
+    }
+
+    fn launch(&self, target: &crate::config::TargetConfig) -> Result<()> {
+        self.with_backend(|backend| crate::device::DeviceBackend::launch(backend, target))
+    }
+
+    fn force_stop(&self, package: &str) -> Result<bool> {
+        self.with_backend(|backend| crate::device::DeviceBackend::force_stop(backend, package))
+    }
+}
+
+#[cfg(not(windows))]
+pub struct MumuBackend;
+
+#[cfg(not(windows))]
+impl MumuBackend {
+    pub fn new(_vm_index: u32, _auto_start: bool) -> Self {
+        Self
+    }
+}
+
+#[cfg(not(windows))]
+impl crate::device::DeviceBackend for MumuBackend {
+    fn name(&self) -> &'static str {
+        "MuMu / ADB"
+    }
+
+    fn is_package_installed(&self, _package: &str) -> Result<bool> {
+        bail!("MuMu host control is available only in the Windows build.")
+    }
+
+    fn is_process_running(&self, _package: &str) -> Result<bool> {
+        bail!("MuMu host control is available only in the Windows build.")
+    }
+
+    fn launch(&self, _target: &crate::config::TargetConfig) -> Result<()> {
+        bail!("MuMu host control is available only in the Windows build.")
+    }
+}
+
+#[cfg(windows)]
 pub fn ensure_instance_ready(vm_index: u32, auto_start: bool, timeout: Duration) -> Result<String> {
     let initial = instances()?
         .into_iter()
