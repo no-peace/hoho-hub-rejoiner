@@ -796,3 +796,43 @@ The updated `main` branch was pulled into the Windows checkout. The following ch
 - Local branch `main` clean and synchronized with `origin/main` (0 ahead / 0 behind).
 
 No CI or GitHub Actions were run. No MuMu VM was started, stopped, or restarted for this source verification. The new retry path has passed compilation and the existing test suite, but it still needs a live slow-boot observation; that test must leave the VM running if readiness is not reached before the deadline.
+
+
+## 2026-12-17 — bounded PID-scoped logcat diagnostic prototype
+
+### Implementation
+
+Added the Windows command:
+
+```powershell
+rejoiner adb logcat-probe SERIAL PACKAGE
+```
+
+The command is read-only and diagnostic-only:
+
+1. Checks the selected ADB serial and asks the device's own `logcat --help` whether `--pid` and `-t` are advertised.
+2. Resolves the current process PID with package-scoped `pidof`.
+3. Runs one recent-entry read using `logcat -d -t 80 --pid=PID`.
+4. Bounds captured output to 65,536 stdout bytes and 4,096 stderr bytes, with a 10-second timeout. The process runner continues draining pipes after the capture limit.
+5. Rechecks the package PID after the read. A changed or unavailable PID makes the result inconclusive.
+6. Prints only the capability/read outcome and byte count. Raw log lines are discarded and are never printed, persisted, or passed to the monitor.
+
+Unsupported options, permission denial, timeout, truncation, process lookup failure, PID change, and empty output do not imply a healthy or unhealthy Roblox session. The probe does not parse markers and cannot trigger a relaunch.
+
+### Local verification
+
+On the authorized Windows checkout, the updated source passed:
+
+- `cargo fmt --check`
+- `cargo check --locked`
+- `cargo test --locked` — 86 passed, 0 failed
+- `cargo clippy --locked -- -D warnings`
+- `git diff --check`
+
+The branch was clean and synchronized with `origin/main` (0 ahead / 0 behind). No CI or GitHub Actions were run.
+
+### Live-device status
+
+**Not run.** No MuMu instance was started, stopped, or restarted during implementation or local verification. Actual `--pid` support and ADB shell permission to read Roblox logs on MuMu Android 15 remain unverified.
+
+For the first live probe, require the user to have already started the VM and opened Roblox. Run only against the current inventory-reported ADB serial. Do not call `mumu start`, `mumu stop`, or any cleanup path as part of the probe. If the VM is still booting or the process is absent, wait and retry only after the device becomes ready; never interpret that state as a reason to shut it down.
