@@ -15,6 +15,7 @@ mod monitor;
 mod mumu;
 mod paths;
 mod platform;
+mod process;
 mod ui;
 mod update;
 mod webhook;
