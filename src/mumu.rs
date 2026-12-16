@@ -231,21 +231,21 @@ impl MumuBackend {
             let (_, backend) = guard.as_ref().context("MuMu backend was not initialized")?;
             operation(backend)
         };
-        let device_still_ready = if first.is_ok() {
-            true
-        } else {
-            let (_, backend) = guard.as_ref().context("MuMu backend was not initialized")?;
-            matches!(backend.is_boot_completed(), Ok(true))
-        };
-        if device_still_ready {
+        if first.is_ok() {
             return first;
         }
 
-        *guard = Some(self.connect_backend()?);
+        // A successful boot-state probe does not prove that the cached ADB
+        // transport is healthy. Refresh the endpoint from MuMu's live inventory
+        // and retry the failed operation once before reporting a device error.
+        *guard = Some(
+            self.connect_backend()
+                .context("MuMu ADB operation failed and the device could not be reconnected")?,
+        );
         let (_, backend) = guard
             .as_ref()
-            .context("MuMu backend could not be reconnected")?;
-        operation(backend)
+            .context("MuMu backend could not be initialized after reconnect")?;
+        operation(backend).context("MuMu ADB operation failed after reconnect")
     }
 }
 
