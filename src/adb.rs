@@ -231,6 +231,10 @@ impl DeviceBackend for AdbBackend {
         Ok(process_list_contains(&ps.stdout, package))
     }
 
+    fn login_state(&self) -> Result<crate::login_state::LoginState> {
+        AdbBackend::login_state(self)
+    }
+
     fn launch(&self, target: &TargetConfig) -> Result<()> {
         if !platform::valid_package(&target.package) {
             bail!("Invalid Android package identifier");
