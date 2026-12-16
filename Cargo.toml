@@ -22,4 +22,6 @@ semver = "1.0"
 rpassword = "7.3"
 ureq = { version = "2.12", default-features = false, features = ["tls"] }
 zeroize = "=1.8.2"
+
+[target.'cfg(windows)'.dependencies]
 quick-xml = "=0.38.3"
