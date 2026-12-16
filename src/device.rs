@@ -45,3 +45,5 @@ impl DeviceBackend for LocalBackend {
         anyhow::bail!("Login UI inspection requires a Windows ADB or MuMu device assignment.")
     }
 }
+
+[executed on device: LAPTOP-IMF92QBC (efda119c-91a6-4721-8982-4dac3bec9988)]
