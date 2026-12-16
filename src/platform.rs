@@ -42,7 +42,7 @@ pub fn is_package_installed(package: &str) -> Result<bool> {
     }
     if !output.success() {
         let response = format!("{} {}", output.stdout, output.stderr).to_ascii_lowercase();
-        if package_not_found_response(&response) {
+        if package_not_found_response(&response, output.status.code()) {
             return Ok(false);
         }
         bail!(
@@ -102,15 +102,16 @@ pub fn running_packages(packages: &[String]) -> Result<std::collections::HashSet
     Ok(running)
 }
 
-fn package_not_found_response(response: &str) -> bool {
-    [
-        "package not found",
-        "unknown package",
-        "no packages found",
-        "was not found",
-    ]
-    .iter()
-    .any(|phrase| response.contains(phrase))
+fn package_not_found_response(response: &str, exit_code: Option<i32>) -> bool {
+    (response.trim().is_empty() && exit_code == Some(1))
+        || [
+            "package not found",
+            "unknown package",
+            "no packages found",
+            "was not found",
+        ]
+        .iter()
+        .any(|phrase| response.contains(phrase))
 }
 
 fn process_column_matches(column: &str, package: &str) -> bool {
@@ -240,10 +241,12 @@ mod tests {
 
     #[test]
     fn package_not_found_is_distinguished_from_package_manager_errors() {
-        assert!(package_not_found_response("Error: package not found"));
-        assert!(package_not_found_response("unknown package"));
-        assert!(!package_not_found_response("Permission denied"));
-        assert!(!package_not_found_response("daemon unavailable"));
+        assert!(package_not_found_response("Error: package not found", Some(1)));
+        assert!(package_not_found_response("unknown package", Some(1)));
+        assert!(package_not_found_response("", Some(1)));
+        assert!(!package_not_found_response("", Some(2)));
+        assert!(!package_not_found_response("Permission denied", Some(1)));
+        assert!(!package_not_found_response("daemon unavailable", Some(1)));
     }
 
     #[test]
