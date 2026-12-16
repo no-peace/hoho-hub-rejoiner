@@ -61,12 +61,7 @@ pub fn run_bounded(
     stdout_limit: usize,
     stderr_limit: usize,
 ) -> Result<BoundedCommandOutput> {
-    run_inner(
-        program,
-        args,
-        timeout,
-        Some((stdout_limit, stderr_limit)),
-    )
+    run_inner(program, args, timeout, Some((stdout_limit, stderr_limit)))
 }
 
 fn run_inner(
@@ -193,14 +188,7 @@ mod tests {
         };
         let (program, args) = command_args(script);
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
-        let result = run_bounded(
-            &program,
-            &args,
-            Duration::from_secs(5),
-            128,
-            64,
-        )
-        .unwrap();
+        let result = run_bounded(&program, &args, Duration::from_secs(5), 128, 64).unwrap();
 
         assert!(result.output.success());
         assert_eq!(result.output.stdout.len(), 128);
