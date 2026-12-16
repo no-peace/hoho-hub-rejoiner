@@ -760,3 +760,10 @@ A review was triggered by concern that the VM was being stopped before Android f
 - No CI or GitHub Actions were run.
 
 **Next live-test rule:** when testing VM 0, do not stop it merely because the first ADB check is empty. Allow the full five-minute readiness window, record the player/Android/inventory/ADB state during that period, and only stop the VM after a confirmed ready state or an explicit decision to abandon the test.
+
+
+## Startup-wait safety clarification (2026-12-17)
+
+The Windows `mumu start` and account-backend startup paths wait for MuMu's player/Android state, the current inventory-reported ADB endpoint, and `sys.boot_completed=1`. The readiness path does not issue a shutdown command when startup is slow, ADB is unavailable, or its deadline expires. `mumu stop` is a separate explicit command.
+
+During the earlier inconclusive startup probe, VM 0 was explicitly stopped afterward as manual cleanup. That shutdown was not initiated by `ensure_instance_ready`; however, doing cleanup immediately after an inconclusive boot probe can interrupt a VM that is still loading. Future runtime validation must leave the instance powered on while it boots, continue observing readiness until the configured deadline, record a timeout as inconclusive, and not stop/restart the VM unless the user explicitly authorizes it. Do not use an empty ADB device list by itself as evidence that the VM should be shut down.
