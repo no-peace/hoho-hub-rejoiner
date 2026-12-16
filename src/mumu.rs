@@ -276,35 +276,6 @@ impl crate::device::DeviceBackend for MumuBackend {
     }
 }
 
-#[cfg(not(windows))]
-pub struct MumuBackend;
-
-#[cfg(not(windows))]
-impl MumuBackend {
-    pub fn new(_vm_index: u32, _auto_start: bool) -> Self {
-        Self
-    }
-}
-
-#[cfg(not(windows))]
-impl crate::device::DeviceBackend for MumuBackend {
-    fn name(&self) -> &'static str {
-        "MuMu / ADB"
-    }
-
-    fn is_package_installed(&self, _package: &str) -> Result<bool> {
-        bail!("MuMu host control is available only in the Windows build.")
-    }
-
-    fn is_process_running(&self, _package: &str) -> Result<bool> {
-        bail!("MuMu host control is available only in the Windows build.")
-    }
-
-    fn launch(&self, _target: &crate::config::TargetConfig) -> Result<()> {
-        bail!("MuMu host control is available only in the Windows build.")
-    }
-}
-
 #[cfg(windows)]
 pub fn ensure_instance_ready(vm_index: u32, auto_start: bool, timeout: Duration) -> Result<String> {
     let initial = instances()?
@@ -384,25 +355,6 @@ pub fn list() -> Result<()> {
     Ok(())
 }
 
-#[cfg(not(windows))]
-pub fn list() -> Result<()> {
-    bail!("MuMu host management is available only in the Windows build of Rejoiner.")
-}
-
-#[cfg(not(windows))]
-pub fn ensure_instance_ready(
-    _vm_index: u32,
-    _auto_start: bool,
-    _timeout: std::time::Duration,
-) -> Result<String> {
-    bail!("MuMu host management is available only in the Windows build of Rejoiner.")
-}
-
-#[cfg(not(windows))]
-pub fn instances() -> Result<Vec<MumuInstance>> {
-    bail!("MuMu host management is available only in the Windows build of Rejoiner.")
-}
-
 /// Ask MuMu to start one explicitly selected VM. This reports command
 /// acceptance only; readiness and ADB connectivity are verified separately.
 #[cfg(windows)]
@@ -411,21 +363,11 @@ pub fn start(vm_index: u32) -> Result<()> {
     run_cli(&["control", "--vmindex", &index, "launch"])
 }
 
-#[cfg(not(windows))]
-pub fn start(_vm_index: u32) -> Result<()> {
-    bail!("MuMu host management is available only in the Windows build of Rejoiner.")
-}
-
 /// Ask MuMu to shut down one explicitly selected VM.
 #[cfg(windows)]
 pub fn stop(vm_index: u32) -> Result<()> {
     let index = vm_index.to_string();
     run_cli(&["control", "--vmindex", &index, "shutdown"])
-}
-
-#[cfg(not(windows))]
-pub fn stop(_vm_index: u32) -> Result<()> {
-    bail!("MuMu host management is available only in the Windows build of Rejoiner.")
 }
 
 /// Extract live ADB endpoints from MuMu's info output. Ports are always read
