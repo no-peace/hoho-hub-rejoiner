@@ -12,3 +12,7 @@ __pycache__/
 .coverage
 .venv/
 /target/
+
+# Locally generated release packages and removable Android NDK.
+/dist/
+/tools/android-ndk/
