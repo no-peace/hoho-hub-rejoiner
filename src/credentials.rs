@@ -179,10 +179,55 @@ pub fn remove(account: &str) -> Result<bool> {
     Err(error).context("Could not remove the Windows Credential Manager entry")
 }
 
-/// Retrieve credentials for the future interactive login-recovery stage.
-/// The caller must keep the returned password short-lived and never log it.
+/// A password buffer that is zeroized when its owner is dropped.
+pub struct SecretString(Zeroizing<String>);
+
+impl SecretString {
+    #[allow(dead_code)]
+    pub fn expose_secret(&self) -> &str {
+        self.0.as_str()
+    }
+}
+
+impl fmt::Debug for SecretString {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("SecretString([REDACTED])")
+    }
+}
+
+/// Credentials retrieved for a future user-controlled login-recovery flow.
 #[allow(dead_code)]
-pub fn get(account: &str) -> Result<Option<(String, String)>> {
+pub struct RobloxCredentials {
+    username: String,
+    password: SecretString,
+}
+
+impl RobloxCredentials {
+    #[allow(dead_code)]
+    pub fn username(&self) -> &str {
+        &self.username
+    }
+
+    #[allow(dead_code)]
+    pub fn password(&self) -> &str {
+        self.password.expose_secret()
+    }
+}
+
+impl fmt::Debug for RobloxCredentials {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("RobloxCredentials")
+            .field("username", &"[REDACTED]")
+            .field("password", &"[REDACTED]")
+            .finish()
+    }
+}
+
+/// Retrieve credentials into a short-lived secret wrapper.
+/// The password buffer is zeroized when the returned value is dropped.
+#[allow(dead_code)]
+pub fn get(account: &str) -> Result<Option<RobloxCredentials>> {
     let Some(guard) = read_credential(account)? else {
         return Ok(None);
     };
@@ -195,18 +240,23 @@ pub fn get(account: &str) -> Result<Option<(String, String)>> {
         bail!("Stored credential has an invalid password blob.");
     }
     let username = read_wide(credential.user_name)?;
-    // Credential Manager owns the blob until the guard is dropped.
+    // Credential Manager owns this source buffer until CredFree. Decode into a
+    // zeroizing destination with enough capacity to avoid reallocation.
     let password_units = unsafe {
         std::slice::from_raw_parts(
             credential.credential_blob.cast::<u16>(),
             credential.credential_blob_size as usize / 2,
         )
     };
-    let password =
-        String::from_utf16(password_units).context("Stored password is not valid UTF-16")?;
-    Ok(Some((username, password)))
+    let mut password = Zeroizing::new(String::with_capacity(password_units.len() * 3));
+    for decoded in char::decode_utf16(password_units.iter().copied()) {
+        password.push(decoded.context("Stored password is not valid UTF-16")?);
+    }
+    Ok(Some(RobloxCredentials {
+        username,
+        password: SecretString(password),
+    }))
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -229,6 +279,13 @@ mod tests {
     }
 
     #[test]
+    fn secret_string_debug_is_redacted() {
+        let secret = SecretString(Zeroizing::new("do-not-print-this".to_owned()));
+        let debug = format!("{secret:?}");
+        assert!(debug.contains("[REDACTED]"));
+        assert!(!debug.contains("do-not-print-this"));
+    }
+    #[test]
     fn credential_manager_round_trip() {
         struct Cleanup(String);
         impl Drop for Cleanup {
@@ -239,15 +296,18 @@ mod tests {
 
         let account = format!("__HohoRejoinerTest_{}", std::process::id());
         let _cleanup = Cleanup(account.clone());
-        let mut password = "test-only-password-π".to_owned();
+        let password = Zeroizing::new("test-only-password-π".to_owned());
 
-        set(&account, "test-user", &mut password).unwrap();
-        assert!(password.is_empty());
+        set(&account, "test-user", password).unwrap();
         assert!(status(&account).unwrap());
 
-        let (username, stored_password) = get(&account).unwrap().unwrap();
-        assert_eq!(username, "test-user");
-        assert_eq!(stored_password, "test-only-password-π");
+        let stored = get(&account).unwrap().unwrap();
+        assert_eq!(stored.username(), "test-user");
+        assert_eq!(stored.password(), "test-only-password-π");
+        let debug = format!("{stored:?}");
+        assert!(!debug.contains("test-only-password"));
+        assert!(!debug.contains("test-user"));
+        assert!(debug.contains("[REDACTED]"));
 
         assert!(remove(&account).unwrap());
         assert!(!status(&account).unwrap());
