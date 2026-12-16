@@ -191,6 +191,19 @@ fn run_android(paths: &AppPaths, check_root: bool) -> Result<()> {
     }
 
     let roblox_packages = platform::installed_roblox_packages();
+    if termux {
+        let restricted = platform::cross_process_visibility_restricted();
+        checks.push(Check {
+            name: "Cross-process /proc visibility",
+            status: if restricted { "WARN" } else { "INFO" },
+            detail: if restricted {
+                "Termux can read its own /proc entry but cannot read /proc/1/status. Android may be restricting cross-process visibility; process absence cannot be trusted safely.".into()
+            } else {
+                "The basic PID 1 visibility probe did not detect a restriction. This does not guarantee that every application process is visible.".into()
+            },
+        });
+    }
+
     checks.push(Check {
         name: "Roblox app packages",
         status: if roblox_packages.is_empty() {
