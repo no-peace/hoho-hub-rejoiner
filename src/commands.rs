@@ -292,6 +292,7 @@ pub(super) fn manage_login_status(paths: &AppPaths, command: LoginCommands) -> R
                 );
             }
 
+            let process_running = backend.is_process_running(&target.package)?;
             let foreground = backend.foreground_package()?;
             let capture_skipped = foreground.as_deref() != Some(target.package.as_str());
             let state = if capture_skipped {
@@ -299,10 +300,27 @@ pub(super) fn manage_login_status(paths: &AppPaths, command: LoginCommands) -> R
             } else {
                 backend.login_state()?
             };
-            println!("Account  : {}", target.name);
-            println!("Device   : {}", backend.name());
-            println!("Foreground: {}", foreground.as_deref().unwrap_or("Unknown"));
-            println!("Login UI : {}", state.label());
+            let experience_state = if !process_running {
+                "Process absent"
+            } else if capture_skipped {
+                "Unknown (Roblox is not confirmed foreground)"
+            } else {
+                match state {
+                    login_state::LoginState::ExperienceDisconnected => "Disconnected (explicit Roblox disconnect UI)",
+                    login_state::LoginState::LoggedOut => "Not in experience (login required)",
+                    login_state::LoginState::ChallengeRequired => "Blocked by verification challenge",
+                    login_state::LoginState::NetworkError => "Network error UI detected",
+                    login_state::LoginState::Loading => "Loading UI detected",
+                    login_state::LoginState::LikelyLoggedIn => "Unknown (authenticated UI; experience not proven)",
+                    login_state::LoginState::Unknown => "Unknown (no reliable experience indicator)",
+                }
+            };
+            println!("Account         : {}", target.name);
+            println!("Device          : {}", backend.name());
+            println!("Process         : {}", if process_running { "running" } else { "absent" });
+            println!("Foreground      : {}", foreground.as_deref().unwrap_or("Unknown"));
+            println!("Screen state    : {}", state.label());
+            println!("Experience state: {experience_state}");
             if capture_skipped {
                 ui::warning(
                     "UI hierarchy capture skipped because Rejoiner could not verify Roblox is the foreground package.",
@@ -317,6 +335,9 @@ pub(super) fn manage_login_status(paths: &AppPaths, command: LoginCommands) -> R
                     ),
                     login_state::LoginState::ChallengeRequired => ui::warning(
                         "Complete the Roblox verification challenge manually.",
+                    ),
+                    login_state::LoginState::ExperienceDisconnected => ui::warning(
+                        "An explicit Roblox experience-disconnect message was detected. This result is read-only and has not triggered recovery.",
                     ),
                     _ => {}
                 }
