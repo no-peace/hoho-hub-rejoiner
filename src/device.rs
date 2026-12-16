@@ -14,7 +14,6 @@ pub trait DeviceBackend: Send + Sync {
     fn force_stop(&self, _package: &str) -> Result<bool> {
         Ok(false)
     }
-
 }
 
 /// Android-local backend. Existing Termux command behavior remains in platform.rs.
@@ -36,5 +35,4 @@ impl DeviceBackend for LocalBackend {
     fn launch(&self, target: &TargetConfig) -> Result<()> {
         platform::launch_target(target)
     }
-
 }
