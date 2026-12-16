@@ -415,19 +415,71 @@ pub fn list() -> Result<()> {
     Ok(())
 }
 
-/// Ask MuMu to start one explicitly selected VM. This reports command
-/// acceptance only; readiness and ADB connectivity are verified separately.
+/// Start one explicitly selected VM and wait until Android is booted and
+/// reachable through the ADB endpoint reported by MuMu.
 #[cfg(windows)]
 pub fn start(vm_index: u32) -> Result<()> {
-    let index = vm_index.to_string();
-    run_cli(&["control", "--vmindex", &index, "launch"])
+    let endpoint = ensure_instance_ready(vm_index, true, Duration::from_secs(180))?;
+    println!("MuMu VM {vm_index} is ready at {endpoint}.");
+    Ok(())
 }
 
-/// Ask MuMu to shut down one explicitly selected VM.
+/// Shut down one explicitly selected VM and verify that both the player and
+/// Android have stopped. This never affects other MuMu instances.
 #[cfg(windows)]
 pub fn stop(vm_index: u32) -> Result<()> {
+    let initial = instances()?
+        .into_iter()
+        .find(|instance| instance.vm_index == vm_index)
+        .with_context(|| format!("MuMu VM {vm_index} does not exist"))?;
+    if !initial.player_started && !initial.android_started {
+        println!("MuMu VM {vm_index} is already stopped.");
+        return Ok(());
+    }
+
     let index = vm_index.to_string();
-    run_cli(&["control", "--vmindex", &index, "shutdown"])
+    run_cli_with_timeout(
+        &["control", "--vmindex", &index, "shutdown"],
+        Duration::from_secs(30),
+    )
+    .with_context(|| format!("MuMu did not accept the shutdown request for VM {vm_index}"))?;
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(45);
+    let mut last_state = format!(
+        "player={}, Android={}",
+        if initial.player_started { "running" } else { "stopped" },
+        if initial.android_started { "started" } else { "stopped" }
+    );
+    loop {
+        let remaining = remaining_timeout(deadline).with_context(|| {
+            format!(
+                "Timed out waiting for MuMu VM {vm_index} to stop; last observed state: {last_state}"
+            )
+        })?;
+        let current = instances_with_timeout(remaining.min(Duration::from_secs(10)))?
+            .into_iter()
+            .find(|instance| instance.vm_index == vm_index)
+            .with_context(|| {
+                format!(
+                    "MuMu VM {vm_index} disappeared during shutdown; last observed state: {last_state}"
+                )
+            })?;
+        last_state = format!(
+            "player={}, Android={}",
+            if current.player_started { "running" } else { "stopped" },
+            if current.android_started { "started" } else { "stopped" }
+        );
+        if !current.player_started && !current.android_started {
+            println!("MuMu VM {vm_index} has stopped.");
+            return Ok(());
+        }
+        let remaining = remaining_timeout(deadline).with_context(|| {
+            format!(
+                "Timed out waiting for MuMu VM {vm_index} to stop; last observed state: {last_state}"
+            )
+        })?;
+        std::thread::sleep(remaining.min(Duration::from_secs(2)));
+    }
 }
 
 /// Extract live ADB endpoints from MuMu's info output. Ports are always read
