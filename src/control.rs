@@ -71,8 +71,8 @@ mod unix_impl {
                             let authenticated = stream.read_exact(&mut supplied).is_ok()
                                 && constant_time_equal(&expected, &supplied);
                             if authenticated {
-                                let _ = stream.write_all(b"OK");
                                 thread_running.store(false, Ordering::SeqCst);
+                                let _ = stream.write_all(b"OK");
                                 monitor_thread.unpark();
                                 break;
                             } else {
@@ -292,8 +292,8 @@ mod windows_impl {
                             let authenticated = stream.read_exact(&mut supplied).is_ok()
                                 && constant_time_equal(&expected, &supplied);
                             if authenticated {
-                                let _ = stream.write_all(b"OK");
                                 thread_running.store(false, Ordering::SeqCst);
+                                let _ = stream.write_all(b"OK");
                                 monitor_thread.unpark();
                                 break;
                             } else {
