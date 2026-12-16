@@ -97,8 +97,8 @@ pub fn classify(xml: &str) -> Result<LoginState> {
             }
             let mut signal = NodeSignals::default();
             for attribute in $element.attributes().with_checks(true) {
-                let attribute = attribute
-                    .map_err(|_| anyhow::anyhow!("Invalid UI hierarchy attribute."))?;
+                let attribute =
+                    attribute.map_err(|_| anyhow::anyhow!("Invalid UI hierarchy attribute."))?;
                 let value = attribute
                     .decode_and_unescape_value(reader.decoder())
                     .map_err(|_| anyhow::anyhow!("Invalid UI hierarchy attribute encoding."))?;
@@ -112,8 +112,8 @@ pub fn classify(xml: &str) -> Result<LoginState> {
             edit_text_count += usize::from(
                 signal.class.ends_with("EditText") || signal.class.contains(".EditText"),
             );
-            progress_indicator |= signal.class.contains("ProgressBar")
-                || signal.class.contains("ProgressIndicator");
+            progress_indicator |=
+                signal.class.contains("ProgressBar") || signal.class.contains("ProgressIndicator");
             if !signal.text.is_empty() {
                 all_text.push(' ');
                 all_text.push_str(&signal.text);
@@ -141,13 +141,15 @@ pub fn classify(xml: &str) -> Result<LoginState> {
             Ok(Event::Empty(element)) => collect_node!(element),
             Ok(Event::End(_)) => depth = depth.saturating_sub(1),
             Ok(Event::Eof) => break,
-            Ok(Event::Decl(_)
-            | Event::Comment(_)
-            | Event::Text(_)
-            | Event::CData(_)
-            | Event::PI(_)
-            | Event::DocType(_)
-            | Event::GeneralRef(_)) => {}
+            Ok(
+                Event::Decl(_)
+                | Event::Comment(_)
+                | Event::Text(_)
+                | Event::CData(_)
+                | Event::PI(_)
+                | Event::DocType(_)
+                | Event::GeneralRef(_),
+            ) => {}
             Err(_) => bail!("UI hierarchy XML could not be parsed safely."),
         }
     }
@@ -197,7 +199,8 @@ pub fn classify(xml: &str) -> Result<LoginState> {
         .iter()
         .any(|phrase| text.contains(phrase) || ids.contains(phrase));
     let has_password_control = password_field
-        || (classes.contains("edittext") && (ids.contains("password") || text.contains("password")));
+        || (classes.contains("edittext")
+            && (ids.contains("password") || text.contains("password")));
     if sign_in && has_password_control && edit_text_count >= 2 {
         return Ok(LoginState::LoggedOut);
     }
@@ -245,7 +248,9 @@ mod tests {
 
     #[test]
     fn detects_network_error_only_from_specific_phrases() {
-        let xml = hierarchy(r#"<node class="android.widget.TextView" text="Check your internet connection"/>"#);
+        let xml = hierarchy(
+            r#"<node class="android.widget.TextView" text="Check your internet connection"/>"#,
+        );
         assert_eq!(classify(&xml).unwrap(), LoginState::NetworkError);
     }
 
@@ -276,3 +281,5 @@ mod tests {
         assert!(classify("<hierarchy><node").is_err());
     }
 }
+
+[executed on device: LAPTOP-IMF92QBC (efda119c-91a6-4721-8982-4dac3bec9988)]
