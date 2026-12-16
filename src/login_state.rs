@@ -138,7 +138,7 @@ pub fn classify(xml: &str) -> Result<LoginState> {
                 stack.push(index);
             }
             Ok(Event::Empty(element)) => {
-                collect_node!(element, stack.last().copied());
+                let _ = collect_node!(element, stack.last().copied());
             }
             Ok(Event::End(_)) => {
                 depth = depth.saturating_sub(1);
