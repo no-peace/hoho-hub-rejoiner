@@ -11,6 +11,8 @@ mod fsutil;
 mod monitor;
 #[cfg(windows)]
 mod mumu;
+#[cfg(windows)]
+mod login_state;
 mod paths;
 mod platform;
 mod ui;
@@ -66,6 +68,13 @@ enum AdbCommands {
     /// Connect to a Wi-Fi/cloud-phone/emulator endpoint in host:port form.
     Connect { endpoint: String },
 }
+#[cfg(windows)]
+#[derive(Debug, Subcommand)]
+enum LoginCommands {
+    /// Inspect the login UI of an already-running assigned device; never starts MuMu.
+    Status { account: String },
+}
+
 #[cfg(windows)]
 #[derive(Debug, Subcommand)]
 enum CredentialCommands {
@@ -154,6 +163,12 @@ enum Commands {
     Mumu {
         #[command(subcommand)]
         command: MumuCommands,
+    },
+    #[cfg(windows)]
+    /// Inspect Roblox login UI state without entering credentials or starting an emulator.
+    Login {
+        #[command(subcommand)]
+        command: LoginCommands,
     },
     #[cfg(windows)]
     /// Manage optional Roblox login credentials stored in Windows Credential Manager.
@@ -267,6 +282,8 @@ fn run() -> Result<()> {
                 Ok(())
             }
         },
+        #[cfg(windows)]
+        Commands::Login { command } => manage_login_status(&paths, command),
         #[cfg(windows)]
         Commands::Credentials { command } => manage_credentials(&paths, command),
         Commands::Target { command } => manage_target(&paths, command),
@@ -538,6 +555,53 @@ fn show_logs(paths: &AppPaths, requested_lines: usize) -> Result<()> {
         println!("{line}");
     }
     Ok(())
+}
+
+#[cfg(windows)]
+fn manage_login_status(paths: &AppPaths, command: LoginCommands) -> Result<()> {
+    let config = AppConfig::load(&paths.config_file)?;
+    match command {
+        LoginCommands::Status { account } => {
+            let index = find_target_index(&config, &account)?;
+            let target = &config.targets[index];
+            let backend: Box<dyn DeviceBackend> = if let Some(vm_index) = target.mumu_vm_index {
+                // Inspection must never start an emulator as a side effect.
+                Box::new(mumu::MumuBackend::new(vm_index, false))
+            } else if let Some(serial) = &target.adb_serial {
+                Box::new(adb::AdbBackend::new(serial.clone())?)
+            } else {
+                anyhow::bail!(
+                    "Account '{}' has no Windows ADB or MuMu assignment.",
+                    target.name
+                );
+            };
+
+            if !backend.is_package_installed(&target.package)? {
+                anyhow::bail!(
+                    "Package '{}' is not installed on the assigned device.",
+                    target.package
+                );
+            }
+
+            let state = backend.login_state()?;
+            println!("Account : {}", target.name);
+            println!("Device  : {}", backend.name());
+            println!("Login UI: {}", state.label());
+            match state {
+                login_state::LoginState::LikelyLoggedIn => ui::warning(
+                    "This is a UI-based indication only. It does not prove a Roblox server session.",
+                ),
+                login_state::LoginState::Unknown => ui::warning(
+                    "The screen did not provide enough reliable evidence. Sign in manually if needed.",
+                ),
+                login_state::LoginState::ChallengeRequired => ui::warning(
+                    "Complete the Roblox verification challenge manually.",
+                ),
+                _ => {}
+            }
+            Ok(())
+        }
+    }
 }
 
 #[cfg(windows)]
