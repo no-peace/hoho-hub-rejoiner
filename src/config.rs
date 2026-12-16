@@ -81,7 +81,7 @@ impl AppConfig {
         }
         result.with_context(|| format!("Could not save configuration to {}", path.display()))
     }
-
+}
 
 fn prompt_target(
     index: usize,
