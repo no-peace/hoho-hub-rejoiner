@@ -1,12 +1,21 @@
 use crate::{command, config::TargetConfig, device::DeviceBackend, platform};
 use anyhow::{bail, Context, Result};
-use std::{net::Ipv6Addr, path::PathBuf, time::Duration};
+use std::{
+    fs,
+    net::Ipv6Addr,
+    path::PathBuf,
+    sync::atomic::{AtomicU64, Ordering},
+    time::Duration,
+};
 use zeroize::Zeroizing;
 
 const ADB_TIMEOUT: Duration = Duration::from_secs(8);
 const ROOT_TIMEOUT: Duration = Duration::from_secs(5);
 const UI_DUMP_TIMEOUT: Duration = Duration::from_secs(20);
 const MAX_UI_DUMP_BYTES: usize = 1_048_576;
+const MAX_SCREENSHOT_BYTES: u64 = 8 * 1024 * 1024;
+const SCREENSHOT_PULL_TIMEOUT: Duration = Duration::from_secs(15);
+static SCREENSHOT_SEQUENCE: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AdbDevice {
@@ -212,10 +221,100 @@ impl AdbBackend {
         Ok(None)
     }
 
-    /// Inspect the selected device's Roblox UI without retaining or printing its contents.
-    /// UIAutomator may return a non-zero exit status while still writing a valid dump,
-    /// so the bounded output file is validated independently of that exit status.
-    pub fn login_state(&self) -> Result<crate::login_state::LoginState> {
+    /// Capture the display hosting Roblox, run local Windows OCR, and discard the image.
+    /// The logical Android display is mapped to its physical SurfaceFlinger ID; the
+    /// default display is never assumed because MuMu can expose multiple displays.
+    fn capture_foreground_screenshot_text(&self, package: &str) -> Result<Zeroizing<String>> {
+        if !platform::valid_package(package) {
+            bail!("Invalid Android package identifier for screenshot inspection.");
+        }
+
+        let windows = self.shell(&["dumpsys", "window", "displays"])?;
+        if windows.timed_out || !windows.success() {
+            bail!("Android did not provide a reliable focused-window display.");
+        }
+        let logical_display = parse_focused_display_id(&windows.stdout, package)
+            .context("Could not identify the Android display hosting Roblox.")?;
+
+        let displays = self.shell(&["dumpsys", "display"])?;
+        if displays.timed_out || !displays.success() {
+            bail!("Android did not provide a physical display mapping.");
+        }
+        let physical_display = parse_physical_display_id(&displays.stdout, logical_display)
+            .context("Could not map the Roblox window to a physical display.")?;
+
+        let sequence = SCREENSHOT_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+        let remote_path = format!(
+            "/data/local/tmp/hoho-rejoiner-screen-{}-{sequence}.png",
+            std::process::id()
+        );
+        let local_path = std::env::temp_dir().join(format!(
+            "hoho-rejoiner-screen-{}-{sequence}.png",
+            std::process::id()
+        ));
+
+        let capture = (|| -> Result<()> {
+            let output = self.shell(&[
+                "screencap",
+                "-d",
+                &physical_display,
+                "-p",
+                &remote_path,
+            ])?;
+            if output.timed_out || !output.success() {
+                bail!("Android could not capture the Roblox display.");
+            }
+
+            let local = local_path
+                .to_str()
+                .context("Temporary screenshot path is not valid UTF-8.")?;
+            let pull = self.run(
+                &["pull", &remote_path, local],
+                SCREENSHOT_PULL_TIMEOUT,
+            )?;
+            if pull.timed_out || !pull.success() {
+                bail!("Could not retrieve the temporary Roblox screenshot.");
+            }
+
+            let metadata = fs::metadata(&local_path)
+                .context("Android returned no readable screenshot file.")?;
+            if metadata.len() == 0 || metadata.len() > MAX_SCREENSHOT_BYTES {
+                bail!("Screenshot is empty or exceeds the safe size limit.");
+            }
+            Ok(())
+        })();
+
+        let cleanup = self.shell(&["rm", "-f", &remote_path]);
+        if let Err(error) = capture {
+            let _ = cleanup;
+            let _ = fs::remove_file(&local_path);
+            return Err(error);
+        }
+        match cleanup {
+            Ok(output) if output.success() => {}
+            _ => {
+                let _ = fs::remove_file(&local_path);
+                bail!("Could not remove the temporary Android screenshot.");
+            }
+        }
+
+        let recognized = crate::ocr::recognize_png(&local_path);
+        let _ = fs::remove_file(&local_path);
+        recognized
+    }
+
+    /// Inspect the selected Roblox screen without retaining or printing its contents.
+    /// Screenshot OCR is preferred because Roblox renders experience UI in a native
+    /// surface that UIAutomator may expose without any readable text. The hierarchy
+    /// remains a fallback for login/challenge controls exposed by Android.
+    pub fn login_state(&self, package: &str) -> Result<crate::login_state::LoginState> {
+        if let Ok(text) = self.capture_foreground_screenshot_text(package) {
+            let state = crate::login_state::classify_ocr(&text);
+            if state != crate::login_state::LoginState::Unknown {
+                return Ok(state);
+            }
+        }
+
         let remote_path = format!(
             "/data/local/tmp/hoho-rejoiner-ui-{}.xml",
             std::process::id()
@@ -591,6 +690,65 @@ fn adb_version_key(path: &std::path::Path) -> Vec<u64> {
         .collect()
 }
 
+/// Find the logical display whose focused window belongs to the requested package.
+fn parse_focused_display_id(output: &str, package: &str) -> Option<u32> {
+    if !platform::valid_package(package) {
+        return None;
+    }
+
+    let mut current_display = None;
+    for line in output.lines() {
+        let line = line.trim();
+        if let Some(value) = line.strip_prefix("Display: mDisplayId=") {
+            current_display = value
+                .split_whitespace()
+                .next()
+                .and_then(|value| value.parse::<u32>().ok());
+            continue;
+        }
+        if let Some(value) = line.strip_prefix("Display ") {
+            current_display = value
+                .split_whitespace()
+                .next()
+                .and_then(|value| value.parse::<u32>().ok());
+        }
+        if current_display.is_some()
+            && (line.contains("mCurrentFocus") || line.contains("mFocusedApp"))
+            && line.contains(package)
+        {
+            return current_display;
+        }
+    }
+    None
+}
+
+/// Map an Android logical display ID to the physical ID accepted by screencap.
+fn parse_physical_display_id(output: &str, logical_display: u32) -> Option<String> {
+    for viewport in output.split("DisplayViewport{").skip(1) {
+        let viewport = viewport.split('}').next()?;
+        let display_id = viewport
+            .split("displayId=")
+            .nth(1)?
+            .split(|character: char| !character.is_ascii_digit())
+            .next()?
+            .parse::<u32>()
+            .ok()?;
+        if display_id != logical_display {
+            continue;
+        }
+
+        let unique_id = viewport.split("uniqueId='local:").nth(1)?;
+        let physical_id: String = unique_id
+            .chars()
+            .take_while(char::is_ascii_digit)
+            .collect();
+        if !physical_id.is_empty() {
+            return Some(physical_id);
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -695,6 +853,31 @@ mod tests {
         assert_eq!(first_pid("0 1919"), Some("1919"));
         assert_eq!(first_pid("not-a-pid"), None);
         assert_eq!(first_pid(""), None);
+    }
+
+
+    #[test]
+    fn focused_display_parser_selects_the_display_with_the_roblox_window() {
+        let output = concat!(
+            "Display: mDisplayId=0 (organized)\n",
+            "  mCurrentFocus=Window{ab01 u0 com.android.launcher/.Launcher}\n",
+            "Display: mDisplayId=2 (organized)\n",
+            "  mCurrentFocus=Window{ab02 u0 com.roblox.client/com.roblox.client.ActivityNativeMain}\n",
+        );
+        assert_eq!(parse_focused_display_id(output, "com.roblox.client"), Some(2));
+        assert_eq!(parse_focused_display_id(output, "com.example.other"), None);
+    }
+
+    #[test]
+    fn physical_display_parser_maps_logical_display_to_surfaceflinger_id() {
+        let output = concat!(
+            "mViewports=[",
+            "DisplayViewport{type=INTERNAL, displayId=0, uniqueId='local:111', physicalPort=0}, ",
+            "DisplayViewport{type=INTERNAL, displayId=2, uniqueId='local:222333', physicalPort=1}",
+            "]",
+        );
+        assert_eq!(parse_physical_display_id(output, 2).as_deref(), Some("222333"));
+        assert_eq!(parse_physical_display_id(output, 3), None);
     }
 
     #[test]
