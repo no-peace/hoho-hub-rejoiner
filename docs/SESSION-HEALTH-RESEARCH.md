@@ -29,6 +29,31 @@ Each level is stronger than the previous one, but none of the first five alone p
 | /proc/<pid>/net/udp | UDP socket table for the process's network namespace | Not a per-process packet counter; socket ownership needs FD/inode correlation and permissions | Not implemented |
 | PID-scoped logcat | Log records emitted with a selected PID, if the device supports the option and grants access | Roblox may not emit useful markers; logs may be filtered/absent; other-app logs are restricted on ordinary app UIDs | Diagnostic-only CLI probe implemented; still a candidate signal and not connected to monitoring |
 
+## Explicit Roblox experience-disconnect UI evidence
+
+Roblox documents Error 277 as loss of connection to the game server. Roblox's support article describes it as a client/server connection failure; the client can remain open even though the experience session has ended. Roblox's developer forum also describes the disconnect presentation as an in-client dialog rather than an app-process exit. Therefore, process presence cannot be the primary session-health signal.
+
+The read-only UI classifier now has a separate `ExperienceDisconnected` result for explicit accessibility-visible phrases:
+- "Lost connection to the game server"
+- "Disconnected from the game"
+- "Disconnected from this experience"
+- "Error Code: 277" / "Error 277"
+
+Generic wording such as "Your device was disconnected" is deliberately insufficient. The new tests cover the documented disconnect phrase, error code 277, and a generic false-positive candidate.
+
+**Important limitation:** this is currently a classifier capability, not a proven live detector. The known MuMu Roblox hierarchy sample exposed only a generic native alert and did not expose any disconnect text. Roblox's custom-rendered surfaces may not expose their contents through UIAutomator. The classifier is not yet called by the monitor and must not trigger recovery until real logged-in, active-experience, disconnected, and generic-alert fixtures are collected from the target Android image.
+
+A reliable detector should distinguish at least:
+1. `ProcessAbsent` — the primary Roblox process is not present.
+2. `AppBackgrounded` — another package owns the foreground; this is not by itself proof of a lost server session.
+3. `RobloxForegroundUnknown` — Roblox is foreground, but the screen does not expose reliable experience state.
+4. `ExperienceActive` — requires a validated positive signal, not merely a Roblox process or SurfaceView.
+5. `ExperienceDisconnected` — explicit, validated Roblox disconnect UI evidence.
+6. `LoginOrChallenge` — user sign-in or verification is required.
+7. `DeviceUnavailable` — the ADB/Android observation itself failed.
+
+Only `ProcessAbsent` and a validated `ExperienceDisconnected` should eventually be eligible for recovery. Backgrounding, generic network warnings, loading, challenge screens, and Unknown must not be treated as a confirmed disconnect.
+
 ## Foreground activity probe
 
 The current Windows ADB probe checks these fields in order:
