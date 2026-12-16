@@ -8,6 +8,10 @@ pub trait DeviceBackend: Send + Sync {
     fn is_process_running(&self, package: &str) -> Result<bool>;
     fn launch(&self, target: &TargetConfig) -> Result<()>;
 
+    /// Read-only Roblox login UI inspection on Windows-hosted ADB devices.
+    #[cfg(windows)]
+    fn login_state(&self) -> Result<crate::login_state::LoginState>;
+
     /// True only when force-stop was issued with verified root; false means skipped.
     /// Reserved as an optional capability; normal recovery does not require it.
     #[allow(dead_code)]
