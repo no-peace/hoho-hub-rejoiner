@@ -48,7 +48,8 @@ mod tests {
 
     #[test]
     fn ignores_secondary_processes_and_package_prefix_collisions() {
-        let secondary = "USER PID NAME ARGS\nu0_a60 101 com.roblox.client:network com.roblox.client:network\n";
+        let secondary =
+            "USER PID NAME ARGS\nu0_a60 101 com.roblox.client:network com.roblox.client:network\n";
         let prefix = "USER PID NAME ARGS\nu0_a60 102 com.roblox.client2 com.roblox.client2\n";
         assert!(!process_list_contains(secondary, "com.roblox.client"));
         assert!(!process_list_contains(prefix, "com.roblox.client"));
