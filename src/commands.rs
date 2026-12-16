@@ -292,21 +292,39 @@ pub(super) fn manage_login_status(paths: &AppPaths, command: LoginCommands) -> R
                 );
             }
 
-            let state = backend.login_state()?;
-            println!("Account : {}", target.name);
-            println!("Device  : {}", backend.name());
-            println!("Login UI: {}", state.label());
-            match state {
-                login_state::LoginState::LikelyLoggedIn => ui::warning(
-                    "This is a UI-based indication only. It does not prove a Roblox server session.",
-                ),
-                login_state::LoginState::Unknown => ui::warning(
-                    "The screen did not provide enough reliable evidence. Sign in manually if needed.",
-                ),
-                login_state::LoginState::ChallengeRequired => ui::warning(
-                    "Complete the Roblox verification challenge manually.",
-                ),
-                _ => {}
+            let foreground = backend.foreground_package()?;
+            let capture_skipped = foreground
+                .as_deref()
+                .is_some_and(|package| package != target.package);
+            let state = if capture_skipped {
+                login_state::LoginState::Unknown
+            } else {
+                backend.login_state()?
+            };
+            println!("Account  : {}", target.name);
+            println!("Device   : {}", backend.name());
+            println!(
+                "Foreground: {}",
+                foreground.as_deref().unwrap_or("Unknown")
+            );
+            println!("Login UI : {}", state.label());
+            if capture_skipped {
+                ui::warning(
+                    "UI hierarchy capture skipped because the configured app is not the foreground package.",
+                );
+            } else {
+                match state {
+                    login_state::LoginState::LikelyLoggedIn => ui::warning(
+                        "This is a UI-based indication only. It does not prove a Roblox server session.",
+                    ),
+                    login_state::LoginState::Unknown => ui::warning(
+                        "The screen did not provide enough reliable evidence. Sign in manually if needed.",
+                    ),
+                    login_state::LoginState::ChallengeRequired => ui::warning(
+                        "Complete the Roblox verification challenge manually.",
+                    ),
+                    _ => {}
+                }
             }
             Ok(())
         }
