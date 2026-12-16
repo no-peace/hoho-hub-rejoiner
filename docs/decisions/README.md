@@ -5,6 +5,7 @@ This directory records significant design decisions, including the context, sele
 ## Decisions
 
 - [ADR-0001 — Windows credential storage and authentication boundary](0001-windows-credential-storage.md)
+- [ADR-0002 — Read-only Roblox login UI inspection](0002-read-only-login-ui-inspection.md)
 
 ## Maintenance
 
