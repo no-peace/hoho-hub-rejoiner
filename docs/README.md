@@ -28,6 +28,7 @@ A historical audit or plan snapshot is not proof that a feature is still missing
 
 - [Architecture and component responsibilities](ARCHITECTURE.md)
 - [One-page product map](PRODUCT-MAP.md)
+- [Architecture decision records](decisions/README.md) — rationale and consequences of significant implementation choices.
 - [Engineering worker brief](WORKER-BRIEF.md)
 - [Storage locations and data lifecycle](STORAGE.md)
 - [Security model and boundaries](SECURITY.md)
@@ -42,7 +43,7 @@ A historical audit or plan snapshot is not proof that a feature is still missing
 ## Where to record future work
 
 - **Implemented feature or behavior change:** update the relevant user/technical guide and add an entry to the Unreleased section of [CHANGELOG.md](../CHANGELOG.md) in the same change.
-- **New design decision:** add the rationale and consequences to [Architecture](ARCHITECTURE.md) or a focused decision record under `docs/decisions/`.
+- **New design decision:** add the rationale and consequences to [Architecture](ARCHITECTURE.md) or a focused decision record under `docs/decisions/`; index it in [decisions/README.md](decisions/README.md).
 - **Bug investigation:** add a dated report under [audit/](audit/), link it from [audit/README.md](audit/README.md), and distinguish source findings from runtime evidence.
 - **Device or emulator test:** append the date, environment, exact test, observed result, and limitations to [Device Testing Record](DEVICE-TESTING-AND-MUMU-ADB.md). Never record passwords, private links, access codes, or session tokens.
 - **Remaining work:** update [PLAN.md](PLAN.md); remove completed items rather than leaving them marked pending.
