@@ -36,6 +36,7 @@ The Rust CLI follows Semantic Versioning. The 0.x series is under active develop
 - Windows optional Roblox username/password storage uses the current Windows user's Credential Manager rather than plaintext configuration.
 - Credential status output reveals presence only; passwords are not printed by credential commands.
 - No cookie extraction, session-token injection, CAPTCHA bypass, or automated 2FA is implemented.
+- Redacted private-server URLs, access codes, and Job IDs from the profile picker, `target list`, and `config show` output; added a regression test for destination-summary redaction.
 
 ### Verification
 - Latest recorded Windows local verification for the credential-vault implementation: `cargo fmt --check`, `cargo check --locked`, `cargo test --locked` (55 passed), `cargo clippy --locked -- -D warnings`, and `git diff --check` passed.
