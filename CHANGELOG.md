@@ -28,6 +28,7 @@ The Rust CLI follows Semantic Versioning. The 0.x series is under active develop
 - Added historical repository audits and current architecture, storage, security, development, and versioning documentation.
 
 ### Changed
+- Reviewed third-party MuMu wrappers/MCP tooling and documented why the existing Rust MuMu CLI + ADB integration remains the selected runtime. Recorded a live Android 15 UIAutomator experiment; no new runtime dependency or product version bump was introduced.
 - Windows monitor recovery now distinguishes temporary device/ADB errors from Roblox process absence and applies bounded cooldown/reconnect handling.
 - Launch requests with uncertain outcomes are not automatically repeated.
 - Windows `start --all` validates distinct device assignments and monitors each assigned device independently.
