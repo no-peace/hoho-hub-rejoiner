@@ -1122,46 +1122,89 @@ fn manage_accounts_menu(paths: &AppPaths) -> Result<()> {
                     ui::warning("Add an account before assigning a MuMu instance.");
                     continue;
                 }
+
+                let account_number = prompt_number("Account number", 1, updated.targets.len())?;
                 let instances = crate::mumu::instances()?;
+                let adb_devices = match crate::adb::AdbBackend::list_devices() {
+                    Ok(devices) => devices,
+                    Err(error) => {
+                        ui::warning(&format!("Could not inspect ADB readiness: {error:#}"));
+                        Vec::new()
+                    }
+                };
+
                 println!("\n  Available MuMu instances:");
-                for instance in &instances {
+                for (index, instance) in instances.iter().enumerate() {
+                    let endpoint = instance.adb_endpoint();
+                    let adb_state = endpoint
+                        .as_deref()
+                        .and_then(|endpoint| adb_devices.iter().find(|device| device.serial == endpoint))
+                        .map(|device| device.state.as_str())
+                        .unwrap_or(if endpoint.is_some() { "not connected" } else { "not reported" });
+                    let assigned_to = updated.targets.iter()
+                        .find(|account| account.mumu_vm_index == Some(instance.vm_index))
+                        .map(|account| account.name.as_str())
+                        .unwrap_or("unassigned");
                     println!(
-                        "  VM {} · {} · {}",
+                        "  {}. VM {} · {} · player: {} · Android: {} · ADB: {} · {}",
+                        index + 1,
                         instance.vm_index,
                         instance.name,
-                        if instance.player_started {
-                            "running"
+                        if instance.player_started { "running" } else { "stopped" },
+                        if instance.android_started { "ready" } else { "stopped" },
+                        adb_state,
+                        if assigned_to == "unassigned" {
+                            assigned_to.to_owned()
                         } else {
-                            "stopped"
+                            format!("assigned to {assigned_to}")
                         }
                     );
                 }
-                let account_number = prompt_number("Account number", 1, updated.targets.len())?;
-                let vm_index = prompt_u64("MuMu VM index", 0)?;
-                let vm_index = u32::try_from(vm_index).context("MuMu VM index is too large")?;
-                if !instances
-                    .iter()
-                    .any(|instance| instance.vm_index == vm_index)
-                {
-                    ui::warning("That VM index was not found in MuMu's current inventory.");
-                    continue;
-                }
-                if updated.targets.iter().enumerate().any(|(index, account)| {
-                    index != account_number - 1 && account.mumu_vm_index == Some(vm_index)
-                }) {
-                    ui::warning("That MuMu instance is already assigned to another account.");
-                    continue;
-                }
+                println!("  0. Remove this account's MuMu assignment");
+                println!();
+
+                let choice = prompt("Choose an instance number (or 0 to unassign): ")?;
+                let choice = match choice.trim().parse::<usize>() {
+                    Ok(choice) if choice <= instances.len() => choice,
+                    _ => {
+                        ui::warning("Enter 0 or one of the listed instance numbers.");
+                        continue;
+                    }
+                };
+
                 let account = &mut updated.targets[account_number - 1];
+                let name = account.name.clone();
+                if choice == 0 {
+                    account.mumu_vm_index = None;
+                    updated.validate()?;
+                    updated.save(&paths.config_file)?;
+                    ui::success(&format!("Removed the MuMu assignment for '{name}'."));
+                    continue;
+                }
+
+                let instance = &instances[choice - 1];
+                let vm_index = instance.vm_index;
+                if updated.targets.iter().enumerate().any(|(index, other)| {
+                    index != account_number - 1 && other.mumu_vm_index == Some(vm_index)
+                }) {
+                    ui::warning("That MuMu instance is already assigned to another account. Choose a different instance.");
+                    continue;
+                }
+
                 account.adb_serial = None;
                 account.mumu_vm_index = Some(vm_index);
                 account.mumu_auto_start = true;
-                let name = account.name.clone();
                 updated.validate()?;
                 updated.save(&paths.config_file)?;
                 ui::success(&format!(
-                    "Account '{name}' is assigned to MuMu VM {vm_index}."
+                    "Account '{name}' is assigned to MuMu VM {vm_index} ({}).",
+                    instance.name
                 ));
+                if !instance.player_started {
+                    ui::info("This instance is stopped. Hoho Rejoiner will start it automatically when monitoring begins.");
+                } else if !instance.android_started || instance.adb_endpoint().is_none() {
+                    ui::info("The instance is running but not ADB-ready yet. Readiness will be checked when monitoring begins.");
+                }
             }
             "t" => {
                 let mut updated = AppConfig::load(&paths.config_file)?;
