@@ -1,5 +1,5 @@
-use anyhow::{bail, Context, Result};
 use super::AppConfig;
+use anyhow::{bail, Context, Result};
 
 impl AppConfig {
     pub fn validate(&self) -> Result<()> {
