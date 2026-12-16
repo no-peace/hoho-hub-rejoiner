@@ -731,7 +731,9 @@ fn session_disconnect_confirmed(checks: u32) -> bool {
 
 #[cfg(windows)]
 fn session_probe_due(last_probe: Option<Instant>, now: Instant) -> bool {
-    last_probe.map_or(true, |last| now.saturating_duration_since(last) >= SESSION_PROBE_INTERVAL)
+    last_probe.map_or(true, |last| {
+        now.saturating_duration_since(last) >= SESSION_PROBE_INTERVAL
+    })
 }
 
 fn should_write_snapshot(last_written: Instant, now: Instant, status_changed: bool) -> bool {
