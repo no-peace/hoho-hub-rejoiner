@@ -63,7 +63,9 @@ fn target_name(account: &str) -> Result<Vec<u16>> {
         || account.chars().any(char::is_control)
         || account != account.trim()
     {
-        bail!("Account name must contain 1-80 printable characters without surrounding whitespace.");
+        bail!(
+            "Account name must contain 1-80 printable characters without surrounding whitespace."
+        );
     }
     Ok(format!("HohoRejoiner/Roblox/{account}")
         .encode_utf16()
@@ -113,9 +115,7 @@ fn read_credential(account: &str) -> Result<Option<CredentialGuard>> {
 
 /// Save or replace an account's username and password in Windows Credential Manager.
 pub fn set(account: &str, username: &str, password: &mut String) -> Result<()> {
-    if username.trim().is_empty()
-        || username.len() > 256
-        || username.chars().any(char::is_control)
+    if username.trim().is_empty() || username.len() > 256 || username.chars().any(char::is_control)
     {
         bail!("Roblox username must contain 1-256 printable characters.");
     }
@@ -203,8 +203,8 @@ pub fn get(account: &str) -> Result<Option<(String, String)>> {
             credential.credential_blob_size as usize / 2,
         )
     };
-    let password = String::from_utf16(password_units)
-        .context("Stored password is not valid UTF-16")?;
+    let password =
+        String::from_utf16(password_units).context("Stored password is not valid UTF-16")?;
     Ok(Some((username, password)))
 }
 
