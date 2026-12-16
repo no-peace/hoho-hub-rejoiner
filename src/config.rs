@@ -10,7 +10,7 @@ mod wizard;
 use migrate::{find_legacy_config, migrate_legacy_config};
 pub use schema::{AppConfig, GlobalConfig, TargetConfig};
 #[cfg(test)]
-use validate::{parse_public_place_id, valid_discord_webhook, valid_roblox_link};
+use validate::{parse_public_place_id, valid_roblox_link};
 pub use wizard::{run_add_target, run_menu, run_setup};
 
 impl AppConfig {
