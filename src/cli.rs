@@ -1,6 +1,6 @@
-use crate::{commands, config, control, doctor, paths::AppPaths, ui, update};
 #[cfg(windows)]
 use crate::{adb, mumu};
+use crate::{commands, config, control, doctor, paths::AppPaths, ui, update};
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 use std::io::IsTerminal;
