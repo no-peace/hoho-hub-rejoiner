@@ -11,7 +11,7 @@ The Rust CLI follows Semantic Versioning. The 0.x series is under active develop
 - Added versioned multi-profile configuration, guided setup, profile selection, and management commands.
 - Split the configuration monolith into dedicated schema, validation, legacy migration, and interactive wizard modules; retained `config.rs` as the persistence facade.
 - Extracted Clap command definitions/dispatch into `cli.rs` and operational handlers into `commands.rs`; reduced `main.rs` to the executable entrypoint and module declarations.
-- Reworked the read-only login UI classifier to preserve per-node structure, use button/password co-occurrence for login detection, and recognize locale-independent resource-ID markers; added synthetic false-positive tests.
+- Reworked the read-only login UI classifier to preserve per-node structure, require a sign-in control and password-bearing fields in the same UI container, and recognize locale-independent resource-ID markers; added synthetic false-positive tests.
 - Added a foreground-package preflight to the manual login-status command and fail-closed UIAutomator capture: the hierarchy is captured only when the configured Roblox package is positively confirmed as foreground.
 - Added a read-only ADB foreground-package probe using top-resumed activity with older activity/window fallbacks; manual login inspection skips UIAutomator when another foreground package is reliably identified.
 - Added support for public Place IDs/game URLs, private/share links, and private-server access-code profiles.
