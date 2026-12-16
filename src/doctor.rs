@@ -1,16 +1,16 @@
 #[cfg(not(windows))]
 use crate::command;
-use crate::{paths::AppPaths, ui};
 #[cfg(not(windows))]
 use crate::platform;
+use crate::{paths::AppPaths, ui};
 use anyhow::{Context, Result};
 use serde::Serialize;
+#[cfg(not(windows))]
+use std::time::Duration;
 use std::{
     env, fs,
     time::{SystemTime, UNIX_EPOCH},
 };
-#[cfg(not(windows))]
-use std::time::Duration;
 
 #[derive(Serialize)]
 struct Check {
@@ -290,7 +290,6 @@ fn run_android(paths: &AppPaths, check_root: bool) -> Result<()> {
     Ok(())
 }
 
-
 #[cfg(windows)]
 fn run_windows(paths: &AppPaths, check_root: bool) -> Result<()> {
     use crate::{adb::AdbBackend, config::AppConfig, device::DeviceBackend, mumu};
@@ -309,17 +308,25 @@ fn run_windows(paths: &AppPaths, check_root: bool) -> Result<()> {
 
     let adb_devices = match AdbBackend::list_devices() {
         Ok(devices) => {
-            let ready = devices.iter().filter(|device| device.state == "device").count();
+            let ready = devices
+                .iter()
+                .filter(|device| device.state == "device")
+                .count();
             checks.push(Check {
                 name: "ADB executable",
                 status: "PASS",
-                detail: format!("ADB found; {} device(s) ready, {} other state(s)",
-                    ready, devices.len().saturating_sub(ready)),
+                detail: format!(
+                    "ADB found; {} device(s) ready, {} other state(s)",
+                    ready,
+                    devices.len().saturating_sub(ready)
+                ),
             });
             for device in &devices {
                 if device.state != "device" {
-                    notes.push(format!("ADB device '{}' is {}; authorise it or reconnect it before use.",
-                        device.serial, device.state));
+                    notes.push(format!(
+                        "ADB device '{}' is {}; authorise it or reconnect it before use.",
+                        device.serial, device.state
+                    ));
                 }
             }
             devices
@@ -330,7 +337,10 @@ fn run_windows(paths: &AppPaths, check_root: bool) -> Result<()> {
                 status: "WARN",
                 detail: format!("{error:#}"),
             });
-            notes.push("Install Android platform-tools, add adb.exe to PATH, or configure HOHO_ADB.".into());
+            notes.push(
+                "Install Android platform-tools, add adb.exe to PATH, or configure HOHO_ADB."
+                    .into(),
+            );
             Vec::new()
         }
     };
@@ -360,7 +370,10 @@ fn run_windows(paths: &AppPaths, check_root: bool) -> Result<()> {
             checks.push(Check {
                 name: "Application configuration",
                 status: "PASS",
-                detail: format!("Valid configuration with {} account(s)", config.targets.len()),
+                detail: format!(
+                    "Valid configuration with {} account(s)",
+                    config.targets.len()
+                ),
             });
             Some(config)
         }
@@ -385,13 +398,18 @@ fn run_windows(paths: &AppPaths, check_root: bool) -> Result<()> {
         .collect();
 
     if let Some(config) = config {
-        let assigned = config.targets.iter().filter(|target|
-            target.mumu_vm_index.is_some() || target.adb_serial.is_some()).count();
+        let assigned = config
+            .targets
+            .iter()
+            .filter(|target| target.mumu_vm_index.is_some() || target.adb_serial.is_some())
+            .count();
         let unassigned = config.targets.len().saturating_sub(assigned);
         checks.push(Check {
             name: "Account device assignments",
             status: if unassigned == 0 { "PASS" } else { "WARN" },
-            detail: format!("{assigned} assigned account(s), {unassigned} without a Windows device assignment"),
+            detail: format!(
+                "{assigned} assigned account(s), {unassigned} without a Windows device assignment"
+            ),
         });
 
         let mut checked = 0usize;
@@ -399,25 +417,36 @@ fn run_windows(paths: &AppPaths, check_root: bool) -> Result<()> {
         let mut unavailable = 0usize;
         for target in config.targets.iter().filter(|target| target.enabled) {
             let serial = if let Some(vm_index) = target.mumu_vm_index {
-                instances_by_index.get(&vm_index).and_then(|instance| instance.adb_endpoint())
+                instances_by_index
+                    .get(&vm_index)
+                    .and_then(|instance| instance.adb_endpoint())
             } else {
                 target.adb_serial.clone()
             };
             let Some(serial) = serial else {
                 unavailable += 1;
-                notes.push(format!("Account '{}': its assigned MuMu instance or ADB serial is unavailable.", target.name));
+                notes.push(format!(
+                    "Account '{}': its assigned MuMu instance or ADB serial is unavailable.",
+                    target.name
+                ));
                 continue;
             };
             if !ready_serials.contains(serial.as_str()) {
                 if target.mumu_vm_index.is_some() {
                     if let Err(error) = AdbBackend::connect(&serial) {
                         unavailable += 1;
-                        notes.push(format!("Account '{}': could not connect to its MuMu ADB endpoint: {error:#}", target.name));
+                        notes.push(format!(
+                            "Account '{}': could not connect to its MuMu ADB endpoint: {error:#}",
+                            target.name
+                        ));
                         continue;
                     }
                 } else {
                     unavailable += 1;
-                    notes.push(format!("Account '{}': ADB device '{}' is not in the ready state.", target.name, serial));
+                    notes.push(format!(
+                        "Account '{}': ADB device '{}' is not in the ready state.",
+                        target.name, serial
+                    ));
                     continue;
                 }
             }
@@ -425,16 +454,24 @@ fn run_windows(paths: &AppPaths, check_root: bool) -> Result<()> {
                 Ok(backend) => backend,
                 Err(error) => {
                     unavailable += 1;
-                    notes.push(format!("Account '{}': ADB device is unavailable: {error:#}", target.name));
+                    notes.push(format!(
+                        "Account '{}': ADB device is unavailable: {error:#}",
+                        target.name
+                    ));
                     continue;
                 }
             };
             checked += 1;
             match backend.is_package_installed(&target.package) {
                 Ok(true) => installed += 1,
-                Ok(false) => notes.push(format!("Account '{}': Roblox package '{}' is not installed on device '{}'.",
-                    target.name, target.package, serial)),
-                Err(error) => notes.push(format!("Account '{}': package check failed: {error:#}", target.name)),
+                Ok(false) => notes.push(format!(
+                    "Account '{}': Roblox package '{}' is not installed on device '{}'.",
+                    target.name, target.package, serial
+                )),
+                Err(error) => notes.push(format!(
+                    "Account '{}': package check failed: {error:#}",
+                    target.name
+                )),
             }
         }
         checks.push(Check {
@@ -448,7 +485,9 @@ fn run_windows(paths: &AppPaths, check_root: bool) -> Result<()> {
         checks.push(Check {
             name: "Root availability",
             status: "INFO",
-            detail: "Root checks apply only to Android/Termux; Windows uses ADB device authorisation.".into(),
+            detail:
+                "Root checks apply only to Android/Termux; Windows uses ADB device authorisation."
+                    .into(),
         });
     } else {
         checks.push(Check {
@@ -458,8 +497,13 @@ fn run_windows(paths: &AppPaths, check_root: bool) -> Result<()> {
         });
     }
 
-    notes.push("A running Roblox process does not prove that an experience server is connected.".into());
-    notes.push("This diagnostic does not start MuMu instances or modify Roblox account sign-in state.".into());
+    notes.push(
+        "A running Roblox process does not prove that an experience server is connected.".into(),
+    );
+    notes.push(
+        "This diagnostic does not start MuMu instances or modify Roblox account sign-in state."
+            .into(),
+    );
 
     let generated = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -499,7 +543,9 @@ fn run_windows(paths: &AppPaths, check_root: bool) -> Result<()> {
     for note in &report.notes {
         ui::info(note);
     }
-    let file = paths.report_dir.join(format!("device-report-{generated}.json"));
+    let file = paths
+        .report_dir
+        .join(format!("device-report-{generated}.json"));
     fs::write(&file, serde_json::to_vec_pretty(&report)?)
         .with_context(|| format!("Could not save report to {}", file.display()))?;
     ui::success(&format!("Diagnostic report saved: {}", file.display()));
