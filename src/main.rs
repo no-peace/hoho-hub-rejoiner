@@ -2,9 +2,9 @@
 mod adb;
 mod command;
 mod config;
+mod control;
 #[cfg(windows)]
 mod credentials;
-mod control;
 mod device;
 mod doctor;
 mod fsutil;
@@ -561,8 +561,12 @@ fn manage_credentials(paths: &AppPaths, command: CredentialCommands) -> Result<(
                 anyhow::bail!("Password cannot be empty.");
             }
             credentials::set(&account_name, &username, &mut password)?;
-            ui::success(&format!("Credentials saved in Windows Credential Manager for '{account_name}'."));
-            ui::info("Credentials are stored for this Windows user and are not written to config.json.");
+            ui::success(&format!(
+                "Credentials saved in Windows Credential Manager for '{account_name}'."
+            ));
+            ui::info(
+                "Credentials are stored for this Windows user and are not written to config.json.",
+            );
             Ok(())
         }
         CredentialCommands::Status { account } => {
@@ -581,7 +585,9 @@ fn manage_credentials(paths: &AppPaths, command: CredentialCommands) -> Result<(
             if credentials::remove(account_name)? {
                 ui::success(&format!("Saved credentials removed for '{account_name}'."));
             } else {
-                ui::info(&format!("No saved credentials existed for '{account_name}'."));
+                ui::info(&format!(
+                    "No saved credentials existed for '{account_name}'."
+                ));
             }
             Ok(())
         }
