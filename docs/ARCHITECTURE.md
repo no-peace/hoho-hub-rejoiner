@@ -99,4 +99,5 @@ On Windows, `rejoiner credentials set/status/remove` stores optional credentials
 - Do not automatically repeat non-idempotent launch requests after ambiguous timeouts.
 - Keep secrets out of logs, diagnostics, and normal status output.
 - Stop or back off safely when a device is unavailable.
+- Refresh the terminal dashboard on its normal one-second cadence, but write the JSON status snapshot only when visible status changes or on a five-second heartbeat; always write a final stopped snapshot.
 - Preserve the existing Termux configuration migration path.
