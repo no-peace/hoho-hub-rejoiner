@@ -31,20 +31,40 @@ pub fn installed_roblox_packages() -> Vec<String> {
     packages
 }
 
-pub fn is_package_installed(package: &str) -> bool {
+pub fn is_package_installed(package: &str) -> Result<bool> {
     if !valid_package(package) {
-        return false;
+        bail!("Invalid Android package identifier");
     }
-    command::run("pm", &["path", package], Duration::from_secs(5))
-        .map(|output| output.success() && output.stdout.contains("package:"))
-        .unwrap_or(false)
+    let output = command::run("pm", &["path", package], Duration::from_secs(5))
+        .context("Could not execute Android package manager (pm)")?;
+    if output.timed_out {
+        bail!("Android package lookup timed out.");
+    }
+    if !output.success() {
+        let response = format!("{} {}", output.stdout, output.stderr).to_ascii_lowercase();
+        if package_not_found_response(&response) {
+            return Ok(false);
+        }
+        bail!(
+            "Android package lookup failed (exit status {}).",
+            output.status.code().unwrap_or(-1)
+        );
+    }
+    if output.stdout.lines().any(|line| line.trim().starts_with("package:")) {
+        Ok(true)
+    } else {
+        bail!("Android package lookup returned no package path.");
+    }
 }
 
-pub fn is_process_running(package: &str) -> bool {
-    running_packages(&[package.to_owned()]).contains(package)
+pub fn is_process_running(package: &str) -> Result<bool> {
+    if !valid_package(package) {
+        bail!("Invalid Android package identifier");
+    }
+    Ok(running_packages(&[package.to_owned()])?.contains(package))
 }
 
-pub fn running_packages(packages: &[String]) -> std::collections::HashSet<String> {
+pub fn running_packages(packages: &[String]) -> Result<std::collections::HashSet<String>> {
     let mut running = std::collections::HashSet::new();
     let mut fallback = Vec::new();
     for package in packages {
@@ -59,20 +79,38 @@ pub fn running_packages(packages: &[String]) -> std::collections::HashSet<String
         }
     }
     if !fallback.is_empty() {
-        if let Ok(output) = command::run("ps", &["-A"], Duration::from_secs(4)) {
-            if output.success() {
-                for package in fallback {
-                    if output.stdout.lines().skip(1).any(|line| {
-                        line.split_whitespace()
-                            .any(|column| process_column_matches(column, &package))
-                    }) {
-                        running.insert(package);
-                    }
-                }
+        let output = command::run("ps", &["-A"], Duration::from_secs(4))
+            .context("Could not execute Android process-list fallback (ps)")?;
+        if output.timed_out {
+            bail!("Android process-list fallback timed out.");
+        }
+        if !output.success() {
+            bail!(
+                "Android process-list fallback failed (exit status {}).",
+                output.status.code().unwrap_or(-1)
+            );
+        }
+        for package in fallback {
+            if output.stdout.lines().skip(1).any(|line| {
+                line.split_whitespace()
+                    .any(|column| process_column_matches(column, &package))
+            }) {
+                running.insert(package);
             }
         }
     }
-    running
+    Ok(running)
+}
+
+fn package_not_found_response(response: &str) -> bool {
+    [
+        "package not found",
+        "unknown package",
+        "no packages found",
+        "was not found",
+    ]
+    .iter()
+    .any(|phrase| response.contains(phrase))
 }
 
 fn process_column_matches(column: &str, package: &str) -> bool {
@@ -198,6 +236,14 @@ mod tests {
             "com.example.roblox",
             "com.roblox.client"
         ));
+    }
+
+    #[test]
+    fn package_not_found_is_distinguished_from_package_manager_errors() {
+        assert!(package_not_found_response("Error: package not found"));
+        assert!(package_not_found_response("unknown package"));
+        assert!(!package_not_found_response("Permission denied"));
+        assert!(!package_not_found_response("daemon unavailable"));
     }
 
     #[test]
