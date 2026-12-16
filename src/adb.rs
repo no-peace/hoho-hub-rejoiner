@@ -65,17 +65,18 @@ impl AdbBackend {
         }
 
         let adb_path = find_adb()?;
-        let run_bounded = |shell_args: &[&str], timeout: Duration, stdout_limit: usize, stderr_limit: usize| {
-            let mut args = vec!["-s", serial, "shell"];
-            args.extend_from_slice(shell_args);
-            command::run_bounded(
-                &adb_path.to_string_lossy(),
-                &args,
-                timeout,
-                stdout_limit,
-                stderr_limit,
-            )
-        };
+        let run_bounded =
+            |shell_args: &[&str], timeout: Duration, stdout_limit: usize, stderr_limit: usize| {
+                let mut args = vec!["-s", serial, "shell"];
+                args.extend_from_slice(shell_args);
+                command::run_bounded(
+                    &adb_path.to_string_lossy(),
+                    &args,
+                    timeout,
+                    stdout_limit,
+                    stderr_limit,
+                )
+            };
 
         let help = run_bounded(&["logcat", "--help"], ADB_TIMEOUT, 16_384, 4_096)?;
         if help.output.timed_out || help.stdout_truncated || help.stderr_truncated {
@@ -99,7 +100,9 @@ impl AdbBackend {
             .output
             .stdout
             .split_whitespace()
-            .find(|candidate| !candidate.is_empty() && candidate.bytes().all(|byte| byte.is_ascii_digit()));
+            .find(|candidate| {
+                !candidate.is_empty() && candidate.bytes().all(|byte| byte.is_ascii_digit())
+            });
         let Some(pid) = pid else {
             println!("Roblox process PID: not currently visible.");
             println!("No logcat data was read.");
@@ -114,27 +117,39 @@ impl AdbBackend {
             65_536,
             4_096,
         )?;
+        let pid_after = run_bounded(&["pidof", package], ADB_TIMEOUT, 256, 1_024)?;
+        let current_pid = pid_after
+            .output
+            .stdout
+            .split_whitespace()
+            .find(|candidate| {
+                !candidate.is_empty() && candidate.bytes().all(|byte| byte.is_ascii_digit())
+            });
+        let diagnostic = format!(
+            "{} {}",
+            read.output.stdout.to_ascii_lowercase(),
+            read.output.stderr.to_ascii_lowercase()
+        );
         if read.output.timed_out {
             println!("PID-scoped logcat read: timed out.");
         } else if read.stdout_truncated || read.stderr_truncated {
-            println!("PID-scoped logcat read: output exceeded the capture limit; result is incomplete.");
-        } else if !read.output.success() {
-            let diagnostic = format!(
-                "{} {}",
-                read.output.stdout.to_ascii_lowercase(),
-                read.output.stderr.to_ascii_lowercase()
+            println!(
+                "PID-scoped logcat read: output exceeded the capture limit; result is incomplete."
             );
-            if diagnostic.contains("permission denied")
-                || diagnostic.contains("not allowed to read")
-                || diagnostic.contains("access denied")
-            {
-                println!("PID-scoped logcat read: permission denied.");
-            } else {
-                println!("PID-scoped logcat read: failed or unsupported.");
-            }
+        } else if pid_after.output.timed_out || current_pid != Some(pid) {
+            println!("PID-scoped logcat read: process PID changed or became unavailable; result is Unknown.");
+        } else if diagnostic.contains("permission denied")
+            || diagnostic.contains("not allowed to read")
+            || diagnostic.contains("access denied")
+        {
+            println!("PID-scoped logcat read: permission denied.");
+        } else if !read.output.success() {
+            println!("PID-scoped logcat read: failed or unsupported.");
+        } else if read.output.stdout.trim().is_empty() {
+            println!("PID-scoped logcat read: no entries returned; result is Unknown.");
         } else {
             println!(
-                "PID-scoped logcat read: completed; {} bytes captured.",
+                "PID-scoped logcat read: completed; {} bytes captured and discarded.",
                 read.output.stdout.len()
             );
         }
