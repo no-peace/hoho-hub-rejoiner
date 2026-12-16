@@ -160,7 +160,7 @@ mod unix_impl {
             .context("Could not generate a secure local control token")?;
         Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
     }
-    fn constant_time_equal(expected: &[u8], supplied: &[u8]) -> bool {
+    pub(super) fn constant_time_equal(expected: &[u8], supplied: &[u8]) -> bool {
         if expected.len() != supplied.len() {
             return false;
         }
@@ -407,9 +407,9 @@ mod windows_impl {
     }
 }
 
-    #[cfg(test)]
+    #[cfg(all(test, windows))]
     mod tests {
-        use super::constant_time_equal;
+        use super::windows_impl::constant_time_equal;
 
         #[test]
         fn windows_control_token_comparison_accepts_matching_tokens() {
