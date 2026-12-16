@@ -1,6 +1,6 @@
 # Engineering roadmap
 
-**Status date:** 2026-12-16
+**Status date:** 2026-12-17
 **Purpose:** Remaining work only. Implemented features are baseline, not pending tasks.
 **Product map:** [README](../README.md) · [Architecture](ARCHITECTURE.md) · [Runtime modes](MODES.md)
 **Working rule:** Verify source and tests before changing status.
@@ -49,7 +49,7 @@
 ## Remaining work
 
 ### Priority 0 — secret handling and login-state recovery
-- [ ] Harden in-memory credential retrieval before any consumer is added (redacted Debug, zeroization on drop, short-lived secret buffers).
+- [x] Harden the currently implemented credential retrieval foundation: password buffers use `Zeroizing<String>`, the `SecretString` and `RobloxCredentials` debug representations redact contents, and UTF-16 password buffers are zeroized on drop. This is best-effort process-memory hygiene, not a guarantee that every OS/runtime copy is erased. Keep retrieval short-lived and do not connect it to sign-in until the UI-state and user-consent design is validated.
 - [ ] Implement login-state classification independently of password entry: logged-in, logged-out, challenge required, loading, network error, unknown.
 - [ ] Use sanitized synthetic UI hierarchy fixtures; do not save raw UI dumps or screenshots containing personal data.
 - [ ] Fail closed on unknown state; never resume monitoring as authenticated without a positive signal.
@@ -76,7 +76,7 @@
 
 ## Verification record at this snapshot
 
-The most recent recorded local Windows check for the credential-vault implementation passed:
+The latest recorded local Windows code verification remains the credential-vault implementation check (55 tests passed). The 2026-12-17 documentation/source review did not run Cargo or device tests; documentation-only commits must not be described as a new code verification. The previously recorded local Windows check passed:
 - `cargo fmt --check`
 - `cargo check --locked`
 - `cargo test --locked` — 55 passed, 0 failed
