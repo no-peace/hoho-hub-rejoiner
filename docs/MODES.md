@@ -1,80 +1,89 @@
 # Runtime modes and platform support
 
-Hoho Rejoiner targets Android devices through the Android APK and Rust CLI. The Rust CLI has two execution modes: local Android/Termux and an experimental Windows host mode using one selected ADB device. The APK and CLI have different detection capabilities and should not monitor the same Roblox package simultaneously.
+**Status date:** 2026-12-16
+
+Hoho Rejoiner has a Rust CLI/controller and a separate Android APK. The CLI supports local Android/Termux operation and Windows-hosted Android control. The APK has its own Accessibility-based detection path and is not integrated with the CLI monitor.
 
 ## Platform support
 
-| Platform | Android APK | Rust CLI |
+| Platform | Rust CLI/controller | Notes |
 |---|---|---|
-| Android 7.0+ | Supported; Accessibility and OEM behavior vary | Established local Termux mode; capability depends on Android and Termux |
-| Android emulator / cloud phone | Image dependent | Local Termux mode when available; otherwise generic ADB host mode if the provider exposes ADB |
-| Windows | Can build the APK with Android Studio | Experimental foreground monitor for one already-running ADB device; MuMu is the first emulator target |
-| macOS / desktop Linux | Not the target runtime | May build for development; ADB host mode is not a verified supported runtime |
-| ChromeOS | Android runtime support varies | Not validated |
+| Android / Termux | Primary supported runtime | Local package/process monitoring, launch recovery, foreground operation |
+| Windows 10/11 x64 + MuMuPlayer | Implemented controller | MuMu lifecycle, live ADB endpoint discovery, account-to-VM assignment, per-account monitor runtimes, reconnect handling |
+| Windows + other ADB devices | Backend supported | Explicit serial assignment for a reachable Android device; MuMu remains the primary Windows workflow |
+| Android APK | Separate application | Accessibility-based screen observation; not a dependency of the CLI |
+| macOS / desktop Linux | Not a supported runtime | May be useful for source inspection, but no supported device-controller workflow is claimed |
 
-## Windows / generic ADB host mode (experimental)
+A source build or unit test is not the same as device verification. The device-testing record documents what has actually been tried and what remains unverified.
 
-The Rust source can run the shared monitor on Windows against one already-running Android device selected by its ADB serial. MuMu is the first emulator target, but the backend is generic: a physical phone or cloud phone can use it when the provider exposes a normal ADB serial or host:port endpoint.
+## Android / Termux CLI
 
-The source-level workflow is:
+- Installs the `rejoiner` executable into the Termux prefix.
+- Uses Android package/process commands and package-scoped launch intents.
+- Root is not required for normal process detection or relaunch.
+- Runs the monitor in the foreground by default.
+- Supports a profile picker, `--target`, and `--all` for enabled profiles with distinct package IDs.
+- Uses an authenticated local control channel for monitor coordination and stop requests.
+- Uses repeated absence checks, launch verification, cooldowns, exponential backoff, and bounded retries.
 
-1. `rejoiner adb list` discovers connected devices.
-2. `rejoiner adb connect HOST:PORT` connects a Wi-Fi/cloud-phone/MuMu endpoint when needed.
-3. `rejoiner target device PROFILE SERIAL` stores one exact serial on an existing game profile.
-4. `rejoiner start --target PROFILE` starts the shared process monitor against that serial.
+The monitor cannot identify a disconnect overlay while the Roblox process remains present.
 
-The Windows build and device workflow remain unverified. The selected device must already be running; Rejoiner does not auto-boot MuMu. Monitoring is foreground-only and stopped with Ctrl+C. There is no Windows cross-session stop, native single-instance lock, automatic reconnect, profile-to-VM assignment, or multi-instance monitor. Root is not required for normal detection or relaunch.
+## Windows / MuMu controller
 
-## Rust / Termux CLI
+Windows is a host-side controller. It does not use Termux paths or execute Android-local package commands directly.
 
-### Commands and shell behavior
+- MuMu instances are discovered through MuMu's management CLI.
+- ADB host/port endpoints are read from live inventory; VM-index-to-port formulas are not used.
+- Each configured account is assigned a distinct MuMu VM. Existing assignments are reserved before deterministic default assignment.
+- The controller can start the assigned VM, wait for player/Android readiness, connect ADB, and wait for Android boot completion.
+- Every device-specific ADB operation is scoped to the selected serial.
+- Recoverable ADB errors trigger a bounded inventory refresh/reconnect attempt.
+- Each account runtime has an independent backend and monitor state.
+- Windows has an authenticated local control channel for single-instance coordination and stop requests.
+- Stopping the monitor does not automatically shut down MuMu.
 
-- The binary installs to `$PREFIX/bin/rejoiner`, so `rejoiner start` works from any directory.
-- Optional aliases are user-configured. The installer checks common command and startup-file conflicts, backs up edited files, and modifies only its managed block.
-- `rejoiner start` opens a numbered profile picker and runs the selected saved game profile in the foreground.
-- The picker lists public Place ID profiles (including the numeric ID), private/share-link profiles, and private-server credential profiles without printing secret URLs or access codes. After selection, Rejoiner sends the saved destination to Android before starting process monitoring. Disabled profiles remain visible but cannot be selected until enabled.
-- `rejoiner start --target NAME` selects one profile directly; `rejoiner start --all` monitors all enabled profiles with distinct package IDs. The `--all` option rejects duplicate enabled package IDs because process state cannot distinguish multiple destinations for one Roblox process.
-- `rejoiner restart` requests a graceful stop and starts a new foreground monitor.
-- `rejoiner config show` displays effective settings with private values redacted.
-- `rejoiner config validate` validates the saved configuration.
-- `rejoiner version` prints the installed version.
-- Ctrl+C is the normal stop method.
-- Only one monitor can own the authenticated local control socket; a second start is rejected instead of replacing the active socket.
-- `rejoiner stop` works from another Termux session through that authenticated local control socket.
-- `rejoiner status` reports the latest saved monitor snapshot and warns when it may be stale.
-- `rejoiner doctor` checks Termux/device readiness and writes a timestamped diagnostic report. Root availability is checked only with the explicit `--check-root` option.
-- `rejoiner target list/add/remove/enable/disable` manages saved game profiles without exposing private values.
-- `rejoiner test TARGET` sends one manual launch request. It does not affect the monitor counter.
-- `rejoiner logs` displays recent operational events.
-- `rejoiner update` checks the latest release/version and displays the safe installer-based upgrade path.
+For a generic ADB device, an explicit serial can be assigned to a profile. Use the MuMu assignment path for MuMu instances so the controller can resolve the current endpoint after restarts.
 
-### Detection and recovery
+### Windows commands
 
-- Root access is not required. The CLI does not use root-based force-stop; `rejoiner doctor --check-root` is only an explicit availability diagnostic.
+```powershell
+rejoiner mumu list
+rejoiner mumu start VM_INDEX
+rejoiner mumu stop VM_INDEX
+rejoiner mumu endpoints
+rejoiner adb list
+rejoiner adb connect HOST:PORT
+rejoiner target mumu "Account name" VM_INDEX
+rejoiner target device "Profile name" SERIAL
+rejoiner start --all
+rejoiner status
+rejoiner stop
+```
 
-- The CLI checks Android process presence using `pidof` with a `ps` fallback.
-- Repeated absence checks reduce false recovery triggers.
-- Before launching, the process is checked again.
-- Recovery is sequential and uses configurable loading timeout, cooldown, failure cap, and exponential backoff.
-- Android launch intents are package-scoped and bounded by a subprocess timeout.
-- The launch counter increments only after Android accepts a cold-launch request and the new process is observed.
-- Process presence does not prove that Roblox is connected to an experience.
-- The CLI cannot currently detect a disconnect or kick screen while the Roblox process remains alive.
+## Credential storage and login behavior
 
-### Android APK and screen-level observation
+Windows-only `rejoiner credentials set/status/remove` commands store optional credentials in Windows Credential Manager. Retrieval is not yet integrated into the login flow. Rejoiner does not automatically sign into Roblox, type passwords, bypass CAPTCHA, automate 2FA, extract cookies, or inject session tokens. The user must sign in through Roblox's normal UI or official Quick Login.
 
-The separate Android APK implements a consent-based AccessibilityService. It watches the configured Roblox package, checks a bounded accessibility-tree snapshot for selected disconnect/error phrases, and after repeated matching events attempts to click a visible Reconnect, Retry, or Try Again control. If no supported control can be clicked, it requests a Roblox deep-link launch.
+## Android APK
 
-The APK uses a single configured package. Monitoring is disabled by default and requires both Android Accessibility permission and the in-app Start monitoring control. Root force-stop is optional, disabled by default, and only runs when libsu verifies that this app has a usable root shell. Root checks and force-stop work run off the UI thread.
+The APK has a consent-based AccessibilityService that inspects UI elements exposed by Android Accessibility and may click recognized reconnect controls. It is best-effort: game-rendered text, some dialogs, and OEM-specific surfaces may not expose useful nodes. The APK supports one configured Roblox package and must not be run alongside the CLI monitor against that same package.
 
-Accessibility is not a universal screen-capture API: some Roblox UI, game-rendered text, system dialogs, and OEM-specific surfaces may not expose useful nodes. The APK is best-effort and requires real-device validation. The Rust CLI remains process-only; the APK does not expose an authenticated screen-state bridge to the CLI.
+## Detection semantics
 
-### Notifications
+Keep these states distinct:
 
-Optional Discord notifications are sent only to a validated Discord webhook URL. Requests have bounded timeouts, redirect following is disabled, duplicate events are suppressed, and rate limits are respected within a limited retry budget. The webhook URL is not printed in logs or diagnostics.
+1. MuMu player process started.
+2. Android environment reported ready.
+3. ADB transport connected and authorized.
+4. Roblox package installed.
+5. Roblox process observed.
+6. Android accepted a launch request.
+7. Roblox joined the intended server.
 
-### Background constraints
+The CLI can observe the first six only to the extent exposed by the platform/backend. It does not positively verify item 7. Never report a successful server join based only on process presence.
 
-Foreground operation is the default. Android may stop Termux because of process limits or OEM battery management. Battery-unrestricted settings and wake locks may improve reliability but cannot guarantee uninterrupted operation.
+## Background operation
 
-See the [Rust CLI implementation specification](RUST-TERMUX-REWRITE.md), [Android APK guide](../android/README.md), [roadmap](PLAN.md), and [screen-detection research](audit/2026-12-14-roblox-screen-detection-research.md).
+Foreground monitoring is the default. Android/OEM power management can stop background processes. Battery-unrestricted settings and a Termux wake lock may improve reliability but cannot guarantee continuous operation.
+
+See [Architecture](ARCHITECTURE.md), [MuMu controller](MUMU-WINDOWS-CONTROLLER.md), [device testing record](DEVICE-TESTING-AND-MUMU-ADB.md), and [roadmap](PLAN.md).
