@@ -1,6 +1,6 @@
 # Product map
 
-**Status date:** 2026-12-16  
+**Status date:** 2026-12-16
 **Current implementation overview:** see [Architecture](ARCHITECTURE.md) and [Runtime modes](MODES.md).
 
 ```text
