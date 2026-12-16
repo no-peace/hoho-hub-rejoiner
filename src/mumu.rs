@@ -8,6 +8,8 @@ use std::{path::PathBuf, time::Duration};
 
 #[cfg(windows)]
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(90);
+#[cfg(windows)]
+const STARTUP_TIMEOUT: Duration = Duration::from_secs(300);
 
 #[cfg(windows)]
 fn find_cli() -> Result<PathBuf> {
@@ -228,7 +230,7 @@ impl MumuBackend {
             .lock()
             .map_err(|_| anyhow::anyhow!("MuMu device backend lock was poisoned"))?;
         if guard.is_none() {
-            *guard = Some(self.connect_backend(Duration::from_secs(180))?);
+            *guard = Some(self.connect_backend(STARTUP_TIMEOUT)?);
         }
 
         let first = {
@@ -263,7 +265,7 @@ impl MumuBackend {
             .lock()
             .map_err(|_| anyhow::anyhow!("MuMu device backend lock was poisoned"))?;
         if guard.is_none() {
-            *guard = Some(self.connect_backend(Duration::from_secs(180))?);
+            *guard = Some(self.connect_backend(STARTUP_TIMEOUT)?);
         }
 
         let result = {
@@ -356,14 +358,26 @@ pub fn ensure_instance_ready(vm_index: u32, auto_start: bool, timeout: Duration)
         let remaining = remaining_timeout(deadline).with_context(|| {
             format!("Timed out waiting for MuMu VM {vm_index}; last observed state: {last_state}")
         })?;
-        let current = instances_with_timeout(remaining.min(Duration::from_secs(10)))?
+        let current_instances =
+            match instances_with_timeout(remaining.min(Duration::from_secs(10))) {
+                Ok(instances) => instances,
+                Err(error) => {
+                    last_state = format!("instance inventory temporarily unavailable: {error:#}");
+                    std::thread::sleep(remaining.min(Duration::from_secs(2)));
+                    continue;
+                }
+            };
+        let current = match current_instances
             .into_iter()
             .find(|instance| instance.vm_index == vm_index)
-            .with_context(|| {
-                format!(
-                    "MuMu VM {vm_index} disappeared from the instance inventory; last observed state: {last_state}"
-                )
-            })?;
+        {
+            Some(instance) => instance,
+            None => {
+                last_state = format!("VM {vm_index} not currently present in inventory");
+                std::thread::sleep(remaining.min(Duration::from_secs(2)));
+                continue;
+            }
+        };
         last_state = format!(
             "player={}, Android={}, state={}",
             if current.player_started {
@@ -449,7 +463,7 @@ pub fn list() -> Result<()> {
 /// reachable through the ADB endpoint reported by MuMu.
 #[cfg(windows)]
 pub fn start(vm_index: u32) -> Result<()> {
-    let endpoint = ensure_instance_ready(vm_index, true, Duration::from_secs(180))?;
+    let endpoint = ensure_instance_ready(vm_index, true, STARTUP_TIMEOUT)?;
     println!("MuMu VM {vm_index} is ready at {endpoint}.");
     Ok(())
 }
