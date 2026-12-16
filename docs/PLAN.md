@@ -22,7 +22,7 @@
 - CLI, guided setup, profile picker, target management, configuration validation, status, doctor, logs, update check, and version commands.
 - Versioned JSON config and supported legacy import.
 - Public Place IDs/game URLs, private/share links, and access-code profiles.
-- Local Android package/process detection and package-scoped launch requests.
+- Local Android package/process detection and package-scoped launch requests; package-manager/process-list failures are surfaced as device errors instead of false absence.
 - Launch verification, repeated absence checks, cooldowns, exponential backoff, and bounded failure handling.
 - Foreground monitoring, graceful shutdown, authenticated local control, status snapshots, and operational logs.
 - Optional Discord notifications with bounded delivery and duplicate suppression.
