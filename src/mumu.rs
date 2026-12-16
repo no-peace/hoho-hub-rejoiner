@@ -297,6 +297,10 @@ impl crate::device::DeviceBackend for MumuBackend {
         })
     }
 
+    fn foreground_package(&self) -> Result<Option<String>> {
+        self.with_backend(|backend| backend.foreground_package())
+    }
+
     fn login_state(&self) -> Result<crate::login_state::LoginState> {
         self.with_backend(|backend| backend.login_state())
     }
