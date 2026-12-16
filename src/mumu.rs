@@ -319,11 +319,30 @@ impl crate::device::DeviceBackend for MumuBackend {
 #[cfg(windows)]
 pub fn ensure_instance_ready(vm_index: u32, auto_start: bool, timeout: Duration) -> Result<String> {
     let deadline = std::time::Instant::now() + timeout;
-    let initial_timeout = remaining_timeout(deadline)?.min(Duration::from_secs(15));
-    let initial = instances_with_timeout(initial_timeout)?
-        .into_iter()
-        .find(|instance| instance.vm_index == vm_index)
-        .with_context(|| format!("MuMu VM {vm_index} does not exist"))?;
+    // MuMu can be slow to expose its inventory immediately after the player
+    // process is launched. Retry transient inventory failures until the same
+    // startup deadline used by the ADB/Android readiness checks.
+    let initial = loop {
+        let remaining = remaining_timeout(deadline).with_context(|| {
+            format!("Timed out waiting for MuMu VM {vm_index} to appear in the instance inventory")
+        })?;
+        match instances_with_timeout(remaining.min(Duration::from_secs(15))) {
+            Ok(instances) => {
+                break instances
+                    .into_iter()
+                    .find(|instance| instance.vm_index == vm_index)
+                    .with_context(|| format!("MuMu VM {vm_index} does not exist"))?;
+            }
+            Err(error) => {
+                let remaining = remaining_timeout(deadline).with_context(|| {
+                    format!(
+                        "Timed out waiting for MuMu VM {vm_index} inventory; last error: {error:#}"
+                    )
+                })?;
+                std::thread::sleep(remaining.min(Duration::from_secs(2)));
+            }
+        }
+    };
 
     if !initial.player_started {
         if !auto_start {
