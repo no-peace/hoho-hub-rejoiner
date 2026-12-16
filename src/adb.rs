@@ -134,10 +134,14 @@ impl DeviceBackend for AdbBackend {
             bail!("ADB package lookup timed out on the selected device.");
         }
         if !output.status.success() {
-            let response = format!("{} {}", output.stdout, output.stderr).to_ascii_lowercase();
-            if response.contains("package not found")
+            let response = format!("{} {}", output.stdout, output.stderr)
+                .trim()
+                .to_ascii_lowercase();
+            if response.is_empty()
+                || response.contains("package not found")
                 || response.contains("unknown package")
                 || response.contains("no packages found")
+                || response.contains("was not found")
             {
                 return Ok(false);
             }
