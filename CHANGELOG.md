@@ -12,6 +12,7 @@ The Rust CLI follows Semantic Versioning. The 0.x series is under active develop
 - Split the configuration monolith into dedicated schema, validation, legacy migration, and interactive wizard modules; retained `config.rs` as the persistence facade.
 - Extracted Clap command definitions/dispatch into `cli.rs` and operational handlers into `commands.rs`; reduced `main.rs` to the executable entrypoint and module declarations.
 - Reworked the read-only login UI classifier to preserve per-node structure, use button/password co-occurrence for login detection, and recognize locale-independent resource-ID markers; added synthetic false-positive tests.
+- Added a read-only ADB foreground-package probe using top-resumed activity with older activity/window fallbacks; manual login inspection skips UIAutomator when another foreground package is reliably identified.
 - Added support for public Place IDs/game URLs, private/share links, and private-server access-code profiles.
 - Added validation, legacy configuration import, private-value handling, and platform-aware storage paths.
 - Added Termux local process monitoring, package-scoped launch recovery, launch verification, cooldowns, exponential backoff, and bounded failure handling.
@@ -56,7 +57,7 @@ The Rust CLI follows Semantic Versioning. The 0.x series is under active develop
 - Redacted private-server URLs, access codes, and Job IDs from the profile picker, `target list`, and `config show` output; added a regression test for destination-summary redaction.
 
 ### Verification
-- Latest local Windows verification after process-detection hardening, pure-Rust checksums, flat manifest parsing, configuration/CLI extraction, and node-structured login classification: `cargo fmt --check`, `cargo check --locked`, `cargo test --locked` (76 passed), `cargo clippy --locked -- -D warnings`, and `git diff --check` passed. Both installer shell scripts also passed syntax validation in the preceding installer verification.
+- Latest local Windows verification after process-detection hardening, pure-Rust checksums, flat manifest parsing, configuration/CLI extraction, node-structured login classification, and foreground-package probing: `cargo fmt --check`, `cargo check --locked`, `cargo test --locked` (79 passed), `cargo clippy --locked -- -D warnings`, and `git diff --check` passed. Both installer shell scripts also passed syntax validation in the preceding installer verification.
 - The Termux installer manifest parser and disabled-channel guard were reviewed against the current `enabled: false` manifest; no live release download or installation was attempted.
 - The monitor snapshot test verifies immediate writes on visible status changes and a five-second heartbeat when unchanged.
 - Previous live command smoke test on MuMu VM 0 returned `Unknown` for the observed screen and VM 0 was stopped afterward; both VMs were confirmed stopped. This did not validate a known Roblox login screen.
