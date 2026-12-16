@@ -46,7 +46,9 @@ The monitor uses a device-backend abstraction. Android local mode uses Android p
 
 | Module | Responsibility |
 |---|---|
-| `main.rs` | CLI definitions, command routing, account/profile selection, Windows assignment orchestration |
+| `main.rs` | Crate module declarations and process entrypoint |
+| `cli.rs` | Clap command definitions, terminal setup, and command dispatch |
+| `commands.rs` | CLI command handlers, profile selection, monitor orchestration, and Windows account/VM assignment |
 | `config.rs` | Configuration load/save facade and public exports for configuration workflows |
 | `config/schema.rs` | Versioned configuration data structures and defaults |
 | `config/validate.rs` | Schema, account, Roblox URL, package, and webhook validation |
