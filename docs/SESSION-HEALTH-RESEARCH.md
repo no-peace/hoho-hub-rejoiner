@@ -27,7 +27,7 @@ Each level is stronger than the previous one, but none of the first five alone p
 | UIAutomator hierarchy | Accessibility-exposed native nodes, text, IDs and controls | It is not a screenshot and cannot be assumed to expose all custom-rendered game UI | Manual command only; node-structured classifier has synthetic tests |
 | /proc/<pid>/net/dev | Network-interface counters in the process's network namespace | Not per-PID or per-socket traffic counters | Rejected as a Roblox-specific liveness signal |
 | /proc/<pid>/net/udp | UDP socket table for the process's network namespace | Not a per-process packet counter; socket ownership needs FD/inode correlation and permissions | Not implemented |
-| PID-scoped logcat | Log records emitted with a selected PID, if the device supports the option and grants access | Roblox may not emit useful markers; logs may be filtered/absent; other-app logs are restricted on ordinary app UIDs | Candidate only for ADB shell; not implemented |
+| PID-scoped logcat | Log records emitted with a selected PID, if the device supports the option and grants access | Roblox may not emit useful markers; logs may be filtered/absent; other-app logs are restricted on ordinary app UIDs | Diagnostic-only CLI probe implemented; still a candidate signal and not connected to monitoring |
 
 ## Foreground activity probe
 
