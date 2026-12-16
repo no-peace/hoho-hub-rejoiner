@@ -50,6 +50,7 @@ The monitor uses a device-backend abstraction. Android local mode uses Android p
 | `config.rs` | Versioned JSON configuration, validation, setup/menu workflows, profile management, persistence |
 | `device.rs` | Shared `DeviceBackend` interface and local backend |
 | `platform.rs` | Android/Termux-specific package, process, and launch operations |
+| `process.rs` | Shared strict parser for Android `ps` output; only the primary package process counts as running |
 | `adb.rs` | Windows ADB discovery, device listing/connection, serial-scoped operations |
 | `mumu.rs` | MuMu CLI discovery, VM inventory, lifecycle/readiness, endpoint refresh, backend reconnect |
 | `login_state.rs` | Bounded, package-scoped XML UI classifier; conservative state labels and fail-closed behavior |
@@ -82,7 +83,9 @@ The Rust monitor is process-level:
 
 - `process absent` is an observation used by the configured recovery policy.
 - `launch accepted` means Android accepted the launch request.
-- `process observed` means the Roblox process appeared.
+- `process observed` means the primary `com.roblox.client` process appeared; a `:network` or `:game` secondary process alone is not sufficient.
+- `ps` parsing examines only the `NAME`, `CMD`, or `ARGS` column, never arbitrary command-line arguments.
+- Consecutive failure history is reset only after 25 seconds of continuously observed primary-process presence. A brief launch followed by a crash therefore retains its backoff history.
 - None of these proves that Roblox joined the intended experience or remains connected to a server.
 
 The APK's AccessibilityService is a separate best-effort screen-observation path. There is no authenticated bridge from APK screen state into the Rust monitor.
