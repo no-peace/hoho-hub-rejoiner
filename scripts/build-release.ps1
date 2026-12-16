@@ -35,6 +35,18 @@ if (-not (Get-Command cargo-ndk -ErrorAction SilentlyContinue)) {
     Stop-Build "cargo-ndk is required. Install it with: cargo install cargo-ndk --locked"
 }
 
+$androidTargets = @(
+    "aarch64-linux-android",
+    "armv7-linux-androideabi",
+    "i686-linux-android",
+    "x86_64-linux-android"
+)
+if (-not (Get-Command rustup -ErrorAction SilentlyContinue)) {
+    Stop-Build "rustup is required to install the Android Rust target standard libraries."
+}
+& rustup target add @androidTargets
+if ($LASTEXITCODE -ne 0) { Stop-Build "Could not install the Android Rust target standard libraries." }
+
 $version = (Select-String -Path "Cargo.toml" -Pattern '^version\s*=\s*"([^"]+)"').Matches.Groups[1].Value
 if (-not $version) { Stop-Build "Could not read package version from Cargo.toml." }
 
