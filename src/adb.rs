@@ -511,6 +511,41 @@ mod tests {
     }
 
     #[test]
+    fn foreground_parser_prefers_top_resumed_activity_over_window_focus() {
+        let output = "topResumedActivity=ActivityRecord{ab12 u0 com.roblox.client/.MainActivity t12}\nmCurrentFocus=Window{ab13 u0 com.android.launcher/.Launcher}";
+        assert_eq!(
+            parse_foreground_package(output).as_deref(),
+            Some("com.roblox.client")
+        );
+    }
+
+    #[test]
+    fn foreground_parser_falls_back_to_resumed_activity_and_focused_window() {
+        let resumed = "mResumedActivity: ActivityRecord{ab12 u0 com.roblox.client/.MainActivity t12}";
+        assert_eq!(
+            parse_foreground_package(resumed).as_deref(),
+            Some("com.roblox.client")
+        );
+        let focused = "mCurrentFocus=Window{ab13 u0 com.android.launcher/.Launcher}";
+        assert_eq!(
+            parse_foreground_package(focused).as_deref(),
+            Some("com.android.launcher")
+        );
+    }
+
+    #[test]
+    fn foreground_parser_ignores_permission_denials_and_unrelated_packages() {
+        assert_eq!(
+            parse_foreground_package("Permission Denial: can't dump ActivityManager"),
+            None
+        );
+        assert_eq!(
+            parse_foreground_package("topResumedActivity=ActivityRecord{no-component}"),
+            None
+        );
+    }
+
+    #[test]
     fn detects_only_the_primary_process_not_secondary_or_argument_matches() {
         let output = "USER PID NAME ARGS\nu0_a60 100 com.roblox.client com.roblox.client\nu0_a60 101 com.roblox.client:network com.roblox.client:network\nu0_a60 102 com.roblox.client2 com.roblox.client2\nu0_a60 103 com.example.other com.roblox.client\n";
         assert!(process_list_contains(output, "com.roblox.client"));
