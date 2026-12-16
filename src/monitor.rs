@@ -55,7 +55,11 @@ struct Runtime {
     #[cfg(windows)]
     last_session_probe: Option<Instant>,
     #[cfg(windows)]
+    session_probe_started_at: Option<Instant>,
+    #[cfg(windows)]
     last_session_observation: Option<crate::login_state::LoginState>,
+    #[cfg(windows)]
+    last_session_observation_at: Option<Instant>,
     #[cfg(windows)]
     session_disconnect_checks: u32,
     #[cfg(windows)]
@@ -129,7 +133,11 @@ pub fn run(
                 #[cfg(windows)]
                 last_session_probe: None,
                 #[cfg(windows)]
+                session_probe_started_at: None,
+                #[cfg(windows)]
                 last_session_observation: None,
+                #[cfg(windows)]
+                last_session_observation_at: None,
                 #[cfg(windows)]
                 session_disconnect_checks: 0,
                 #[cfg(windows)]
@@ -223,7 +231,9 @@ pub fn run(
                 match receiver.try_recv() {
                     Ok(Ok(observation)) => {
                         runtime.state.experience = observation.label().to_owned();
+                        runtime.session_probe_started_at = None;
                         runtime.last_session_observation = Some(observation);
+                        runtime.last_session_observation_at = Some(now);
                         match observation {
                             crate::login_state::LoginState::ExperienceActive => {
                                 runtime.session_disconnect_checks = 0;
@@ -239,13 +249,27 @@ pub fn run(
                     }
                     Ok(Err(_)) => {
                         runtime.state.experience = "unknown (visual probe unavailable)".into();
+                        runtime.session_probe_started_at = None;
                         runtime.last_session_observation = None;
+                        runtime.last_session_observation_at = None;
                         runtime.session_disconnect_checks = 0;
                     }
-                    Err(TryRecvError::Empty) => runtime.session_probe = Some(receiver),
+                    Err(TryRecvError::Empty) => {
+                        if session_probe_timed_out(runtime.session_probe_started_at, now) {
+                            runtime.state.experience = "unknown (visual probe timed out)".into();
+                            runtime.session_probe_started_at = None;
+                            runtime.last_session_observation = None;
+                            runtime.last_session_observation_at = None;
+                            runtime.session_disconnect_checks = 0;
+                        } else {
+                            runtime.session_probe = Some(receiver);
+                        }
+                    }
                     Err(TryRecvError::Disconnected) => {
                         runtime.state.experience = "unknown (visual probe stopped)".into();
+                        runtime.session_probe_started_at = None;
                         runtime.last_session_observation = None;
+                        runtime.last_session_observation_at = None;
                         runtime.session_disconnect_checks = 0;
                     }
                 }
@@ -407,6 +431,15 @@ pub fn run(
                     {
                         runtime.state.state = "rejoining".into();
                     }
+                    if runtime
+                        .last_session_observation_at
+                        .is_some_and(|observed| session_observation_stale(Some(observed), now))
+                    {
+                        runtime.state.experience = "unknown (visual observation stale)".into();
+                        runtime.last_session_observation = None;
+                        runtime.last_session_observation_at = None;
+                        runtime.session_disconnect_checks = 0;
+                    }
                     if runtime.session_probe.is_none()
                         && session_probe_due(runtime.last_session_probe, now)
                     {
@@ -424,6 +457,7 @@ pub fn run(
                             Ok(_) => {
                                 runtime.session_probe = Some(receiver);
                                 runtime.last_session_probe = Some(now);
+                                runtime.session_probe_started_at = Some(now);
                             }
                             Err(error) => {
                                 runtime.state.experience =
@@ -445,6 +479,7 @@ pub fn run(
             #[cfg(windows)]
             {
                 runtime.last_session_observation = None;
+                runtime.last_session_observation_at = None;
                 runtime.session_disconnect_checks = 0;
                 runtime.session_recovery_until = None;
             }
@@ -722,7 +757,21 @@ const STATUS_SNAPSHOT_INTERVAL: Duration = Duration::from_secs(5);
 #[cfg(windows)]
 const SESSION_PROBE_INTERVAL: Duration = Duration::from_secs(15);
 #[cfg(windows)]
+const SESSION_PROBE_TIMEOUT: Duration = Duration::from_secs(45);
+#[cfg(windows)]
+const SESSION_OBSERVATION_MAX_AGE: Duration = Duration::from_secs(45);
+#[cfg(windows)]
 const SESSION_DISCONNECT_CONFIRMATIONS: u32 = 2;
+
+#[cfg(windows)]
+fn session_probe_timed_out(started: Option<Instant>, now: Instant) -> bool {
+    started.is_some_and(|started| now.saturating_duration_since(started) >= SESSION_PROBE_TIMEOUT)
+}
+
+#[cfg(windows)]
+fn session_observation_stale(observed: Option<Instant>, now: Instant) -> bool {
+    observed.is_some_and(|observed| now.saturating_duration_since(observed) >= SESSION_OBSERVATION_MAX_AGE)
+}
 
 #[cfg(windows)]
 fn session_disconnect_confirmed(checks: u32) -> bool {
@@ -922,6 +971,17 @@ mod tests {
         assert!(!super::session_disconnect_confirmed(0));
         assert!(!super::session_disconnect_confirmed(1));
         assert!(super::session_disconnect_confirmed(2));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn stalled_session_probe_times_out_and_old_observations_expire() {
+        let now = Instant::now();
+        assert!(!super::session_probe_timed_out(Some(now), now + Duration::from_secs(44)));
+        assert!(super::session_probe_timed_out(Some(now), now + Duration::from_secs(45)));
+        assert!(!super::session_observation_stale(None, now));
+        assert!(!super::session_observation_stale(Some(now), now + Duration::from_secs(44)));
+        assert!(super::session_observation_stale(Some(now), now + Duration::from_secs(45)));
     }
 
     #[cfg(windows)]
