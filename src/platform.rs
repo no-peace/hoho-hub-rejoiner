@@ -1,3 +1,4 @@
+#[cfg(not(windows))]
 pub fn is_termux() -> bool {
     std::env::var("TERMUX_VERSION").is_ok()
         || std::env::var("PREFIX")
