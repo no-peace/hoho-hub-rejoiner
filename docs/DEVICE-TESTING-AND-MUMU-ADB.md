@@ -586,3 +586,29 @@ Reviewed `src/credentials.rs` and `Cargo.toml` on the repository default branch.
 - **Not tested in this review:** fresh Cargo build/test run, live MuMu UI inspection, Roblox login-state classification, and any sign-in workflow.
 
 The last recorded local Windows code verification remains the earlier credential-vault run: `cargo fmt --check`, `cargo check --locked`, `cargo test --locked` (55 passed), `cargo clippy --locked -- -D warnings`, and `git diff --check`. Do not interpret this source review or the documentation update as a new test run. No CI or GitHub Actions were run.
+
+
+## 12. 2026-12-17 — current MuMu availability check
+
+On the authorized Windows host, the updated local checkout was pulled from `origin/main` and the following commands were run:
+
+```powershell
+cargo run --locked -- mumu list
+cargo run --locked -- adb list
+```
+
+Observed MuMu inventory:
+
+```text
+VM       NAME                     PLAYER       ANDROID      ADB
+0        Android Device           stopped      stopped      not reported
+1        Android Device-1         stopped      stopped      not reported
+```
+
+Observed ADB result: `No ADB devices found` (the ADB device list contained only its header).
+
+- **Verified:** the current source compiled and both CLI commands executed successfully.
+- **Verified:** both configured MuMu instances were stopped at the time of this check; no ADB device was connected.
+- **Not tested:** UI hierarchy capture, login-state classification, Roblox process state, or any live sign-in flow.
+
+The absence of an online MuMu device is why no real Roblox login-screen identifiers or UI classifier are being asserted. A synthetic parser test would not replace observing the current Roblox UI on the actual emulator. No CI or GitHub Actions were run.
