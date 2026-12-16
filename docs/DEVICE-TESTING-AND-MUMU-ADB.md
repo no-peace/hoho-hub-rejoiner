@@ -1,6 +1,6 @@
 # Device Testing Record and MuMu ADB Integration
 
-**Last updated:** 2026-12-16
+**Last updated:** 2026-12-17
 **Project:** Hoho Rejoiner
 **Scope:** Rust/Termux CLI, Android ARM64 executable, Windows/MuMu controller, ADB integration, and local Rust verification.
 **Status:** This is an evidence log. It distinguishes source/unit verification from live device and Roblox session verification. It does not claim that separate Roblox accounts have been proven isolated across MuMu instances.
@@ -570,3 +570,19 @@ Test result: **55 passed, 0 failed**. The Credential Manager integration test us
 The Windows host was online, but MuMu instances were stopped and ADB returned no connected devices. No live VM start, boot-readiness, Roblox process, reconnect, or server-join test was performed in this verification batch.
 
 No CI or GitHub Actions were run.
+
+
+## 11. 2026-12-17 — credential secret-handling source review
+
+### Source review
+
+Reviewed `src/credentials.rs` and `Cargo.toml` on the repository default branch.
+
+- **Verified in source:** the Windows credential vault uses the current user's Windows Credential Manager generic-credential API.
+- **Verified in source:** password input is accepted as `Zeroizing<String>`; the UTF-8 input buffer is cleared after conversion to UTF-16, and the temporary UTF-16 buffer is zeroized on drop.
+- **Verified in source:** retrieved passwords are held by `SecretString`, backed by `Zeroizing<String>`; `SecretString` and `RobloxCredentials` redact their `Debug` output.
+- **Verified in source:** `RobloxCredentials` retrieval is internal groundwork only. No login automation or login-state detection is connected to it.
+- **Limitation:** the username is an ordinary `String`; the Windows Credential Manager source buffer remains OS-owned until `CredFree`. Zeroization is best-effort and cannot guarantee removal of every copy made outside the application's owned buffers.
+- **Not tested in this review:** fresh Cargo build/test run, live MuMu UI inspection, Roblox login-state classification, and any sign-in workflow.
+
+The last recorded local Windows code verification remains the earlier credential-vault run: `cargo fmt --check`, `cargo check --locked`, `cargo test --locked` (55 passed), `cargo clippy --locked -- -D warnings`, and `git diff --check`. Do not interpret this source review or the documentation update as a new test run. No CI or GitHub Actions were run.
