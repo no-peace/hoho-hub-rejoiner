@@ -1,8 +1,8 @@
 use super::migrate::{find_legacy_config, migrate_legacy_config};
 use super::validate::{parse_public_place_id, valid_discord_webhook, valid_roblox_link};
 use super::{AppConfig, TargetConfig};
-use anyhow::{bail, Context, Result};
 use crate::{paths::AppPaths, platform, ui};
+use anyhow::{bail, Context, Result};
 use std::{
     fs,
     io::{self, Write},
@@ -764,4 +764,3 @@ fn manage_settings_menu(paths: &AppPaths) -> Result<()> {
         }
     }
 }
-
