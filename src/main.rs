@@ -282,11 +282,7 @@ fn show_status(paths: &AppPaths, json: bool) -> Result<()> {
             .and_then(serde_json::Value::as_bool)
             .map(|running| {
                 if running {
-                    if cfg!(unix) {
-                        "stopped (last snapshot was running)"
-                    } else {
-                        "unknown (last snapshot was running; Windows has no monitor status channel yet)"
-                    }
+                    "stopped (last snapshot was running)"
                 } else {
                     "stopped"
                 }
@@ -879,6 +875,7 @@ fn select_profile(config: &AppConfig) -> Result<Option<crate::config::TargetConf
 }
 
 fn restart_monitor(paths: &AppPaths) -> Result<()> {
+    #[cfg(not(windows))]
     if !platform::is_termux() {
         anyhow::bail!("Hoho Rejoiner must be restarted inside Termux on Android.");
     }
