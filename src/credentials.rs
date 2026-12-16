@@ -115,22 +115,21 @@ fn read_credential(account: &str) -> Result<Option<CredentialGuard>> {
 }
 
 /// Save or replace an account's username and password in Windows Credential Manager.
-pub fn set(account: &str, username: &str, password: &mut String) -> Result<()> {
+pub fn set(account: &str, username: &str, password: Zeroizing<String>) -> Result<()> {
     if username.trim().is_empty() || username.len() > 256 || username.chars().any(char::is_control)
     {
         bail!("Roblox username must contain 1-256 printable characters.");
     }
     let target = target_name(account)?;
     let username_wide = wide_string(username);
-    let mut password_wide: Vec<u16> = password.encode_utf16().collect();
+    let mut password = password;
+    let mut password_wide = Zeroizing::new(password.encode_utf16().collect::<Vec<u16>>());
 
-    // Clear the caller's UTF-8 password buffer as soon as its UTF-16 copy exists.
-    unsafe { password.as_bytes_mut().fill(0) };
-    password.clear();
+    // Clear the original UTF-8 buffer as soon as its UTF-16 representation exists.
+    password.as_mut().zeroize();
 
-    let blob_size = password_wide.len().saturating_mul(2);
+    let blob_size = password_wide.len().saturating_mul(std::mem::size_of::<u16>());
     if blob_size == 0 || blob_size > MAX_CREDENTIAL_BLOB {
-        password_wide.fill(0);
         bail!("Password length is not supported by Windows Credential Manager.");
     }
 
@@ -152,16 +151,15 @@ pub fn set(account: &str, username: &str, password: &mut String) -> Result<()> {
         user_name: username_wide.as_ptr() as *mut u16,
     };
 
-    // CredWriteW copies the supplied data before returning.
+    // CredWriteW copies the supplied data before returning. Zeroizing clears
+    // the UTF-16 buffer on both success and every error path.
     let success = unsafe { CredWriteW(&credential, 0) };
-    password_wide.fill(0);
     if success == 0 {
         return Err(std::io::Error::last_os_error())
             .context("Could not save credentials to Windows Credential Manager");
     }
     Ok(())
 }
-
 /// Return only whether a credential exists; never expose its contents.
 pub fn status(account: &str) -> Result<bool> {
     Ok(read_credential(account)?.is_some())
