@@ -612,3 +612,49 @@ Observed ADB result: `No ADB devices found` (the ADB device list contained only 
 - **Not tested:** UI hierarchy capture, login-state classification, Roblox process state, or any live sign-in flow.
 
 The absence of an online MuMu device is why no real Roblox login-screen identifiers or UI classifier are being asserted. A synthetic parser test would not replace observing the current Roblox UI on the actual emulator. No CI or GitHub Actions were run.
+
+
+## 13. 2026-12-17 — MuMu Android 15 UI hierarchy experiment
+
+### Environment and lifecycle
+
+- Windows host: user's Windows 11 laptop.
+- Emulator: MuMu Player 15.0, Android 15.
+- VM 0: `Android Device`; VM 1: `Android Device-1`.
+- Only VM 0 was started for this test. VM 1 remained stopped.
+- Start/stop were invoked through the Rejoiner CLI, not by direct MuMuManager lifecycle commands:
+  - `cargo run --locked -- mumu start 0`
+  - `cargo run --locked -- mumu stop 0`
+- The CLI start command returned success; MuMu initially reported `starting_rom`, then later reported Android started and `start_finished`.
+- The live inventory supplied ADB endpoint `127.0.0.1:16384`. The test connected to that reported endpoint; no port was guessed.
+- Roblox package `com.roblox.client` was installed. A package-scoped launch request was issued. A Roblox process was observed (PID 1962 in this test only).
+- No credentials, taps, text entry, account switching, or gameplay input were used.
+
+### UI hierarchy capture
+
+The Android `uiautomator` executable was present. On this MuMu Android 15 image, `uiautomator dump --compressed` returned non-zero process exit codes (135/139) in different attempts, while a readable XML hierarchy was still produced in one attempt.
+
+The test:
+1. Wrote the hierarchy to a temporary file under `/data/local/tmp`.
+2. Read the XML through ADB into the local PowerShell process.
+3. Parsed it in memory.
+4. Emitted only counts, class names, resource IDs and boolean phrase categories; raw node text/XML was not printed or saved in the repository.
+5. Removed the temporary file in a `finally` cleanup path.
+
+One successful parse contained six nodes, Android alert/dialog-related resource IDs and standard Android widget classes. It included a generic Play/Continue-like label, but no explicit sign-in, sign-out, CAPTCHA, verification or password-field marker was observed in the sanitized summary. The dump also reported an error exit code, so exit status alone is not a valid indicator of whether the hierarchy file exists.
+
+### Outcome and limitations
+
+- **Verified:** a hierarchy can be produced and parsed on this image even when the UIAutomator process reports a non-zero exit code.
+- **Verified:** the temporary XML file was removed by the cleanup path.
+- **Verified:** Roblox process presence does not reveal authentication state.
+- **Not established:** whether the observed alert was a Roblox sign-in screen, a network error, an update requirement, or another modal. No raw text was retained, and the sanitized signal set was insufficient to classify it.
+- **Not established:** logged-in or logged-out state. No login classifier was implemented from this single ambiguous screen.
+- **Not tested:** a CAPTCHA/2FA screen, a known logged-in screen, a known logged-out screen, or a different Roblox account.
+- **Not tested:** server join success.
+
+### Cleanup
+
+VM 0 was stopped with `rejoiner mumu stop 0`. A final MuMu inventory reported both VM 0 and VM 1 stopped. The temporary UI hierarchy file was removed. The test ADB transport was disconnected; the ADB client retained an offline row for that serial after the VM stopped. This offline transport row is not evidence that the emulator remained running.
+
+No source code for UI classification was changed during this experiment. No CI or GitHub Actions were run.
