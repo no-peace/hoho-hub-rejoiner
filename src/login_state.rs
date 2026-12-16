@@ -4,6 +4,7 @@
 
 use anyhow::{bail, Result};
 use quick_xml::{events::Event, Reader};
+use zeroize::Zeroizing;
 
 const MAX_XML_BYTES: usize = 1_048_576;
 const MAX_NODES: usize = 20_000;
@@ -36,9 +37,9 @@ impl LoginState {
 struct NodeSignals {
     package_is_roblox: bool,
     package_present: bool,
-    text: String,
-    resource_id: String,
-    class: String,
+    text: Zeroizing<String>,
+    resource_id: Zeroizing<String>,
+    class: Zeroizing<String>,
     password: bool,
 }
 
@@ -82,9 +83,9 @@ pub fn classify(xml: &str) -> Result<LoginState> {
     let mut nodes = 0usize;
     let mut package_seen = false;
     let mut package_checked = false;
-    let mut all_text = String::new();
-    let mut all_ids = String::new();
-    let mut all_classes = String::new();
+    let mut all_text = Zeroizing::new(String::new());
+    let mut all_ids = Zeroizing::new(String::new());
+    let mut all_classes = Zeroizing::new(String::new());
     let mut password_field = false;
     let mut edit_text_count = 0usize;
     let mut progress_indicator = false;
@@ -158,9 +159,9 @@ pub fn classify(xml: &str) -> Result<LoginState> {
         return Ok(LoginState::Unknown);
     }
 
-    let text = all_text.to_ascii_lowercase();
-    let ids = all_ids.to_ascii_lowercase();
-    let classes = all_classes.to_ascii_lowercase();
+    let text = Zeroizing::new(all_text.to_ascii_lowercase());
+    let ids = Zeroizing::new(all_ids.to_ascii_lowercase());
+    let classes = Zeroizing::new(all_classes.to_ascii_lowercase());
 
     let challenge = [
         "captcha",
