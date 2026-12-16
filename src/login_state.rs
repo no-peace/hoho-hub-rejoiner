@@ -138,7 +138,8 @@ pub fn classify(xml: &str) -> Result<LoginState> {
             | Event::Text(_)
             | Event::CData(_)
             | Event::PI(_)
-            | Event::DocType(_)) => {}
+            | Event::DocType(_)
+            | Event::GeneralRef(_)) => {}
             Err(_) => bail!("UI hierarchy XML could not be parsed safely."),
         }
     }
