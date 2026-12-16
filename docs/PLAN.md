@@ -70,7 +70,7 @@
 ### Priority 3 — reliability and release
 - [ ] Add fake ADB/MuMu command fixtures for failure, timeout, endpoint-change, and cancellation scenarios where valuable.
 - [ ] Review Windows ACLs for configuration, logs, and runtime files.
-- [ ] Review configuration output and logs for accidental exposure of private links, access codes, Job IDs, and webhook URLs.
+- [x] Redact private-server URLs, access codes, and Job IDs from the profile picker, `target list`, and `config show`; add a regression test. Continue reviewing logs and diagnostics for secret leakage.
 - [ ] Verify installer upgrade/rollback and checksum handling for each published architecture.
 - [ ] Complete release gates in [RELEASING.md](RELEASING.md).
 
