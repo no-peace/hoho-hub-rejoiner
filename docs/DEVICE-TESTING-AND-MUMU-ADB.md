@@ -1,8 +1,8 @@
 # Device Testing Record and MuMu ADB Integration
 
-**Last updated:** 2026-12-16  
-**Project:** Hoho Rejoiner  
-**Scope:** Rust/Termux CLI, Android ARM64 executable, Windows/MuMu controller, ADB integration, and local Rust verification.  
+**Last updated:** 2026-12-16
+**Project:** Hoho Rejoiner
+**Scope:** Rust/Termux CLI, Android ARM64 executable, Windows/MuMu controller, ADB integration, and local Rust verification.
 **Status:** This is an evidence log. It distinguishes source/unit verification from live device and Roblox session verification. It does not claim that separate Roblox accounts have been proven isolated across MuMu instances.
 
 This document preserves reproducible test evidence and design decisions. Add the exact environment, command, observed result, and limitations for every new device test. Never include passwords, private-server links, access codes, cookies, or session tokens.
