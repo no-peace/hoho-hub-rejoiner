@@ -43,7 +43,7 @@ The Rust CLI follows Semantic Versioning. The 0.x series is under active develop
 - Reviewed third-party MuMu wrappers/MCP tooling and documented why the existing Rust MuMu CLI + ADB integration remains the selected runtime. Recorded a live Android 15 UIAutomator experiment; no additional emulator runtime was introduced.
 - Scoped the pinned `quick-xml` parser to Windows builds only. Login UI inspection remains separate from the monitor and does not use stored credentials.
 - Windows monitor recovery now distinguishes temporary device/ADB errors from Roblox process absence and applies bounded cooldown/reconnect handling.
-- MuMu startup now allows up to five minutes for slow Android boots, retries transient inventory-query failures, and continues readiness polling after an ambiguous launch-CLI timeout instead of treating it as a definite startup failure. Startup timeout does not issue a VM shutdown.
+- MuMu startup now allows up to five minutes for slow Android boots, retries transient inventory-query failures from the initial lookup through ADB readiness, and continues polling after an ambiguous launch-CLI timeout instead of treating it as a definite startup failure. Startup timeout does not issue a VM shutdown or trigger automatic cleanup.
 - Added bounded stdout/stderr capture for the MuMu launch request; PID-scoped logcat remains unimplemented.
 - Launch requests with uncertain outcomes are not automatically repeated.
 - Windows `start --all` validates distinct device assignments and monitors each assigned device independently.
