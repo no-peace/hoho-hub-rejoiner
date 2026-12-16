@@ -298,7 +298,7 @@ pub(super) fn manage_login_status(paths: &AppPaths, command: LoginCommands) -> R
             let state = if capture_skipped {
                 login_state::LoginState::Unknown
             } else {
-                backend.login_state()?
+                backend.login_state(&target.package)?
             };
             let experience_state = if !process_running {
                 "Process absent"
@@ -308,6 +308,9 @@ pub(super) fn manage_login_status(paths: &AppPaths, command: LoginCommands) -> R
                 match state {
                     login_state::LoginState::ExperienceDisconnected => {
                         "Disconnected (explicit Roblox disconnect UI)"
+                    }
+                    login_state::LoginState::ExperienceActive => {
+                        "Likely inside experience (visual text evidence)"
                     }
                     login_state::LoginState::LoggedOut => "Not in experience (login required)",
                     login_state::LoginState::ChallengeRequired => {
@@ -337,7 +340,7 @@ pub(super) fn manage_login_status(paths: &AppPaths, command: LoginCommands) -> R
             println!("Experience state: {experience_state}");
             if capture_skipped {
                 ui::warning(
-                    "UI hierarchy capture skipped because Rejoiner could not verify Roblox is the foreground package.",
+                    "Screen inspection skipped because Rejoiner could not verify Roblox is the foreground package.",
                 );
             } else {
                 match state {
@@ -352,6 +355,9 @@ pub(super) fn manage_login_status(paths: &AppPaths, command: LoginCommands) -> R
                     ),
                     login_state::LoginState::ExperienceDisconnected => ui::warning(
                         "An explicit Roblox experience-disconnect message was detected. This result is read-only and has not triggered recovery.",
+                    ),
+                    login_state::LoginState::ExperienceActive => ui::success(
+                        "Visual screen evidence suggests Roblox is inside an experience; this does not independently prove server connectivity.",
                     ),
                     _ => {}
                 }
