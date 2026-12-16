@@ -38,7 +38,7 @@ The current Windows ADB probe checks these fields in order:
 3. mFocusedApp
 4. mCurrentFocus
 
-The top-display focused root task is preferred when available, followed by focused-window fields, then top-resumed/resumed activity and focused-app fallbacks. This ordering matters on MuMu Android 15: its activity dump can list the launcher as an earlier topResumedActivity on display 0 while Roblox owns the focused root task/window on display 2. The parser recognizes the A=<uid>:<package> task form and prefers the active display rather than the first launcher record. Keyboard or system-dialog focus can still differ from the resumed app, so ambiguous results must remain Unknown. If a different package is reliably foreground, rejoiner login status skips UIAutomator rather than dumping another app's hierarchy.
+The top-display focused root task is preferred when available, followed by top-resumed/resumed activity, then focused-window and focused-app fallbacks. This ordering matters on MuMu Android 15: its activity dump can list the launcher as an earlier topResumedActivity on display 0 while Roblox owns the focused root task/window on display 2. The parser recognizes the A=<uid>:<package> task form and prefers the active display rather than the first launcher record. Keyboard or system-dialog focus can still differ from the resumed app, so ambiguous results must remain Unknown. If a different package is reliably foreground, rejoiner login status skips UIAutomator rather than dumping another app's hierarchy.
 
 This is not a game-session detector. A Roblox foreground result means only that Roblox owns the resumed activity; it does not distinguish Home, Login, an experience, a modal, or a frozen renderer. The probe is not connected to monitor recovery.
 
