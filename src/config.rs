@@ -7,11 +7,11 @@ use std::{
 
 use crate::{fsutil, paths::AppPaths, platform, ui};
 
-mod schema;
 mod migrate;
+mod schema;
 mod validate;
-pub use schema::{AppConfig, GlobalConfig, TargetConfig};
 use migrate::{find_legacy_config, migrate_legacy_config};
+pub use schema::{AppConfig, GlobalConfig, TargetConfig};
 use validate::{parse_public_place_id, valid_discord_webhook, valid_roblox_link};
 
 impl AppConfig {
