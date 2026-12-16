@@ -95,10 +95,7 @@ pub fn running_packages(packages: &[String]) -> Result<std::collections::HashSet
             );
         }
         for package in fallback {
-            if output.stdout.lines().skip(1).any(|line| {
-                line.split_whitespace()
-                    .any(|column| process_column_matches(column, &package))
-            }) {
+            if crate::process::process_list_contains(&output.stdout, &package) {
                 running.insert(package);
             }
         }
@@ -116,14 +113,6 @@ fn package_not_found_response(response: &str, exit_code: Option<i32>) -> bool {
         ]
         .iter()
         .any(|phrase| response.contains(phrase))
-}
-
-fn process_column_matches(column: &str, package: &str) -> bool {
-    let process_name = column.rsplit('/').next().unwrap_or(column);
-    process_name == package
-        || process_name
-            .strip_prefix(package)
-            .is_some_and(|suffix| suffix.starts_with(':'))
 }
 
 pub fn launch_target(target: &TargetConfig) -> Result<()> {
@@ -219,30 +208,6 @@ mod tests {
             "roblox://experiences/start?placeId=123&accessCode=a%20b%26c"
         );
     }
-    #[test]
-    fn process_detection_accepts_android_secondary_processes_without_prefix_collisions() {
-        assert!(process_column_matches(
-            "com.roblox.client",
-            "com.roblox.client"
-        ));
-        assert!(process_column_matches(
-            "com.roblox.client:network",
-            "com.roblox.client"
-        ));
-        assert!(process_column_matches(
-            "u0_a123/com.roblox.client:game",
-            "com.roblox.client"
-        ));
-        assert!(!process_column_matches(
-            "com.roblox.client2",
-            "com.roblox.client"
-        ));
-        assert!(!process_column_matches(
-            "com.example.roblox",
-            "com.roblox.client"
-        ));
-    }
-
     #[test]
     fn package_not_found_is_distinguished_from_package_manager_errors() {
         assert!(package_not_found_response(
