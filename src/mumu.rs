@@ -239,9 +239,9 @@ impl MumuBackend {
             return first;
         }
 
-        // A successful boot-state probe does not prove that the cached ADB
-        // transport is healthy. Refresh the endpoint from MuMu's live inventory
-        // and retry the failed operation once before reporting a device error.
+        // Read-only probes and force-stop are safe to retry after refreshing
+        // the ADB transport. Launch requests use with_backend_once instead:
+        // an ADB timeout can happen after Android accepted the launch intent.
         *guard = Some(self.connect_backend(Duration::from_secs(45)).context(
             "MuMu ADB operation failed and the device could not be reconnected within 45 seconds",
         )?);
@@ -249,6 +249,33 @@ impl MumuBackend {
             .as_ref()
             .context("MuMu backend could not be initialized after reconnect")?;
         operation(backend).context("MuMu ADB operation failed after reconnect")
+    }
+
+    /// Run a potentially non-idempotent operation once. If it fails, discard
+    /// the cached transport so the next operation reconnects, but never replay
+    /// a launch intent whose first outcome may be unknown.
+    fn with_backend_once<T>(
+        &self,
+        operation: impl FnOnce(&crate::adb::AdbBackend) -> Result<T>,
+    ) -> Result<T> {
+        let mut guard = self
+            .backend
+            .lock()
+            .map_err(|_| anyhow::anyhow!("MuMu device backend lock was poisoned"))?;
+        if guard.is_none() {
+            *guard = Some(self.connect_backend(Duration::from_secs(180))?);
+        }
+
+        let result = {
+            let (_, backend) = guard.as_ref().context("MuMu backend was not initialized")?;
+            operation(backend)
+        };
+        if result.is_err() {
+            *guard = None;
+        }
+        result.context(
+            "MuMu launch request failed. Its outcome may be uncertain; it was not automatically repeated. The next device operation will reconnect.",
+        )
     }
 }
 
@@ -271,7 +298,7 @@ impl crate::device::DeviceBackend for MumuBackend {
     }
 
     fn launch(&self, target: &crate::config::TargetConfig) -> Result<()> {
-        self.with_backend(|backend| crate::device::DeviceBackend::launch(backend, target))
+        self.with_backend_once(|backend| crate::device::DeviceBackend::launch(backend, target))
     }
 
     fn force_stop(&self, package: &str) -> Result<bool> {
