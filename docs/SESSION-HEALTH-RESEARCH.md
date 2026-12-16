@@ -1,0 +1,96 @@
+# Android session-health signal research
+
+**Updated:** 2026-12-17  
+**Status:** Research and read-only preflight only. No new signal in this document is connected to automatic recovery unless explicitly marked implemented.
+
+## The states must remain separate
+
+A reliable detector must not collapse these into a single "running" boolean:
+
+1. Roblox package is installed.
+2. The primary Roblox process exists.
+3. Roblox owns the top-resumed Android activity.
+4. Roblox has an experience-rendering surface.
+5. Roblox is exchanging network traffic with a game server.
+6. The client is still attached to a live Roblox experience session.
+
+Each level is stronger than the previous one, but none of the first five alone proves the sixth. A process can survive a disconnect, a foreground app can be sitting on Home/Login, and a network socket can remain open without a healthy experience.
+
+## Signal review
+
+| Signal | What it can establish | Limitations | Current decision |
+|---|---|---|---|
+| Exact primary process name | The main package process exists | Does not detect kicks, freezes, or disconnected sessions | Implemented; :network/:game alone are ignored |
+| dumpsys activity activities | Top-resumed activity/package when permission and output format allow | Field names vary; permission denial and dump timeout must mean Unknown | Implemented as a read-only manual-login preflight |
+| dumpsys window | Focused-window package as a fallback | IME/system dialog may own focus while Roblox remains resumed | Implemented only as fallback after activity fields |
+| SurfaceFlinger --list | Layer names currently registered with SurfaceFlinger | A surface may exist on Home/lobby or be unrelated to the active game; names vary by Android/renderer | Not implemented; needs sanitized real-device fixtures |
+| UIAutomator hierarchy | Accessibility-exposed native nodes, text, IDs and controls | It is not a screenshot and cannot be assumed to expose all custom-rendered game UI | Manual command only; node-structured classifier has synthetic tests |
+| /proc/<pid>/net/dev | Network-interface counters in the process's network namespace | Not per-PID or per-socket traffic counters | Rejected as a Roblox-specific liveness signal |
+| /proc/<pid>/net/udp | UDP socket table for the process's network namespace | Not a per-process packet counter; socket ownership needs FD/inode correlation and permissions | Not implemented |
+| PID-scoped logcat | Log records emitted with a selected PID, if the device supports the option and grants access | Roblox may not emit useful markers; logs may be filtered/absent; other-app logs are restricted on ordinary app UIDs | Candidate only for ADB shell; not implemented |
+
+## Foreground activity probe
+
+The current Windows ADB probe checks these fields in order:
+
+1. topResumedActivity
+2. mResumedActivity / ResumedActivity
+3. mFocusedApp
+4. mCurrentFocus
+
+The top-resumed activity is preferred. Focused-window fields are fallbacks because the keyboard or a system dialog can own window focus while the underlying app remains resumed. If a different package is reliably foreground, rejoiner login status skips UIAutomator rather than dumping another app's hierarchy.
+
+This is not a game-session detector. A Roblox foreground result means only that Roblox owns the resumed activity; it does not distinguish Home, Login, an experience, a modal, or a frozen renderer. The probe is not connected to monitor recovery.
+
+## /proc and network counter correction
+
+/proc/<pid>/net exposes network information for the process's network namespace, not counters owned by that PID. In particular, /proc/<pid>/net/dev reports interface-level statistics, so sampling it cannot attribute RakNet traffic to Roblox.
+
+A possible future investigation is to enumerate /proc/<pid>/fd socket symlinks, extract socket inodes, and correlate them with the namespace's UDP tables. Even then:
+- access to another app's /proc/<pid>/fd may be denied;
+- UDP table fields do not provide simple per-socket byte/packet deltas;
+- socket presence is not proof of a healthy server session;
+- a Roblox client may legitimately be quiet while idle or loading.
+
+Do not implement a "zero traffic means disconnected" rule from interface counters.
+
+## PID-scoped logcat
+
+Android's logcat command-line options vary by OS image. Query adb shell logcat --help on the actual device before relying on --pid or timestamp-cursor options. ADB shell may have log-reading privileges that an ordinary Termux app UID does not; normal apps cannot assume they can read other apps' logs. Even with PID filtering, absence of a matching line is not evidence of a healthy session.
+
+If this is later prototyped:
+- use the current primary PID and reset the cursor whenever it changes;
+- keep a bounded in-memory cursor/window;
+- parse only explicit, tested markers;
+- never persist or print raw Roblox log lines;
+- treat unsupported flags, permission denial, empty output, and parser uncertainty as Unknown.
+
+## UIAutomator and native rendering
+
+UIAutomator returns an accessibility-node hierarchy, not the screen's pixels. Native Android controls and exposed accessibility nodes can be classified. Custom-rendered surfaces may not expose their internal game HUD or Lua UI as ordinary Android nodes. The exact Roblox Android rendering behavior must be verified with sanitized fixtures rather than assumed from the presence of a SurfaceView.
+
+The current classifier now retains per-node class, resource ID, text, content description, password/clickable flags, and parent index. It requires structural evidence for login controls and recognizes resource-ID markers. Its tests are synthetic; real Roblox screen accuracy is still unverified.
+
+UIAutomator must remain out of the 1.5-second healthy polling loop. It is currently invoked only by the explicit manual login status command, and no monitor recovery decision consumes its result.
+
+## APK accessibility bridge
+
+The optional Android APK bridge remains outside the current implementation scope. Do not add APK dependencies or change RejoinAccessibilityService.kt as part of this Rust/Windows workstream. Any future bridge requires an authenticated, versioned, minimal IPC contract, stale-heartbeat handling, and real-device validation before its state can influence recovery.
+
+## Next validation sequence
+
+1. Capture sanitized UI hierarchy fixtures on MuMu for logged-out, authenticated Roblox Home, challenge, network error, and active experience states. Never commit raw account identifiers or private text.
+2. Capture dumpsys activity activities, dumpsys window, and SurfaceFlinger --list for the same states; record only the minimum relevant package/layer identifiers.
+3. Verify which fields and commands are available on MuMu Android 15 and on a normal Android device. Permission denial must remain Unknown.
+4. Prototype optional PID-scoped logcat only after confirming runtime support and ADB shell access.
+5. Define a structured observation type only after the fixture matrix establishes reliable meanings for Absent, BackgroundOrCached, ForegroundIdle, and ForegroundActive.
+6. Keep monitor recovery fail-closed until real-screen false-positive and false-negative rates are measured.
+
+## References
+
+- [Android dumpsys documentation](https://developer.android.com/tools/dumpsys)
+- [Android logcat command-line documentation](https://developer.android.com/tools/logcat)
+- [Android AccessibilityNodeInfo reference](https://developer.android.com/reference/android/view/accessibility/AccessibilityNodeInfo)
+- [OWASP MASTG: Inspecting the UI Hierarchy](https://mas.owasp.org/MASTG-TECH-0177/)
+- [Linux kernel procfs documentation](https://docs.kernel.org/filesystems/proc.html)
+- [AOSP logcat implementation and option help](https://android.googlesource.com/platform/system/logging/+/refs/heads/main/logcat/logcat.cpp)
