@@ -210,9 +210,31 @@ pub fn run(
             if !runtime.target.enabled || runtime.state.state == "unavailable" {
                 continue;
             }
-            let alive = runtime
+            if runtime.state.state == "device unavailable"
+                && runtime.cooldown_until.is_some_and(|deadline| now < deadline)
+            {
+                continue;
+            }
+            let alive = match runtime
                 .backend
-                .is_process_running(&runtime.target.package)?;
+                .is_process_running(&runtime.target.package)
+            {
+                Ok(alive) => alive,
+                Err(error) => {
+                    let detail = record_device_error(runtime, &config.global, &error);
+                    ui::warning(&format!("{} · {detail}", runtime.target.name));
+                    let _ = webhook.notify(
+                        "Device temporarily unavailable",
+                        &format!("{}\n{detail}", runtime.target.name),
+                        &format!("device-unavailable:{}", runtime.target.name),
+                    );
+                    let _ = append_event(
+                        paths,
+                        &format!("{}: {detail}", runtime.target.name),
+                    );
+                    continue;
+                }
+            };
             if alive {
                 if runtime.pending_launch_accepted {
                     let previous_total = runtime.state.launches_started;
@@ -319,9 +341,26 @@ pub fn run(
 
             // Re-check immediately before launch. Only a confirmed absent process
             // can produce a counted cold-start request.
-            let was_running = runtime
+            let was_running = match runtime
                 .backend
-                .is_process_running(&runtime.target.package)?;
+                .is_process_running(&runtime.target.package)
+            {
+                Ok(was_running) => was_running,
+                Err(error) => {
+                    let detail = record_device_error(runtime, &config.global, &error);
+                    ui::warning(&format!("{} · {detail}", runtime.target.name));
+                    let _ = webhook.notify(
+                        "Device temporarily unavailable",
+                        &format!("{}\n{detail}", runtime.target.name),
+                        &format!("device-unavailable:{}", runtime.target.name),
+                    );
+                    let _ = append_event(
+                        paths,
+                        &format!("{}: {detail}", runtime.target.name),
+                    );
+                    continue;
+                }
+            };
             if was_running {
                 runtime.state.state = "running".into();
                 runtime.missed_checks = 0;
@@ -479,6 +518,18 @@ fn retry_delay(config: &GlobalConfig, failures: u32) -> Duration {
             .max(1.0)
             .round() as u64,
     )
+}
+
+fn record_device_error(runtime: &mut Runtime, config: &GlobalConfig, error: &anyhow::Error) -> String {
+    runtime.state.consecutive_failures = runtime.state.consecutive_failures.saturating_add(1);
+    runtime.missed_checks = 0;
+    let detail = format!("Device connection unavailable: {error:#}");
+    runtime.state.last_error = detail.clone();
+    runtime.state.state = "device unavailable".into();
+    runtime.cooldown_until = Some(
+        Instant::now() + retry_delay(config, runtime.state.consecutive_failures),
+    );
+    detail
 }
 
 fn counted_launch_total(
