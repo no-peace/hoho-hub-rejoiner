@@ -63,6 +63,9 @@ The Windows-only `credentials` command stores an optional Roblox username/passwo
 - `credentials status` reports presence only.
 - `credentials remove` deletes the entry.
 - `credentials set` prompts for the username and hides password input.
+- Retrieved passwords are represented by a `SecretString` backed by the pinned `zeroize` crate (`zeroize = 1.8.2`); the wrapper's `Debug` output is redacted.
+- The password's application-owned UTF-8 and temporary UTF-16 buffers are zeroized on drop. This is best-effort and does not prove that Windows, the allocator, or other internals retain no copies.
+- The username is not stored in the password blob; the retrieved username is currently an ordinary in-memory `String` and must not be logged or persisted.
 
 **Important:** Credential retrieval is currently an internal foundation only. The monitor does not use the saved credentials and Rejoiner does not automatically sign into Roblox. Do not store credentials unless you understand that this feature is not yet used for login recovery. Never put credentials, cookies, or session tokens into a bug report.
 
