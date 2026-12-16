@@ -447,8 +447,16 @@ pub fn stop(vm_index: u32) -> Result<()> {
     let deadline = std::time::Instant::now() + Duration::from_secs(45);
     let mut last_state = format!(
         "player={}, Android={}",
-        if initial.player_started { "running" } else { "stopped" },
-        if initial.android_started { "started" } else { "stopped" }
+        if initial.player_started {
+            "running"
+        } else {
+            "stopped"
+        },
+        if initial.android_started {
+            "started"
+        } else {
+            "stopped"
+        }
     );
     loop {
         let remaining = remaining_timeout(deadline).with_context(|| {
@@ -466,8 +474,16 @@ pub fn stop(vm_index: u32) -> Result<()> {
             })?;
         last_state = format!(
             "player={}, Android={}",
-            if current.player_started { "running" } else { "stopped" },
-            if current.android_started { "started" } else { "stopped" }
+            if current.player_started {
+                "running"
+            } else {
+                "stopped"
+            },
+            if current.android_started {
+                "started"
+            } else {
+                "stopped"
+            }
         );
         if !current.player_started && !current.android_started {
             println!("MuMu VM {vm_index} has stopped.");
