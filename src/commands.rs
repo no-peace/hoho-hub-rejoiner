@@ -1,17 +1,17 @@
-use crate::cli::TargetCommands;
+use crate::cli::{TargetCommands, VERSION};
 #[cfg(windows)]
 use crate::cli::{CredentialCommands, LoginCommands};
 #[cfg(windows)]
 use crate::{adb, credentials, login_state, mumu};
 use crate::{
-    config::{self, AppConfig, TargetConfig},
+    config::{self, AppConfig},
     control,
     device::{DeviceBackend, LocalBackend},
     monitor,
     paths::AppPaths,
-    platform, ui,
+    ui,
 };
-use anyhow::{bail, Result};
+use anyhow::Result;
 
 pub(super) fn show_status(paths: &AppPaths, json: bool) -> Result<()> {
     let config = AppConfig::load(&paths.config_file).ok();
