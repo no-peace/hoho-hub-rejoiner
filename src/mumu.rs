@@ -230,22 +230,29 @@ impl MumuBackend {
             *guard = Some(self.connect_backend()?);
         }
 
-        let first = operation(&guard.as_ref().expect("backend initialized").1);
-        if first.is_ok()
-            || matches!(
-                guard
-                    .as_ref()
-                    .expect("backend initialized")
-                    .1
-                    .is_boot_completed(),
-                Ok(true)
-            )
-        {
+        let first = {
+            let (_, backend) = guard
+                .as_ref()
+                .context("MuMu backend was not initialized")?;
+            operation(backend)
+        };
+        let device_still_ready = if first.is_ok() {
+            true
+        } else {
+            let (_, backend) = guard
+                .as_ref()
+                .context("MuMu backend was not initialized")?;
+            matches!(backend.is_boot_completed(), Ok(true))
+        };
+        if device_still_ready {
             return first;
         }
 
         *guard = Some(self.connect_backend()?);
-        operation(&guard.as_ref().expect("backend reconnected").1)
+        let (_, backend) = guard
+            .as_ref()
+            .context("MuMu backend could not be reconnected")?;
+        operation(backend)
     }
 }
 
