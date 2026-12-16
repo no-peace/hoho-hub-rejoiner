@@ -103,12 +103,7 @@ pub fn run(
                     name: target.name.clone(),
                     package: target.package.clone(),
                     enabled,
-                    state: if !enabled {
-                        "disabled"
-                    } else {
-                        "starting"
-                    }
-                    .into(),
+                    state: if !enabled { "disabled" } else { "starting" }.into(),
                     launches_started: 0,
                     consecutive_failures: 0,
                     last_error: String::new(),
@@ -206,7 +201,7 @@ pub fn run(
                         runtime.cooldown_until = None;
                     }
                     alive
-                },
+                }
                 Err(error) => {
                     let detail = record_device_error(runtime, &config.global, &error);
                     ui::warning(&format!("{} · {detail}", runtime.target.name));
