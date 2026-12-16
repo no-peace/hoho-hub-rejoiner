@@ -38,9 +38,24 @@ The current Windows ADB probe checks these fields in order:
 3. mFocusedApp
 4. mCurrentFocus
 
-The top-resumed activity is preferred. Focused-window fields are fallbacks because the keyboard or a system dialog can own window focus while the underlying app remains resumed. If a different package is reliably foreground, rejoiner login status skips UIAutomator rather than dumping another app's hierarchy.
+The top-display focused root task is preferred when available, followed by focused-window fields, then top-resumed/resumed activity and focused-app fallbacks. This ordering matters on MuMu Android 15: its activity dump can list the launcher as an earlier topResumedActivity on display 0 while Roblox owns the focused root task/window on display 2. The parser recognizes the A=<uid>:<package> task form and prefers the active display rather than the first launcher record. Keyboard or system-dialog focus can still differ from the resumed app, so ambiguous results must remain Unknown. If a different package is reliably foreground, rejoiner login status skips UIAutomator rather than dumping another app's hierarchy.
 
 This is not a game-session detector. A Roblox foreground result means only that Roblox owns the resumed activity; it does not distinguish Home, Login, an experience, a modal, or a frozen renderer. The probe is not connected to monitor recovery.
+
+
+## Live MuMu Android 15 observation (2026-12-17)
+
+A controlled VM 0 test confirmed the multi-display issue:
+- VM 0 was started through Rejoiner; VM 1 remained stopped.
+- The Roblox package was installed. Before app launch, no Roblox process existed and the Lawnchair launcher was foreground.
+- After launching the package's resolved main activity, the primary `com.roblox.client` process appeared.
+- `dumpsys activity activities` reported a launcher `topResumedActivity` on display 0, but also reported Roblox as `topDisplayFocusedRootTask`, `ResumedActivity`, and the focused root task on display 2.
+- `dumpsys window displays` reported the Lawnchair launcher on display 0 and the Roblox window as `mCurrentFocus`/`mFocusedApp` on display 2.
+- The old first-match parser selected Lawnchair and skipped UIAutomator. The parser was corrected to prefer `topDisplayFocusedRootTask`, then focused-window evidence, before generic activity fallbacks.
+- The device's `logcat --help` advertised `--pid=PID` and `-T TIME`; this confirms option presence only, not that Roblox emits useful markers or that a production monitor should consume them.
+- SurfaceFlinger showed Roblox splash/activity layers during the first sample; no stable in-experience `SurfaceView` signature was established.
+
+The test did not interact with Roblox controls, authenticate, capture screen pixels, or retain raw UI hierarchy text. A follow-up classifier result is still required after the parser fix. VM 0 must be stopped after the controlled test; VM 1 must remain untouched.
 
 ## /proc and network counter correction
 
