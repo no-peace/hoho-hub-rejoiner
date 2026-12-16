@@ -15,6 +15,7 @@ use std::{
     path::Path,
     sync::{
         atomic::{AtomicBool, Ordering},
+        mpsc::{self, Receiver, TryRecvError},
         Arc,
     },
     thread,
@@ -25,6 +26,7 @@ use std::{
 struct TargetStatus {
     name: String,
     package: String,
+    experience: String,
     enabled: bool,
     state: String,
     launches_started: u64,
@@ -45,8 +47,18 @@ struct Snapshot {
 }
 struct Runtime {
     target: TargetConfig,
-    backend: Box<dyn DeviceBackend>,
+    backend: Arc<dyn DeviceBackend>,
     state: TargetStatus,
+    #[cfg(windows)]
+    session_probe: Option<Receiver<Result<crate::login_state::LoginState, String>>>,
+    #[cfg(windows)]
+    last_session_probe: Option<Instant>,
+    #[cfg(windows)]
+    last_session_observation: Option<crate::login_state::LoginState>,
+    #[cfg(windows)]
+    session_disconnect_checks: u32,
+    #[cfg(windows)]
+    session_recovery_until: Option<Instant>,
     missed_checks: u32,
     loading_until: Option<Instant>,
     cooldown_until: Option<Instant>,
@@ -98,10 +110,11 @@ pub fn run(
                 .as_ref()
                 .is_some_and(|initial| initial.name == target.name);
             Runtime {
-                backend,
+                backend: Arc::from(backend),
                 state: TargetStatus {
                     name: target.name.clone(),
                     package: target.package.clone(),
+                    experience: "not checked".into(),
                     enabled,
                     state: if !enabled { "disabled" } else { "starting" }.into(),
                     launches_started: 0,
@@ -110,6 +123,16 @@ pub fn run(
                 },
                 target,
                 missed_checks: 0,
+                #[cfg(windows)]
+                session_probe: None,
+                #[cfg(windows)]
+                last_session_probe: None,
+                #[cfg(windows)]
+                last_session_observation: None,
+                #[cfg(windows)]
+                session_disconnect_checks: 0,
+                #[cfg(windows)]
+                session_recovery_until: None,
                 loading_until: None,
                 cooldown_until: None,
                 running_since: None,
@@ -164,10 +187,10 @@ pub fn run(
         targets.iter().filter(|item| item.target.enabled).count()
     );
     println!("  Stop       {}", stop_hint());
-    println!("  Detection  Android process state (not session/UI state)");
+    println!("  Detection  Process checks + periodic visual Roblox session checks");
     println!();
     let enabled_count = targets.iter().filter(|item| item.target.enabled).count();
-    let _ = webhook.notify("Monitor started", &format!("Monitoring {enabled_count} configured Roblox target(s). Detection is process-level only."), "monitor-started");
+    let _ = webhook.notify("Monitor started", &format!("Monitoring {enabled_count} configured Roblox target(s) with process checks and periodic visual session inspection."), "monitor-started");
     let _ = append_event(
         paths,
         &format!("Monitor started; enabled targets: {enabled_count}"),
@@ -194,6 +217,38 @@ pub fn run(
             {
                 continue;
             }
+            #[cfg(windows)]
+            if let Some(receiver) = runtime.session_probe.take() {
+                match receiver.try_recv() {
+                    Ok(Ok(observation)) => {
+                        runtime.state.experience = observation.label().to_owned();
+                        runtime.last_session_observation = Some(observation);
+                        match observation {
+                            crate::login_state::LoginState::ExperienceActive => {
+                                runtime.session_disconnect_checks = 0;
+                                runtime.session_recovery_until = None;
+                            }
+                            crate::login_state::LoginState::ExperienceDisconnected
+                            | crate::login_state::LoginState::NetworkError => {
+                                runtime.session_disconnect_checks =
+                                    runtime.session_disconnect_checks.saturating_add(1);
+                            }
+                            _ => runtime.session_disconnect_checks = 0,
+                        }
+                    }
+                    Ok(Err(_)) => {
+                        runtime.state.experience = "unknown (visual probe unavailable)".into();
+                        runtime.last_session_observation = None;
+                        runtime.session_disconnect_checks = 0;
+                    }
+                    Err(TryRecvError::Empty) => runtime.session_probe = Some(receiver),
+                    Err(TryRecvError::Disconnected) => {
+                        runtime.state.experience = "unknown (visual probe stopped)".into();
+                        runtime.last_session_observation = None;
+                        runtime.session_disconnect_checks = 0;
+                    }
+                }
+            }
             let recovering_from_device_error = runtime.state.state == "device unavailable";
             let alive = match runtime.backend.is_process_running(&runtime.target.package) {
                 Ok(alive) => {
@@ -218,6 +273,15 @@ pub fn run(
             };
             if alive {
                 let running_since = *runtime.running_since.get_or_insert(now);
+                #[cfg(windows)]
+                if healthy_session_stable(running_since, now)
+                    && runtime.last_session_observation
+                        == Some(crate::login_state::LoginState::ExperienceActive)
+                {
+                    runtime.state.consecutive_failures = 0;
+                    runtime.state.last_error.clear();
+                }
+                #[cfg(not(windows))]
                 if healthy_session_stable(running_since, now) {
                     runtime.state.consecutive_failures = 0;
                     runtime.state.last_error.clear();
@@ -254,9 +318,106 @@ pub fn run(
                 runtime.loading_until = None;
                 runtime.cooldown_until = None;
                 runtime.state.state = "running".into();
+                #[cfg(windows)]
+                {
+                    if runtime.session_disconnect_checks >= SESSION_DISCONNECT_CONFIRMATIONS
+                        && runtime.session_recovery_until.is_none_or(|deadline| now >= deadline)
+                    {
+                        if runtime.state.consecutive_failures
+                            >= config.global.max_consecutive_failures
+                        {
+                            runtime.state.state = "paused".into();
+                            runtime.state.last_error =
+                                "Session recovery paused after reaching the consecutive failure limit".into();
+                            runtime.session_recovery_until = Some(
+                                now + retry_delay(&config.global, runtime.state.consecutive_failures),
+                            );
+                        } else {
+                            runtime.state.consecutive_failures =
+                                runtime.state.consecutive_failures.saturating_add(1);
+                            match runtime.backend.launch(&runtime.target) {
+                                Ok(()) => {
+                                    runtime.session_disconnect_checks = 0;
+                                    runtime.session_recovery_until = Some(
+                                        now + Duration::from_secs(config.global.loading_timeout_seconds),
+                                    );
+                                    runtime.last_session_probe = Some(now);
+                                    runtime.state.state = "rejoining".into();
+                                    runtime.state.last_error =
+                                        "A confirmed Roblox disconnect was detected; rejoin requested".into();
+                                    let detail = format!(
+                                        "{} ({}) reported a disconnect UI on consecutive visual checks. Android accepted a rejoin request; a new active-session observation is still required.",
+                                        runtime.target.name, runtime.target.package
+                                    );
+                                    let _ = webhook.notify(
+                                        "Roblox session rejoin requested",
+                                        &detail,
+                                        &format!("session-rejoin:{}", runtime.target.package),
+                                    );
+                                    let _ = append_event(
+                                        paths,
+                                        &format!("{}: disconnect UI confirmed; rejoin requested", runtime.target.name),
+                                    );
+                                }
+                                Err(error) => {
+                                    runtime.session_recovery_until = Some(
+                                        now + retry_delay(&config.global, runtime.state.consecutive_failures),
+                                    );
+                                    runtime.state.state = "cooldown".into();
+                                    runtime.state.last_error =
+                                        format!("Session rejoin request failed: {error:#}");
+                                    let _ = append_event(
+                                        paths,
+                                        &format!("{}: session rejoin request failed: {}", runtime.target.name, runtime.state.last_error),
+                                    );
+                                }
+                            }
+                        }
+                    }
+                    if runtime.session_recovery_until.is_some_and(|deadline| now < deadline)
+                        && runtime.last_session_observation
+                            != Some(crate::login_state::LoginState::ExperienceActive)
+                    {
+                        runtime.state.state = "rejoining".into();
+                    }
+                    if runtime.session_probe.is_none()
+                        && session_probe_due(runtime.last_session_probe, now)
+                    {
+                        let (sender, receiver) = mpsc::channel();
+                        let backend = Arc::clone(&runtime.backend);
+                        let package = runtime.target.package.clone();
+                        match thread::Builder::new()
+                            .name(format!("session-probe-{}", runtime.target.name))
+                            .spawn(move || {
+                                let result = backend
+                                    .login_state(&package)
+                                    .map_err(|error| format!("{error:#}"));
+                                let _ = sender.send(result);
+                            })
+                        {
+                            Ok(_) => {
+                                runtime.session_probe = Some(receiver);
+                                runtime.last_session_probe = Some(now);
+                            }
+                            Err(error) => {
+                                runtime.state.experience =
+                                    "unknown (could not start visual probe)".into();
+                                runtime.state.last_error =
+                                    format!("Could not start session inspection: {error}");
+                            }
+                        }
+                    }
+                }
                 continue;
             }
             runtime.running_since = None;
+            runtime.state.experience = "not available (Roblox process absent)".into();
+            #[cfg(windows)]
+            {
+                runtime.last_session_observation = None;
+                runtime.session_disconnect_checks = 0;
+                runtime.session_recovery_until = None;
+            }
             if let Some(deadline) = runtime.loading_until {
                 if now < deadline {
                     runtime.state.state = "launching".into();
@@ -528,6 +689,16 @@ fn healthy_session_stable(running_since: Instant, now: Instant) -> bool {
 
 const STATUS_SNAPSHOT_INTERVAL: Duration = Duration::from_secs(5);
 
+#[cfg(windows)]
+const SESSION_PROBE_INTERVAL: Duration = Duration::from_secs(15);
+#[cfg(windows)]
+const SESSION_DISCONNECT_CONFIRMATIONS: u32 = 2;
+
+#[cfg(windows)]
+fn session_probe_due(last_probe: Option<Instant>, now: Instant) -> bool {
+    last_probe.is_none_or(|last| now.saturating_duration_since(last) >= SESSION_PROBE_INTERVAL)
+}
+
 fn should_write_snapshot(last_written: Instant, now: Instant, status_changed: bool) -> bool {
     status_changed || now.saturating_duration_since(last_written) >= STATUS_SNAPSHOT_INTERVAL
 }
@@ -591,6 +762,7 @@ fn status_text(targets: &[Runtime]) -> String {
             "  {:<18} {:<12} launches: {}",
             state.name, state.state, state.launches_started
         ));
+        lines.push(format!("    Experience: {}", state.experience));
         if !state.last_error.is_empty() {
             lines.push(format!("    ! {}", state.last_error));
         }
@@ -643,6 +815,8 @@ mod tests {
         counted_launch_total, healthy_session_stable, required_absence_checks, retry_delay,
         should_write_snapshot, MIN_HEALTHY_SESSION,
     };
+    #[cfg(windows)]
+    use super::{session_probe_due, SESSION_PROBE_INTERVAL};
     use crate::config::GlobalConfig;
     use std::time::{Duration, Instant};
 
@@ -702,6 +876,21 @@ mod tests {
         assert!(healthy_session_stable(
             running_since,
             running_since + MIN_HEALTHY_SESSION
+        ));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn visual_session_probe_runs_immediately_then_at_a_slow_interval() {
+        let now = Instant::now();
+        assert!(session_probe_due(None, now));
+        assert!(!session_probe_due(
+            Some(now),
+            now + SESSION_PROBE_INTERVAL - Duration::from_secs(1)
+        ));
+        assert!(session_probe_due(
+            Some(now),
+            now + SESSION_PROBE_INTERVAL
         ));
     }
 
