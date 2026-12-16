@@ -36,6 +36,7 @@ The Rust CLI follows Semantic Versioning. The 0.x series is under active develop
 - Added zeroizing password wrappers for the internal credential retrieval path and redacted `Debug` output for credential structures.
 - Added Windows `rejoiner login status ACCOUNT` for read-only, assigned-device Roblox UI inspection with bounded temporary XML capture, conservative classification, cleanup, and zeroizing buffers.
 - Added Windows Doctor diagnostics for MuMu inventory, ADB state, configured assignments, and Roblox package presence.
+- Added a diagnostic-only PID-scoped logcat probe with bounded capture, PID-stability checking, and raw-log discard; it does not feed monitor or recovery decisions.
 - Added cross-platform atomic file replacement for configuration and monitor status writes.
 - Added historical repository audits and current architecture, storage, security, development, and versioning documentation.
 
