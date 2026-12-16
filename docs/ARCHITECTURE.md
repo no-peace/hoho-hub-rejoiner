@@ -47,7 +47,11 @@ The monitor uses a device-backend abstraction. Android local mode uses Android p
 | Module | Responsibility |
 |---|---|
 | `main.rs` | CLI definitions, command routing, account/profile selection, Windows assignment orchestration |
-| `config.rs` | Versioned JSON configuration, validation, setup/menu workflows, profile management, persistence |
+| `config.rs` | Configuration load/save facade and public exports for configuration workflows |
+| `config/schema.rs` | Versioned configuration data structures and defaults |
+| `config/validate.rs` | Schema, account, Roblox URL, package, and webhook validation |
+| `config/migrate.rs` | Legacy Python/JSON configuration discovery and migration |
+| `config/wizard.rs` | Interactive setup, account/game/settings menus, and prompts |
 | `device.rs` | Shared `DeviceBackend` interface and local backend |
 | `platform.rs` | Android/Termux-specific package, process, and launch operations |
 | `process.rs` | Shared strict parser for Android `ps` output; only the primary package process counts as running |
