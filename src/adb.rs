@@ -691,7 +691,7 @@ mod tests {
     fn parses_only_positive_numeric_pids_from_pidof_output() {
         assert_eq!(first_pid("1919"), Some("1919"));
         assert_eq!(first_pid("1919 1920"), Some("1919"));
-        assert_eq!(first_pid("  1919\\n"), Some("1919"));
+        assert_eq!(first_pid("  1919\n"), Some("1919"));
         assert_eq!(first_pid("0 1919"), Some("1919"));
         assert_eq!(first_pid("not-a-pid"), None);
         assert_eq!(first_pid(""), None);
