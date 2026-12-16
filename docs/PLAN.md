@@ -56,6 +56,16 @@
 - [ ] Validate the classifier against known real Roblox logged-out, logged-in, CAPTCHA/2FA, loading, and network-error screens before relying on it for automated recovery.
 - [ ] Keep login user-controlled. No automatic password typing, CAPTCHA bypass, or 2FA automation.
 
+### Priority 0 — actual Roblox experience-session detection
+
+- [x] Add a distinct read-only UI classification for explicit Roblox Error 277 / lost-game-server disconnect messages, with a generic-disconnect false-positive test.
+- [ ] Collect sanitized real UI hierarchy fixtures for active experience, Roblox Home, Error 277 disconnect, login, challenge, loading, and generic native alerts on MuMu Android 15.
+- [ ] Determine whether Roblox's custom-rendered disconnect dialog is exposed to UIAutomator. If not, evaluate screenshot/OCR or a minimal authenticated accessibility bridge; do not guess from SurfaceView presence.
+- [ ] Add a structured session observation model that keeps process, foreground, login/challenge, explicit disconnect, and active-experience evidence separate.
+- [ ] Validate positive active-experience evidence and explicit disconnect evidence across repeated transitions before wiring either into automatic recovery.
+- [ ] Run slow session probes outside the fast process poll; cache observations with timestamps and expire stale results to Unknown.
+- [ ] Add recovery hysteresis and tests so transient loading, backgrounding, unknown UI, ADB failures, and stale observations cannot trigger a relaunch.
+
 ### Priority 1 — Windows/MuMu verification
 - [x] Run Windows local formatting, check, test, and Clippy gates for the login inspection implementation.
 - [ ] Run a clean Windows release build before publishing a release.
