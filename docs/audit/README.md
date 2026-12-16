@@ -7,6 +7,8 @@ This folder preserves dated source reviews and technical research.
 - [Full baseline audit — 2026-12-08](2026-12-08-full-audit.md): initial repository-wide review.
 - [Screen-detection research — 2026-12-14](2026-12-14-roblox-screen-detection-research.md): options and constraints for observing Roblox disconnect/kick UI.
 
+- [Original Rust/Termux rewrite plan](../RUST-TERMUX-REWRITE.md): retained as a historical baseline specification; it predates the Windows/MuMu controller and must not be treated as the current product specification.
+
 ## Archive conventions
 
 These reports are historical source-level reviews. Their findings describe the exact snapshots they inspected and may have been superseded by later implementation work. Consult the current [engineering plan](../PLAN.md) and [implementation specification](../RUST-TERMUX-REWRITE.md) for present behavior.
