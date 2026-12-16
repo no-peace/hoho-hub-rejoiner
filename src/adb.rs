@@ -56,6 +56,93 @@ impl AdbBackend {
         self.run(&command_args, ADB_TIMEOUT)
     }
 
+    /// Probe PID-scoped logcat support without exposing or retaining log messages.
+    /// This is diagnostic-only and is never consumed by monitor/recovery logic.
+    pub fn probe_logcat(serial: &str, package: &str) -> Result<()> {
+        validate_serial(serial)?;
+        if !platform::valid_package(package) {
+            bail!("Invalid Android package identifier");
+        }
+
+        let adb_path = find_adb()?;
+        let run_bounded = |shell_args: &[&str], timeout: Duration, stdout_limit: usize, stderr_limit: usize| {
+            let mut args = vec!["-s", serial, "shell"];
+            args.extend_from_slice(shell_args);
+            command::run_bounded(
+                &adb_path.to_string_lossy(),
+                &args,
+                timeout,
+                stdout_limit,
+                stderr_limit,
+            )
+        };
+
+        let help = run_bounded(&["logcat", "--help"], ADB_TIMEOUT, 16_384, 4_096)?;
+        if help.output.timed_out || help.stdout_truncated || help.stderr_truncated {
+            bail!("Logcat capability check was incomplete; no log data was read.");
+        }
+        let help_text = format!("{} {}", help.output.stdout, help.output.stderr);
+        if !help_text.contains("--pid") || !help_text.contains("-t") {
+            println!("PID-scoped logcat: unsupported or not advertised by this Android image.");
+            println!("No Roblox log data was read.");
+            return Ok(());
+        }
+        println!("PID-scoped logcat: --pid and -t are advertised.");
+
+        let pid_result = run_bounded(&["pidof", package], ADB_TIMEOUT, 256, 1_024)?;
+        if pid_result.output.timed_out || !pid_result.output.success() {
+            println!("Roblox process PID: unavailable (process lookup failed).");
+            println!("No logcat data was read.");
+            return Ok(());
+        }
+        let pid = pid_result
+            .output
+            .stdout
+            .split_whitespace()
+            .find(|candidate| !candidate.is_empty() && candidate.bytes().all(|byte| byte.is_ascii_digit()));
+        let Some(pid) = pid else {
+            println!("Roblox process PID: not currently visible.");
+            println!("No logcat data was read.");
+            return Ok(());
+        };
+        println!("Roblox process PID: {pid}");
+
+        let pid_filter = format!("--pid={pid}");
+        let read = run_bounded(
+            &["logcat", "-d", "-t", "80", &pid_filter],
+            Duration::from_secs(10),
+            65_536,
+            4_096,
+        )?;
+        if read.output.timed_out {
+            println!("PID-scoped logcat read: timed out.");
+        } else if read.stdout_truncated || read.stderr_truncated {
+            println!("PID-scoped logcat read: output exceeded the capture limit; result is incomplete.");
+        } else if !read.output.success() {
+            let diagnostic = format!(
+                "{} {}",
+                read.output.stdout.to_ascii_lowercase(),
+                read.output.stderr.to_ascii_lowercase()
+            );
+            if diagnostic.contains("permission denied")
+                || diagnostic.contains("not allowed to read")
+                || diagnostic.contains("access denied")
+            {
+                println!("PID-scoped logcat read: permission denied.");
+            } else {
+                println!("PID-scoped logcat read: failed or unsupported.");
+            }
+        } else {
+            println!(
+                "PID-scoped logcat read: completed; {} bytes captured.",
+                read.output.stdout.len()
+            );
+        }
+        println!("Raw log contents were discarded and were not printed or saved.");
+        println!("This probe does not infer Roblox session health or affect recovery.");
+        Ok(())
+    }
+
     /// Returns true only after Android reports that its system boot completed.
     pub fn is_boot_completed(&self) -> Result<bool> {
         let output = self.shell(&["getprop", "sys.boot_completed"])?;
