@@ -725,3 +725,38 @@ The MuMu Android 15 UIAutomator process exited with code 139 for both Android Se
 Android's current logcat help on this MuMu Android 15 image had previously advertised `--pid=PID` and `-T TIME`. Current AOSP source confirms `--pid` is passed into the logger-list allocation API and documents `-t N` as a bounded recent-entry dump (`-t` implies nonblocking dump; `-T` does not). Android's official documentation warns that options vary by OS version and that reading other UIDs' logs requires root/log/system access. No Roblox log content was captured or retained in this research step.
 
 A controlled VM 0 startup attempt was made to validate actual PID-filtered logcat access using a non-Roblox Android process. MuMu's player process started, but Android did not reach the running/ADB-ready state within the bounded startup wait; `adb devices -l` remained empty. VM 0 was explicitly stopped through Rejoiner afterward. Final inventory confirmed VM 0 and VM 1 stopped and ADB had no connected devices. Therefore runtime `--pid` filtering and shell log-read permissions remain unverified on this image. No code or monitor behavior was changed based on this failed startup attempt.
+
+
+## 10. 2026-12-17: MuMu startup wait review and bounded command capture
+
+A review was triggered by concern that the VM was being stopped before Android finished loading.
+
+### Previous inconclusive startup attempt
+
+- VM 0's MuMu player process started, but Android did not reach the ADB-ready state during the then-configured 180-second readiness window.
+- `adb devices -l` remained empty.
+- The readiness check returned an error; it did not itself issue a VM shutdown.
+- The test cleanup then explicitly stopped VM 0. In hindsight, that cleanup was premature if the Android image was still booting.
+- The attempt did not establish whether this MuMu image would eventually finish booting. It must not be treated as evidence that the VM is unable to start.
+
+### Code changes
+
+- Increased the normal startup allowance from 180 seconds to 300 seconds.
+- Transient MuMu inventory-query failures during readiness polling are now recorded as the latest observed state and retried until the deadline.
+- A VM temporarily missing from the inventory during startup is retried until the deadline rather than immediately aborting the wait.
+- If the MuMu launch CLI times out, its outcome is treated as ambiguous: the launch request may already have been accepted. Rejoiner continues polling the VM instead of reporting a definite launch failure.
+- A readiness timeout does not issue a shutdown command. Starting and stopping remain separate explicit operations.
+- Added a bounded subprocess capture path with independent stdout/stderr byte limits and continuous pipe draining. The MuMu launch command uses this bounded path.
+
+### Verification
+
+- Windows `cargo fmt --check` — passed.
+- Windows `cargo check --locked` — passed.
+- Windows `cargo test --locked` — 86 passed, 0 failed.
+- Windows `cargo clippy --locked -- -D warnings` — passed.
+- `git diff --check` — passed.
+- Working tree clean and synchronized with `origin/main` (`0 0`).
+- No MuMu instance was started for this code-only verification. The new five-minute readiness behavior still needs a live boot test; no claim is made that the current MuMu image has now been proven to boot successfully.
+- No CI or GitHub Actions were run.
+
+**Next live-test rule:** when testing VM 0, do not stop it merely because the first ADB check is empty. Allow the full five-minute readiness window, record the player/Android/inventory/ADB state during that period, and only stop the VM after a confirmed ready state or an explicit decision to abandon the test.
