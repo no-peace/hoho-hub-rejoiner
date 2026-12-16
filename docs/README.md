@@ -27,6 +27,8 @@ A historical audit or plan snapshot is not proof that a feature is still missing
 ## Engineering documentation
 
 - [Architecture and component responsibilities](ARCHITECTURE.md)
+- [One-page product map](PRODUCT-MAP.md)
+- [Engineering worker brief](WORKER-BRIEF.md)
 - [Storage locations and data lifecycle](STORAGE.md)
 - [Security model and boundaries](SECURITY.md)
 - [Development and verification](DEVELOPMENT.md)
