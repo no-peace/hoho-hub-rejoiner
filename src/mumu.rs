@@ -297,6 +297,10 @@ impl crate::device::DeviceBackend for MumuBackend {
         })
     }
 
+    fn login_state(&self) -> Result<crate::login_state::LoginState> {
+        self.with_backend(|backend| backend.login_state())
+    }
+
     fn launch(&self, target: &crate::config::TargetConfig) -> Result<()> {
         self.with_backend_once(|backend| crate::device::DeviceBackend::launch(backend, target))
     }
