@@ -162,7 +162,7 @@ fn collect_json_instances(
             player_started: read_bool(&["is_process_started", "process_started"]),
             android_started: read_bool(&["is_android_started", "android_started"]),
             player_state: read_string(&["player_state", "state"]),
-            adb_host: read_string(&["adb_host", "adbhost"]),
+            adb_host: read_string(&["adb_host", "adb_host_ip", "adbhost"]),
             adb_port,
         });
         return;
