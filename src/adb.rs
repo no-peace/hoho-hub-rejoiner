@@ -340,10 +340,10 @@ pub fn parse_foreground_package(output: &str) -> Option<String> {
     // top-display focused root task when dumpsys provides it.
     const MARKERS: &[&str] = &[
         "topdisplayfocusedroottask",
-        "mcurrentfocus",
         "topresumedactivity",
         "mresumedactivity",
         "resumedactivity",
+        "mcurrentfocus",
         "mfocusedapp",
     ];
     for marker in MARKERS {
