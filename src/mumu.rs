@@ -376,8 +376,8 @@ pub fn ensure_instance_ready(vm_index: u32, auto_start: bool, timeout: Duration)
         let remaining = remaining_timeout(deadline).with_context(|| {
             format!("Timed out waiting for MuMu VM {vm_index}; last observed state: {last_state}")
         })?;
-        let current_instances =
-            match instances_with_timeout(remaining.min(Duration::from_secs(10))) {
+        let current_instances = match instances_with_timeout(remaining.min(Duration::from_secs(10)))
+        {
                 Ok(instances) => instances,
                 Err(error) => {
                     last_state = format!("instance inventory temporarily unavailable: {error:#}");
