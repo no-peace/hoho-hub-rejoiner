@@ -23,12 +23,14 @@ The Rust CLI follows Semantic Versioning. The 0.x series is under active develop
 - Added Windows local monitor coordination and graceful stop support.
 - Added Windows Credential Manager commands: `credentials set`, `credentials status`, and `credentials remove`. Credential retrieval remains internal groundwork and is not connected to Roblox login automation.
 - Added zeroizing password wrappers for the internal credential retrieval path and redacted `Debug` output for credential structures.
+- Added Windows `rejoiner login status ACCOUNT` for read-only, assigned-device Roblox UI inspection with bounded temporary XML capture, conservative classification, cleanup, and zeroizing buffers.
 - Added Windows Doctor diagnostics for MuMu inventory, ADB state, configured assignments, and Roblox package presence.
 - Added cross-platform atomic file replacement for configuration and monitor status writes.
 - Added historical repository audits and current architecture, storage, security, development, and versioning documentation.
 
 ### Changed
-- Reviewed third-party MuMu wrappers/MCP tooling and documented why the existing Rust MuMu CLI + ADB integration remains the selected runtime. Recorded a live Android 15 UIAutomator experiment; no new runtime dependency or product version bump was introduced.
+- Reviewed third-party MuMu wrappers/MCP tooling and documented why the existing Rust MuMu CLI + ADB integration remains the selected runtime. Recorded a live Android 15 UIAutomator experiment; no additional emulator runtime was introduced.
+- Scoped the pinned `quick-xml` parser to Windows builds only. Login UI inspection remains separate from the monitor and does not use stored credentials.
 - Windows monitor recovery now distinguishes temporary device/ADB errors from Roblox process absence and applies bounded cooldown/reconnect handling.
 - Launch requests with uncertain outcomes are not automatically repeated.
 - Windows `start --all` validates distinct device assignments and monitors each assigned device independently.
@@ -42,7 +44,8 @@ The Rust CLI follows Semantic Versioning. The 0.x series is under active develop
 - Redacted private-server URLs, access codes, and Job IDs from the profile picker, `target list`, and `config show` output; added a regression test for destination-summary redaction.
 
 ### Verification
-- Latest recorded Windows local verification for the credential-vault implementation: `cargo fmt --check`, `cargo check --locked`, `cargo test --locked` (55 passed), `cargo clippy --locked -- -D warnings`, and `git diff --check` passed.
+- Latest Windows local verification for login inspection: `cargo fmt --check`, `cargo check --locked`, `cargo test --locked` (64 passed), `cargo clippy --locked -- -D warnings`, CLI help checks, and `git diff --check` passed.
+- Live command smoke test on MuMu VM 0 returned `Unknown` for the observed screen and VM 0 was stopped afterward; both VMs were confirmed stopped. This did not validate a known Roblox login screen.
 - Credential Manager round-trip test passed using a temporary test-only credential with cleanup.
 - Local branch was clean and synchronized with `origin/main` at commit `81d6b3d`.
 - No CI or GitHub Actions were run.
