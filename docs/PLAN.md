@@ -67,6 +67,7 @@
 ### Priority 2 — Termux regression
 - [ ] Re-run installation, setup, monitor, stop/restart, update, and uninstall flows on a real Termux device.
 - [ ] Verify package/process visibility and launch behavior on current Android versions.
+- [ ] Establish Windows release signing/reputation strategy. SHA-256 checksums verify artifact integrity against the published checksum file, but do not establish publisher identity; the current Windows executable is unsigned and may receive SmartScreen reputation warnings.
 - [ ] Record battery/background constraints and root/no-root behavior accurately.
 
 ### Priority 3 — reliability and release
@@ -81,13 +82,13 @@
 The latest local Windows verification, after the monitor snapshot-cadence change, passed:
 - `cargo fmt --check`
 - `cargo check --locked`
-- `cargo test --locked` — 71 passed, 0 failed
+- `cargo test --locked` — 73 passed, 0 failed
 - `cargo clippy --locked -- -D warnings`
 - `bash -n install.sh`
 - `bash -n uninstall.sh`
 - `git diff --check`
 
-The monitor tests verify snapshot change/heartbeat cadence and a 25-second continuous healthy-process stability gate before clearing consecutive failures. A shared `ps` parser now examines only the process-name column and requires an exact primary-package match; secondary-only processes and argument-only mentions no longer count as Roblox running. Android local package/process probe failures propagate as device errors. When a Termux process-visibility probe indicates that PID 1 metadata is hidden, an unobserved process is treated as unavailable rather than absent; the doctor emits a warning. This is a conservative heuristic, not a full visibility guarantee. The terminal dashboard remains on its one-second refresh cadence. The Termux installer now validates manifest schema/channel, refuses a disabled stable channel, and attempts to restore the previous executable if installation exits before commit. Both shell scripts passed syntax validation; the disabled-channel behavior was reviewed against the current manifest (`enabled: false`) but the installer was not run against a live release.
+The monitor tests verify snapshot change/heartbeat cadence and a 25-second continuous healthy-process stability gate before clearing consecutive failures. The update verifier now computes SHA-256 with the streaming pure-Rust `sha2` crate on every platform, with known-vector tests for normal and empty input; no `sha256sum` or `certutil.exe` subprocess is needed. A shared `ps` parser now examines only the process-name column and requires an exact primary-package match; secondary-only processes and argument-only mentions no longer count as Roblox running. Android local package/process probe failures propagate as device errors. When a Termux process-visibility probe indicates that PID 1 metadata is hidden, an unobserved process is treated as unavailable rather than absent; the doctor emits a warning. This is a conservative heuristic, not a full visibility guarantee. The terminal dashboard remains on its one-second refresh cadence. The Termux installer now validates manifest schema/channel, refuses a disabled stable channel, and attempts to restore the previous executable if installation exits before commit. Both shell scripts passed syntax validation; the disabled-channel behavior was reviewed against the current manifest (`enabled: false`) but the installer was not run against a live release.
 
 Previous live command smoke test (2026-12-17): VM 0 was started for `rejoiner login status "Main Account"`, which returned `Unknown` without exposing UI text. VM 0 was stopped afterward, and final MuMu inventory showed VM 0 and VM 1 stopped. ADB retained an offline transport row after shutdown; this is not a running VM. The test did not validate a known Roblox login screen.
 
