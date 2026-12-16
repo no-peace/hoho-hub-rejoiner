@@ -836,3 +836,8 @@ The branch was clean and synchronized with `origin/main` (0 ahead / 0 behind). N
 **Not run.** No MuMu instance was started, stopped, or restarted during implementation or local verification. Actual `--pid` support and ADB shell permission to read Roblox logs on MuMu Android 15 remain unverified.
 
 For the first live probe, require the user to have already started the VM and opened Roblox. Run only against the current inventory-reported ADB serial. Do not call `mumu start`, `mumu stop`, or any cleanup path as part of the probe. If the VM is still booting or the process is absent, wait and retry only after the device becomes ready; never interpret that state as a reason to shut it down.
+
+
+### Read-only availability check after implementation (2026-12-17)
+
+After local verification, Rejoiner's read-only `mumu list` and `adb list` commands were run. MuMu reported VM 0 and VM 1 both stopped, with no ADB endpoints reported; ADB reported no connected devices. Therefore the PID-scoped probe was **not** run. No VM lifecycle command was issued. The VM state was left unchanged.
