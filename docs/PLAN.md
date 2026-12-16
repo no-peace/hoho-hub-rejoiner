@@ -50,7 +50,7 @@
 
 ### Priority 0 — secret handling and login-state recovery
 - [x] Harden the currently implemented credential retrieval foundation: password buffers use `Zeroizing<String>`, the `SecretString` and `RobloxCredentials` debug representations redact contents, and UTF-16 password buffers are zeroized on drop. This is best-effort process-memory hygiene, not a guarantee that every OS/runtime copy is erased. Keep retrieval short-lived and do not connect it to sign-in until the UI-state and user-consent design is validated.
-- [ ] Implement login-state classification independently of password entry: logged-in, logged-out, challenge required, loading, network error, unknown.
+- [ ] Implement login-state classification independently of password entry: logged-in, logged-out, challenge required, loading, network error, unknown. The 2026-12-17 MuMu Android 15 UIAutomator experiment produced readable XML despite non-zero exit codes, but did not provide a reliable authenticated-state signal; see [MuMu tooling research](MUMU-TOOLING-RESEARCH.md).
 - [ ] Use sanitized synthetic UI hierarchy fixtures; do not save raw UI dumps or screenshots containing personal data.
 - [ ] Fail closed on unknown state; never resume monitoring as authenticated without a positive signal.
 - [ ] Keep login user-controlled. No automatic password typing, CAPTCHA bypass, or 2FA automation.
@@ -76,7 +76,7 @@
 
 ## Verification record at this snapshot
 
-The latest recorded local Windows code verification remains the credential-vault implementation check (55 tests passed). On 2026-12-17, `cargo run --locked -- mumu list` and `cargo run --locked -- adb list` also compiled the current checkout and executed successfully; both MuMu VMs were stopped and ADB had no connected devices. This is a command/build smoke check, not the full Cargo test/lint suite or a live device test. Documentation edits themselves do not constitute new code verification. The previously recorded local Windows check passed:
+The latest recorded full local Windows code verification remains the credential-vault implementation check (55 tests passed). During the 2026-12-17 MuMu tooling research, `cargo run --locked -- mumu start 0` and `cargo run --locked -- mumu stop 0` compiled/executed successfully and VM 0 was returned to stopped state; VM 1 remained stopped. ADB package/process/UI inspection was performed on VM 0. This is a focused live device experiment, not a full Cargo test/lint run or a successful login-state classification. Documentation edits themselves do not constitute new code verification. The previously recorded local Windows check passed:
 - `cargo fmt --check`
 - `cargo check --locked`
 - `cargo test --locked` — 55 passed, 0 failed
