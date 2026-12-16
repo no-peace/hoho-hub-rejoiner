@@ -34,7 +34,7 @@
 - Windows Doctor checks for MuMu inventory, ADB state, assignments, and Roblox package presence.
 - Account-to-VM assignment UI and deterministic default assignment for unassigned accounts.
 - Duplicate VM assignment prevention and preservation of explicit ADB serial assignments.
-- Startup flow that waits for player/Android/ADB readiness within bounded deadlines.
+- Startup flow that allows up to five minutes for player/Android/ADB readiness, retries transient inventory failures, and treats a timed-out launch CLI request as ambiguous rather than proof of failure. Readiness timeout never shuts down the VM.
 - ADB endpoint refresh/reconnect after transient transport failures.
 - Separate backend and monitor runtime per account; `start --all` requires distinct device assignments.
 - Authenticated Windows local monitor control and graceful stop.
@@ -77,24 +77,24 @@
 - [ ] Verify installer upgrade/rollback and checksum handling for each published architecture.
 - [ ] Complete release gates in [RELEASING.md](RELEASING.md).
 
-The PID-scoped logcat review now confirms the AOSP semantics of `--pid`, `-t`, `-T`, and `-m`, but actual PID-filtered reads on MuMu remain unverified because the controlled VM startup did not reach Android/ADB readiness. The generic command runner currently buffers output without a byte limit, so it must not be used for logcat until a bounded-output path exists. No logcat signal is implemented or connected to recovery. The detailed Android foreground, UI hierarchy, network-counter, and PID-scoped logcat signal review is documented in [Session-health signal research](SESSION-HEALTH-RESEARCH.md). The foreground package probe is diagnostic only; no new session-health signal is wired into automatic recovery.
+The PID-scoped logcat review confirms the AOSP semantics of `--pid`, `-t`, `-T`, and `-m`, but actual PID-filtered reads on MuMu remain unverified because the previous controlled VM startup did not reach Android/ADB readiness. A bounded-output subprocess path now exists and is used for MuMu launch requests; logcat still needs a dedicated diagnostic integration and runtime validation. No logcat signal is implemented or connected to recovery. The detailed Android foreground, UI hierarchy, network-counter, and PID-scoped logcat signal review is documented in [Session-health signal research](SESSION-HEALTH-RESEARCH.md). The foreground package probe is diagnostic only; no new session-health signal is wired into automatic recovery.
 
 ## Verification record at this snapshot
 
-The latest local Windows verification, after the monitor snapshot-cadence change, passed:
+The latest local Windows verification, after bounded subprocess capture and MuMu startup-wait hardening, passed:
 - `cargo fmt --check`
 - `cargo check --locked`
-- `cargo test --locked` — 83 passed, 0 failed
+- `cargo test --locked` — 86 passed, 0 failed
 - `cargo clippy --locked -- -D warnings`
-- `bash -n install.sh`
-- `bash -n uninstall.sh`
 - `git diff --check`
+
+The working tree was clean and synchronized with `origin/main` (`0 0`). No MuMu instance was started during this code-only verification.
 
 Configuration responsibilities are now split into `schema.rs`, `validate.rs`, `migrate.rs`, and `wizard.rs`; `config.rs` is reduced to persistence orchestration and public exports. CLI parsing/dispatch now lives in `cli.rs`, command handlers and related profile orchestration live in `commands.rs`, and `main.rs` is only the crate entrypoint/module list. ADB login inspection now prefers the top-display focused root task, then top-resumed/resumed activity, with focused-window evidence as a fallback; this handles MuMu Android 15 multi-display output where the launcher can precede Roblox in the activity dump. It skips UIAutomator unless the configured Roblox package is positively identified as foreground, including when the foreground result is unavailable. A live VM 0 fixture exposed and corrected the first-match bug. Post-fix foreground detection correctly identified `com.roblox.client`; UIAutomator produced a valid six-node Roblox hierarchy despite exit code 139, but the structural classifier returned `Unknown` because no login/challenge/network/authenticated-navigation/loading markers were exposed. This is an honest unresolved state, not evidence of logout or login. Added a synthetic regression fixture matching the sanitized six-node generic alert shape; it must remain `Unknown` unless stronger state evidence appears. A sanitized Settings control also produced valid XML with exit code 139, confirming the code must trust bounded file validation rather than the process exit code. SurfaceFlinger exposed a Roblox `SurfaceView`, but that alone does not distinguish Home/lobby from an active experience. This is a read-only foreground-app preflight, not proof that Roblox is in an experience and is not connected to monitor recovery. The read-only login UI classifier now preserves node-level text, resource IDs, class, password/clickable flags, and parent relationships; login detection requires the sign-in control and password-bearing fields to share a UI parent. Synthetic tests cover structural login/challenge evidence, unrelated login-word false positives, and controls split across unrelated containers. Real Roblox screen fixtures remain unvalidated. The monitor tests verify snapshot change/heartbeat cadence and a 25-second continuous healthy-process stability gate before clearing consecutive failures. The update verifier now computes SHA-256 with the streaming pure-Rust `sha2` crate on every platform, with known-vector tests for normal and empty input; no `sha256sum` or `certutil.exe` subprocess is needed. The Termux installer now reads a flat `updates/stable.env` file instead of extracting JSON with `sed`; a unit test checks that the flat and JSON manifests stay synchronized. A shared `ps` parser now examines only the process-name column and requires an exact primary-package match; secondary-only processes and argument-only mentions no longer count as Roblox running. Android local package/process probe failures propagate as device errors. When a Termux process-visibility probe indicates that PID 1 metadata is hidden, an unobserved process is treated as unavailable rather than absent; the doctor emits a warning. This is a conservative heuristic, not a full visibility guarantee. The terminal dashboard remains on its one-second refresh cadence. The Termux installer now validates manifest schema/channel, refuses a disabled stable channel, and attempts to restore the previous executable if installation exits before commit. Both shell scripts passed syntax validation; the disabled-channel behavior was reviewed against the current manifest (`enabled: false`) but the installer was not run against a live release.
 
 Previous live command smoke test (2026-12-17): VM 0 was started for `rejoiner login status "Main Account"`, which returned `Unknown` without exposing UI text. VM 0 was stopped afterward, and final MuMu inventory showed VM 0 and VM 1 stopped. ADB retained an offline transport row after shutdown; this is not a running VM. The test did not validate a known Roblox login screen. A later read-only `rejoiner mumu list` inventory check confirmed VM 0 and VM 1 remained stopped; no instance was started for the foreground-preflight or classifier changes.
 
-No MuMu instance was started during the latest code/installer verification. No CI or GitHub Actions were run.
+No MuMu instance was started during the latest code verification. The prior inconclusive startup probe was followed by manual cleanup that stopped VM 0; the new code has not yet had a live boot-duration test. No CI or GitHub Actions were run.
 - `git status --short --branch` — clean
 - `git rev-list --left-right --count HEAD...origin/main` — `0 0`
 
