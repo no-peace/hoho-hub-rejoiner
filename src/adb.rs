@@ -219,7 +219,6 @@ impl DeviceBackend for AdbBackend {
         }
         Ok(true)
     }
-
 }
 
 pub fn parse_devices(output: &str) -> Vec<AdbDevice> {
