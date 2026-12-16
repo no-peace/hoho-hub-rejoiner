@@ -1,6 +1,6 @@
 # MuMu tooling research
 
-**Reviewed:** 2026-12-17  
+**Reviewed:** 2026-12-17
 **Decision:** Keep the current Rust MuMu/ADB integration. Do not add another runtime dependency yet.
 
 ## Why this review exists
