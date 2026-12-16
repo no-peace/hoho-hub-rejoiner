@@ -99,8 +99,8 @@ impl AdbBackend {
         Ok(parse_devices(&output.stdout))
     }
 
-    /// Return the package owning the top-resumed activity, with older Android
-    /// activity/window fields as conservative fallbacks.
+    /// Return the package owning the active display's focused root task or activity.
+    /// MuMu Android 15 may report several displays in one activity dump.
     pub fn foreground_package(&self) -> Result<Option<String>> {
         let activity = self.run(
             &["shell", "dumpsys", "activity", "activities"],
