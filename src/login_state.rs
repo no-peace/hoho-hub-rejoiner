@@ -342,6 +342,14 @@ mod tests {
     }
 
     #[test]
+    fn generic_native_alert_without_state_markers_remains_unknown() {
+        let xml = hierarchy(
+            r#"<node class="android.widget.ScrollView" resource-id="com.roblox.client:id/scrollView"><node class="android.widget.TextView" resource-id="com.roblox.client:id/alertTitle"/><node class="android.widget.TextView" resource-id="android:id/message"/></node><node class="android.widget.LinearLayout" resource-id="com.roblox.client:id/buttonPanel"><node class="android.widget.Button" resource-id="android:id/button1" clickable="true"/></node>"#,
+        );
+        assert_eq!(classify(&xml).unwrap(), LoginState::Unknown);
+    }
+
+    #[test]
     fn rejects_hierarchy_without_roblox_package_identity() {
         let xml = r#"<hierarchy><node package="com.android.settings" text="Sign In"/></hierarchy>"#;
         assert_eq!(classify(xml).unwrap(), LoginState::Unknown);
