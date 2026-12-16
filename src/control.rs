@@ -160,7 +160,7 @@ mod unix_impl {
             .context("Could not generate a secure local control token")?;
         Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
     }
-    pub(super) fn constant_time_equal(expected: &[u8], supplied: &[u8]) -> bool {
+    pub(super) pub(super) fn constant_time_equal(expected: &[u8], supplied: &[u8]) -> bool {
         if expected.len() != supplied.len() {
             return false;
         }
