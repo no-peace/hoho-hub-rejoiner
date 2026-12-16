@@ -1,6 +1,6 @@
 # Architecture and component responsibilities
 
-**Status date:** 2026-12-16
+**Status date:** 2026-12-17
 **Product:** Hoho Rejoiner
 **Rust package:** `hoho-rejoiner`
 **Executable:** `rejoiner`
@@ -88,7 +88,7 @@ The APK's AccessibilityService is a separate best-effort screen-observation path
 
 ## Login and credential boundary
 
-On Windows, `rejoiner credentials set/status/remove` stores optional credentials in the current Windows user's Credential Manager. The retrieval function exists for future work but is not called by the monitor. Automatic login, password typing, CAPTCHA handling, and 2FA automation are not implemented. Roblox sign-in remains user-controlled.
+On Windows, `rejoiner credentials set/status/remove` stores optional credentials in the current Windows user's Credential Manager. The retrieval function exists for future work but is not called by the monitor. Retrieved passwords use a redacted `SecretString` backed by `zeroize::Zeroizing<String>`; this only provides best-effort zeroization of application-owned buffers. The username remains an ordinary in-memory `String`. Automatic login, password typing, CAPTCHA handling, and 2FA automation are not implemented. Login-state classification is also not implemented yet. Roblox sign-in remains user-controlled. See [ADR-0001](decisions/0001-windows-credential-storage.md) for the storage rationale.
 
 ## Reliability principles
 
