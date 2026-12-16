@@ -16,11 +16,17 @@ Never commit or publish:
 
 The optional Windows credential vault uses the current Windows user's Credential Manager generic-credential API. Its target is namespaced by account name. The CLI can save, check, and remove entries without printing the password.
 
-The retrieval function is not yet integrated into a login workflow. The monitor does not currently read saved credentials. Credential storage is not an automatic-login feature and should be considered groundwork only.
+The retrieval function is not integrated into login automation. The monitor and `rejoiner login status` do not read saved credentials. Credential storage is not an automatic-login feature and remains optional groundwork.
 
 The current Windows implementation wraps retrieved password text in `SecretString`, backed by `zeroize::Zeroizing<String>`, and redacts both username and password in `RobloxCredentials`' `Debug` output. The password's UTF-8 destination buffer and temporary UTF-16 buffer are zeroized when their owners are dropped. This is best-effort memory hygiene: it cannot guarantee erasure of copies made by the operating system, allocator, compiler, or API internals. The username remains an ordinary Rust `String`; do not treat the returned struct as safe to log or persist. The Credential Manager source buffer remains owned by Windows and is released through `CredFree`.
 
 Roblox authentication remains user-controlled. Use the Roblox app's normal sign-in flow or official Quick Login. Rejoiner must not extract/replay cookies, read private Roblox app databases, inject session tokens, type passwords into an uncertain foreground window, bypass CAPTCHA, or automate 2FA.
+
+## Read-only login UI inspection
+
+The Windows-only `rejoiner login status ACCOUNT` command inspects an already-running assigned ADB/MuMu device. It refuses to auto-start MuMu. UIAutomator writes a temporary hierarchy file under `/data/local/tmp`; Rejoiner checks the file size before reading it (maximum 1 MiB), parses it in memory, and attempts to remove it on every normal return path. The captured XML, per-node text, and aggregated classification strings use zeroizing buffers. Raw hierarchy XML and screen text must never be logged, committed, or included in diagnostic reports. A process crash or device disconnection can prevent remote cleanup, so cleanup is best-effort rather than an absolute guarantee.
+
+The classifier requires the first reported UI package to be `com.roblox.client`. It recognizes a login form only when sign-in indicators, password evidence, and multiple edit fields coexist. A likely-authenticated UI requires an explicit sign-out indicator plus an authenticated navigation marker. Challenge and network-error phrases are handled before other labels. Generic Play/Continue labels and process presence are not authentication evidence. Ambiguous screens return `Unknown`. `LikelyLoggedIn` does not prove a live Roblox server session and must not independently resume monitoring. No screenshots, keyboard injection, taps, or credential entry are used.
 
 ## Process and device commands
 
