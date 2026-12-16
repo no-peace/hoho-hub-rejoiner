@@ -1,5 +1,7 @@
 # Game profiles, start menu, and setup behavior
 
+**Status date:** 2026-12-17
+
 This document defines the CLI profile model and the user-facing contract introduced with the saved-profile picker. Keep it current when profile behavior, launch routing, or setup changes.
 
 ## Profile model
@@ -87,15 +89,16 @@ Do not add CI or trigger GitHub Actions for this work. Record local and physical
 
 ## MuMu instance setup is separate from game-profile setup
 
-The existing `rejoiner setup` wizard creates Roblox game profiles for one Android/Termux runtime. A profile identifies a game destination and package; it does not select a MuMu emulator instance. Saving two game profiles does not create two emulator sessions, and `rejoiner start --all` is not multi-instance MuMu control.
+The game-profile wizard and Windows device assignment are separate workflows. A profile stores the Roblox destination and Android package. On Windows, the account-to-device assignment selects a MuMu VM index or an explicit ADB serial; it does not change the game destination.
 
-For the planned Windows controller, setup will need a separate instance-assignment step:
+The Windows controller currently:
 
-1. Query MuMu's management CLI for all registered instances.
-2. Show each instance's MuMu VM index, display name, running state, and currently reported ADB host/port.
-3. Connect to the selected ADB endpoint and verify that it responds.
-4. Optionally request ADB root only after explicit user choice, then verify the resulting identity.
-5. Assign a saved Roblox game profile to that MuMu instance.
-6. Save the association using a MuMu instance identity verified to remain stable; refresh its ADB port dynamically on each launch.
+1. Reads MuMu's live inventory and displays VM index, instance name, player/Android state, ADB status, and assignment conflicts in the account-management flow.
+2. Assigns a selected account to a MuMu VM, or clears the assignment with choice 0.
+3. Prevents two account profiles from sharing the same MuMu VM.
+4. Preserves explicit ADB serial assignments and clears the alternative assignment when switching device type.
+5. Resolves the current ADB endpoint from MuMu inventory at runtime; it does not persist or calculate a port from the VM index.
+6. Waits for player, Android, ADB, and Android boot readiness before device operations.
+7. Uses independent backend/monitor runtimes for assigned accounts in `rejoiner start --all`.
 
-This workflow is planned, not implemented. MuMu's Copy Info option may duplicate Android identifiers across instances, so setup must not rely on IMEI as an instance key. The latest two-instance test established distinct reported ADB ports and independent ADB root, but did not establish port stability after restart or Roblox process isolation.
+This implementation has passed local Windows Rust verification. It does not prove independent Roblox account sessions: a previous test used the same Roblox account in two VMs and produced a session conflict. Validate account isolation only with different Roblox accounts and record the exact live results in [the device-testing record](DEVICE-TESTING-AND-MUMU-ADB.md). Do not use copied device identifiers such as IMEI as an instance key.
