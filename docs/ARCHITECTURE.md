@@ -1,8 +1,8 @@
 # Architecture and component responsibilities
 
-**Status date:** 2026-12-16  
-**Product:** Hoho Rejoiner  
-**Rust package:** `hoho-rejoiner`  
+**Status date:** 2026-12-16
+**Product:** Hoho Rejoiner
+**Rust package:** `hoho-rejoiner`
 **Executable:** `rejoiner`
 
 ## Product boundaries
