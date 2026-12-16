@@ -770,7 +770,9 @@ fn session_probe_timed_out(started: Option<Instant>, now: Instant) -> bool {
 
 #[cfg(windows)]
 fn session_observation_stale(observed: Option<Instant>, now: Instant) -> bool {
-    observed.is_some_and(|observed| now.saturating_duration_since(observed) >= SESSION_OBSERVATION_MAX_AGE)
+    observed.is_some_and(|observed| {
+        now.saturating_duration_since(observed) >= SESSION_OBSERVATION_MAX_AGE
+    })
 }
 
 #[cfg(windows)]
@@ -977,11 +979,23 @@ mod tests {
     #[test]
     fn stalled_session_probe_times_out_and_old_observations_expire() {
         let now = Instant::now();
-        assert!(!super::session_probe_timed_out(Some(now), now + Duration::from_secs(44)));
-        assert!(super::session_probe_timed_out(Some(now), now + Duration::from_secs(45)));
+        assert!(!super::session_probe_timed_out(
+            Some(now),
+            now + Duration::from_secs(44)
+        ));
+        assert!(super::session_probe_timed_out(
+            Some(now),
+            now + Duration::from_secs(45)
+        ));
         assert!(!super::session_observation_stale(None, now));
-        assert!(!super::session_observation_stale(Some(now), now + Duration::from_secs(44)));
-        assert!(super::session_observation_stale(Some(now), now + Duration::from_secs(45)));
+        assert!(!super::session_observation_stale(
+            Some(now),
+            now + Duration::from_secs(44)
+        ));
+        assert!(super::session_observation_stale(
+            Some(now),
+            now + Duration::from_secs(45)
+        ));
     }
 
     #[cfg(windows)]
