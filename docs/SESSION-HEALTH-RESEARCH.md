@@ -51,11 +51,11 @@ A controlled VM 0 test confirmed the multi-display issue:
 - After launching the package's resolved main activity, the primary `com.roblox.client` process appeared.
 - `dumpsys activity activities` reported a launcher `topResumedActivity` on display 0, but also reported Roblox as `topDisplayFocusedRootTask`, `ResumedActivity`, and the focused root task on display 2.
 - `dumpsys window displays` reported the Lawnchair launcher on display 0 and the Roblox window as `mCurrentFocus`/`mFocusedApp` on display 2.
-- The old first-match parser selected Lawnchair and skipped UIAutomator. The parser was corrected to prefer `topDisplayFocusedRootTask`, then focused-window evidence, before generic activity fallbacks.
+- The old first-match parser selected Lawnchair and skipped UIAutomator. The parser was corrected to prefer `topDisplayFocusedRootTask`, then top-resumed/resumed activity, and finally focused-window/focused-app fallbacks. This preserves normal single-display top-resumed priority while selecting the correct display on MuMu.
 - The device's `logcat --help` advertised `--pid=PID` and `-T TIME`; this confirms option presence only, not that Roblox emits useful markers or that a production monitor should consume them.
-- SurfaceFlinger showed Roblox splash/activity layers during the first sample; no stable in-experience `SurfaceView` signature was established.
+- SurfaceFlinger initially showed Roblox splash/activity layers. After the app settled, it exposed `SurfaceView[com.roblox.client/com.roblox.client.ActivityNativeMain]`; this establishes a native SurfaceView for Roblox's activity, not an active 3D experience. It may also exist on Home/lobby, so it is not a sufficient experience-liveness signal.
 
-The test did not interact with Roblox controls, authenticate, capture screen pixels, or retain raw UI hierarchy text. A follow-up classifier result is still required after the parser fix. VM 0 must be stopped after the controlled test; VM 1 must remain untouched.
+The test did not interact with Roblox controls, authenticate, capture screen pixels, or retain raw UI hierarchy text. After the parser fix, `rejoiner login status "Main Account"` reported foreground `com.roblox.client`, successfully ran the bounded UIAutomator capture, and returned `Unknown`. No UI text or raw XML was printed or retained. This confirms the foreground preflight works on this MuMu image, but the classifier cannot yet label this real Roblox screen. The command completed without a capture-skipped warning. VM 0 was then stopped through Rejoiner; final inventory confirmed VM 0 and VM 1 stopped. ADB retained an `offline` row for the stopped VM.
 
 ## /proc and network counter correction
 
