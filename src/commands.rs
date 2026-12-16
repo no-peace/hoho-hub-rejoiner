@@ -1,5 +1,7 @@
+use crate::cli::TargetCommands;
+#[cfg(windows)]
+use crate::cli::{CredentialCommands, LoginCommands};
 use crate::{
-    cli::{TargetCommands, CredentialCommands, LoginCommands},
     config::{self, AppConfig, TargetConfig},
     control,
     device::{DeviceBackend, LocalBackend},
@@ -675,7 +677,11 @@ pub(super) fn show_config(paths: &AppPaths) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn start_monitor(paths: &AppPaths, requested_target: Option<&str>, all: bool) -> Result<()> {
+pub(super) fn start_monitor(
+    paths: &AppPaths,
+    requested_target: Option<&str>,
+    all: bool,
+) -> Result<()> {
     let mut config = AppConfig::load(&paths.config_file)?;
     config.validate()?;
     #[cfg(windows)]
