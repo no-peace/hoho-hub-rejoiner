@@ -45,4 +45,3 @@ impl DeviceBackend for LocalBackend {
         anyhow::bail!("Login UI inspection requires a Windows ADB or MuMu device assignment.")
     }
 }
-
