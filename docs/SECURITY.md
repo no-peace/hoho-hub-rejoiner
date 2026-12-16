@@ -18,6 +18,8 @@ The optional Windows credential vault uses the current Windows user's Credential
 
 The retrieval function is not yet integrated into a login workflow. The monitor does not currently read saved credentials. Credential storage is not an automatic-login feature and should be considered groundwork only.
 
+The current Windows implementation wraps retrieved password text in `SecretString`, backed by `zeroize::Zeroizing<String>`, and redacts both username and password in `RobloxCredentials`' `Debug` output. The password's UTF-8 destination buffer and temporary UTF-16 buffer are zeroized when their owners are dropped. This is best-effort memory hygiene: it cannot guarantee erasure of copies made by the operating system, allocator, compiler, or API internals. The username remains an ordinary Rust `String`; do not treat the returned struct as safe to log or persist. The Credential Manager source buffer remains owned by Windows and is released through `CredFree`.
+
 Roblox authentication remains user-controlled. Use the Roblox app's normal sign-in flow or official Quick Login. Rejoiner must not extract/replay cookies, read private Roblox app databases, inject session tokens, type passwords into an uncertain foreground window, bypass CAPTCHA, or automate 2FA.
 
 ## Process and device commands
