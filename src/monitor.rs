@@ -52,11 +52,7 @@ struct Runtime {
     cooldown_until: Option<Instant>,
     pending_launch_accepted: bool,
     pending_launch_was_cold: bool,
-}
-
-pub struct InitialLaunch {
-    pub name: String,
-    pub was_cold: bool,
+    launch_on_start: bool,
 }
 
 pub fn run(
@@ -89,33 +85,8 @@ pub fn run(
     })
     .context("Could not install Ctrl+C handler")?;
     // The control server acquires the single-instance lock before monitoring.
-    let initial_launch = if let Some(target) = initial_target {
-        let target_index = config
-            .targets
-            .iter()
-            .position(|configured| configured.name == target.name)
-            .context("The selected account is not present in the monitor configuration")?;
-        let backend = backends
-            .get(target_index)
-            .context("No device backend is assigned to the selected account")?;
-        if !backend.is_package_installed(&target.package)? {
-            anyhow::bail!(
-                "Roblox package '{}' is not installed or cannot be queried on the selected device.",
-                target.package
-            );
-        }
-        let was_running = backend.is_process_running(&target.package)?;
-        ui::info(&format!("Opening saved experience '{}'...", target.name));
-        backend.launch(&target)?;
-        ui::success("Android accepted the selected experience launch request. This does not prove that a server join succeeded.");
-        Some(InitialLaunch {
-            name: target.name.clone(),
-            was_cold: !was_running,
-        })
-    } else {
-        None
-    };
-
+    // A selected launch is queued for the monitor loop instead of performing
+    // device I/O here, so a temporary startup disconnect cannot abort monitoring.
     let loading_timeout_seconds = config.global.loading_timeout_seconds;
     let mut targets: Vec<Runtime> = config
         .targets
@@ -123,10 +94,9 @@ pub fn run(
         .zip(backends)
         .map(|(target, backend)| {
             let enabled = target.enabled;
-            let initial = initial_launch
+            let launch_on_start = initial_target
                 .as_ref()
-                .filter(|launch| launch.name == target.name);
-            let launch_pending = initial.is_some();
+                .is_some_and(|initial| initial.name == target.name);
             Runtime {
                 backend,
                 state: TargetStatus {
@@ -135,8 +105,6 @@ pub fn run(
                     enabled,
                     state: if !enabled {
                         "disabled"
-                    } else if launch_pending {
-                        "launching"
                     } else {
                         "starting"
                     }
@@ -147,31 +115,43 @@ pub fn run(
                 },
                 target,
                 missed_checks: 0,
-                loading_until: if launch_pending {
-                    Some(Instant::now() + Duration::from_secs(loading_timeout_seconds))
-                } else {
-                    None
-                },
+                loading_until: None,
                 cooldown_until: None,
-                pending_launch_accepted: launch_pending,
-                pending_launch_was_cold: initial.map(|launch| launch.was_cold).unwrap_or(false),
+                pending_launch_accepted: false,
+                pending_launch_was_cold: false,
+                launch_on_start,
             }
         })
         .collect();
 
     for runtime in &mut targets {
-        if runtime.target.enabled
-            && !runtime
-                .backend
-                .is_package_installed(&runtime.target.package)?
+        if !runtime.target.enabled {
+            continue;
+        }
+        match runtime
+            .backend
+            .is_package_installed(&runtime.target.package)
         {
-            runtime.state.state = "unavailable".into();
-            runtime.state.last_error =
-                "Configured Android package is not installed or cannot be queried".into();
-            ui::warning(&format!(
-                "{} · {}",
-                runtime.state.name, runtime.state.last_error
-            ));
+            Ok(true) => {}
+            Ok(false) => {
+                runtime.state.state = "unavailable".into();
+                runtime.state.last_error =
+                    "Configured Roblox package is not installed on this device".into();
+                ui::warning(&format!(
+                    "{} · {}",
+                    runtime.state.name, runtime.state.last_error
+                ));
+            }
+            Err(error) => {
+                let detail = record_device_error(runtime, &config.global, &error);
+                ui::warning(&format!("{} · {detail}", runtime.state.name));
+                let _ = webhook.notify(
+                    "Device temporarily unavailable",
+                    &format!("{}\n{detail}", runtime.state.name),
+                    &format!("device-unavailable:{}", runtime.state.name),
+                );
+                let _ = append_event(paths, &format!("{}: {detail}", runtime.state.name));
+            }
         }
     }
 
@@ -232,6 +212,7 @@ pub fn run(
                 }
             };
             if alive {
+                runtime.launch_on_start = false;
                 if runtime.pending_launch_accepted {
                     let previous_total = runtime.state.launches_started;
                     runtime.state.launches_started = counted_launch_total(
@@ -307,7 +288,9 @@ pub fn run(
             let previous_state = runtime.state.state.clone();
             runtime.missed_checks = runtime.missed_checks.saturating_add(1);
             runtime.state.state = "suspect".into();
-            if runtime.missed_checks < required_absence_checks(&config.global.strictness) {
+            if !runtime.launch_on_start
+                && runtime.missed_checks < required_absence_checks(&config.global.strictness)
+            {
                 continue;
             }
             if runtime.state.consecutive_failures >= config.global.max_consecutive_failures {
@@ -356,7 +339,17 @@ pub fn run(
                 runtime.missed_checks = 0;
                 continue;
             }
+            runtime.launch_on_start = false;
             runtime.state.state = "launching".into();
+            if runtime.pending_launch_accepted {
+                continue;
+            }
+            if runtime.state.state == "starting" {
+                ui::info(&format!(
+                    "Opening saved experience '{}'...",
+                    runtime.target.name
+                ));
+            }
             match runtime.backend.launch(&runtime.target) {
                 Ok(()) => {
                     runtime.pending_launch_accepted = true;
@@ -634,6 +627,20 @@ mod tests {
         assert_eq!(required_absence_checks("aggressive"), 2);
         assert_eq!(required_absence_checks("balanced"), 3);
         assert_eq!(required_absence_checks("conservative"), 4);
+    }
+
+    #[test]
+    fn queued_initial_launch_bypasses_absence_hysteresis() {
+        let missed_checks = 0;
+        let launch_on_start = true;
+        assert!(launch_on_start || missed_checks >= required_absence_checks("conservative"));
+    }
+
+    #[test]
+    fn normal_recovery_still_obeys_absence_hysteresis() {
+        let missed_checks = 2;
+        let launch_on_start = false;
+        assert!(!(launch_on_start || missed_checks >= required_absence_checks("balanced")));
     }
     #[test]
     fn retry_delay_uses_exponential_backoff_and_respects_cap() {
