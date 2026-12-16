@@ -50,7 +50,11 @@ pub fn is_package_installed(package: &str) -> Result<bool> {
             output.status.code().unwrap_or(-1)
         );
     }
-    if output.stdout.lines().any(|line| line.trim().starts_with("package:")) {
+    if output
+        .stdout
+        .lines()
+        .any(|line| line.trim().starts_with("package:"))
+    {
         Ok(true)
     } else {
         bail!("Android package lookup returned no package path.");
@@ -241,7 +245,10 @@ mod tests {
 
     #[test]
     fn package_not_found_is_distinguished_from_package_manager_errors() {
-        assert!(package_not_found_response("Error: package not found", Some(1)));
+        assert!(package_not_found_response(
+            "Error: package not found",
+            Some(1)
+        ));
         assert!(package_not_found_response("unknown package", Some(1)));
         assert!(package_not_found_response("", Some(1)));
         assert!(!package_not_found_response("", Some(2)));
