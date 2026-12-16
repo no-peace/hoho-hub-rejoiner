@@ -15,6 +15,7 @@ The Rust CLI follows Semantic Versioning. The 0.x series is under active develop
 - Added authenticated local monitor control, graceful stop/restart, status snapshots, operational logs, and diagnostic reports.
 - Added optional Discord webhook notifications with bounded retries, rate limiting, duplicate suppression, and redirect blocking.
 - Added Termux installer/uninstaller with verified executable replacement, optional managed shell aliases, backups, and user-data preservation.
+- Replaced platform-specific `sha256sum` and `certutil.exe` checksum subprocesses with streaming pure-Rust SHA-256 verification using `sha2`.
 - Added shared `DeviceBackend` architecture with local Android and serial-scoped ADB implementations.
 - Added Windows MuMu CLI discovery and VM list/start/stop commands.
 - Added live MuMu inventory parsing that retains VM-to-ADB-endpoint identity without deriving ports from VM indexes.
@@ -51,7 +52,7 @@ The Rust CLI follows Semantic Versioning. The 0.x series is under active develop
 - Redacted private-server URLs, access codes, and Job IDs from the profile picker, `target list`, and `config show` output; added a regression test for destination-summary redaction.
 
 ### Verification
-- Latest local Windows verification after the monitor snapshot-cadence change: `cargo fmt --check`, `cargo check --locked`, `cargo test --locked` (71 passed), `cargo clippy --locked -- -D warnings`, `bash -n install.sh`, `bash -n uninstall.sh`, and `git diff --check` passed.
+- Latest local Windows verification after process-detection hardening and the pure-Rust checksum change: `cargo fmt --check`, `cargo check --locked`, `cargo test --locked` (73 passed), `cargo clippy --locked -- -D warnings`, and `git diff --check` passed. Earlier shell syntax checks also passed.
 - The Termux installer manifest parser and disabled-channel guard were reviewed against the current `enabled: false` manifest; no live release download or installation was attempted.
 - The monitor snapshot test verifies immediate writes on visible status changes and a five-second heartbeat when unchanged.
 - Previous live command smoke test on MuMu VM 0 returned `Unknown` for the observed screen and VM 0 was stopped afterward; both VMs were confirmed stopped. This did not validate a known Roblox login screen.
