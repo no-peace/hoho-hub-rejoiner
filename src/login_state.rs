@@ -16,6 +16,7 @@ pub enum LoginState {
     LoggedOut,
     ChallengeRequired,
     ExperienceDisconnected,
+    ExperienceActive,
     NetworkError,
     Loading,
     Unknown,
@@ -28,6 +29,7 @@ impl LoginState {
             Self::LoggedOut => "Logged out",
             Self::ChallengeRequired => "Additional verification required",
             Self::ExperienceDisconnected => "Disconnected from Roblox experience",
+            Self::ExperienceActive => "Likely inside a Roblox experience (visual text evidence)",
             Self::NetworkError => "Network or connection error",
             Self::Loading => "Loading",
             Self::Unknown => "Unknown",
@@ -291,6 +293,164 @@ pub fn classify(xml: &str) -> Result<LoginState> {
     Ok(LoginState::Unknown)
 }
 
+
+/// Classify OCR text from the foreground Roblox display. This is deliberately
+/// conservative: active-session evidence requires gameplay-like content, while
+/// recovery-grade disconnect evidence requires an explicit Roblox message.
+pub fn classify_ocr(text: &str) -> LoginState {
+    if text.is_empty() || text.len() > 32 * 1024 {
+        return LoginState::Unknown;
+    }
+
+    let normalized = text
+        .to_ascii_lowercase()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if normalized.is_empty() {
+        return LoginState::Unknown;
+    }
+
+    let challenge_markers = [
+        "captcha",
+        "two-step verification",
+        "two step verification",
+        "verification code",
+        "verify it's you",
+        "verify your identity",
+        "security code",
+        "authenticator",
+    ];
+    if contains_any(&normalized, &challenge_markers) {
+        return LoginState::ChallengeRequired;
+    }
+
+    let disconnect_markers = [
+        "lost connection to the game server",
+        "lost connection to game server",
+        "error code: 277",
+        "error code 277",
+        "error 277",
+        "disconnected from the game",
+        "disconnected from this experience",
+        "you were disconnected from this experience",
+    ];
+    if contains_any(&normalized, &disconnect_markers) {
+        return LoginState::ExperienceDisconnected;
+    }
+
+    let network_markers = [
+        "network error",
+        "connection error",
+        "check your internet connection",
+        "no internet connection",
+        "unable to connect",
+        "failed to connect to the game server",
+        "connection timed out",
+    ];
+    if contains_any(&normalized, &network_markers) {
+        return LoginState::NetworkError;
+    }
+
+    let loading_markers = [
+        "loading",
+        "joining server",
+        "joining experience",
+        "connecting to server",
+        "teleporting",
+        "please wait",
+    ];
+    if contains_any(&normalized, &loading_markers) {
+        return LoginState::Loading;
+    }
+
+    let sign_in = normalized.contains("log in") || normalized.contains("sign in");
+    if sign_in
+        && (normalized.contains("username")
+            || normalized.contains("password")
+            || normalized.contains("forgot password"))
+    {
+        return LoginState::LoggedOut;
+    }
+
+    // Roblox's Home/Discover navigation is not evidence of an experience
+    // session. Two independent navigation markers are enough to keep the
+    // result Unknown, even when game cards contribute lots of other words.
+    let home_markers = [
+        "search games",
+        "discover",
+        "recommended for you",
+        "continue playing",
+        "home",
+        "avatar",
+        "robux",
+        "friends",
+        "marketplace",
+        "messages",
+        "profile",
+    ];
+    let home_marker_count = home_markers
+        .iter()
+        .filter(|marker| normalized.contains(**marker))
+        .count();
+    if home_marker_count >= 2 {
+        return LoginState::Unknown;
+    }
+
+    let gameplay_markers = [
+        "score",
+        "health",
+        "level",
+        "team",
+        "round",
+        "wave",
+        "bounty",
+        "honor",
+        "coins",
+        "wins",
+        "inventory",
+        "quest",
+        "mission",
+        "players",
+        "stamina",
+        "energy",
+        "ammo",
+        "objective",
+        "timer",
+        "checkpoint",
+        "rank",
+        "kills",
+        "cash",
+        "gold",
+        "xp",
+        "race",
+        "match",
+        "spawn",
+        "defeat",
+        "battle",
+    ];
+    let has_gameplay_marker = contains_any(&normalized, &gameplay_markers);
+    let generic_words = [
+        "roblox", "menu", "chat", "settings", "play", "join", "leave", "server",
+        "loading", "connecting", "back", "done", "finished", "cancel", "home",
+        "friends", "avatar", "robux", "discover", "search", "games", "continue",
+        "recommended", "profile", "messages", "marketplace", "account", "sign", "login",
+        "your", "you", "the", "and", "for", "from", "this", "that", "with", "please",
+        "more", "new", "now", "get", "create", "claim", "select", "choose", "open",
+        "close", "button", "next", "previous", "finished",
+    ];
+    let content_words = normalized
+        .split(|character: char| !character.is_ascii_alphanumeric())
+        .filter(|word| word.len() >= 4 && !generic_words.contains(word))
+        .collect::<std::collections::HashSet<_>>();
+
+    if has_gameplay_marker && content_words.len() >= 5 {
+        LoginState::ExperienceActive
+    } else {
+        LoginState::Unknown
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -400,6 +560,49 @@ mod tests {
     fn rejects_hierarchy_without_roblox_package_identity() {
         let xml = r#"<hierarchy><node package="com.android.settings" text="Sign In"/></hierarchy>"#;
         assert_eq!(classify(xml).unwrap(), LoginState::Unknown);
+    }
+
+
+    #[test]
+    fn ocr_detects_gameplay_content_without_relying_on_a_specific_game_name() {
+        let text = "Level 42 Health 100 Team Blue Defeat enemies and earn coins Score 120";
+        assert_eq!(classify_ocr(text), LoginState::ExperienceActive);
+    }
+
+    #[test]
+    fn ocr_does_not_treat_roblox_home_navigation_as_an_active_experience() {
+        let text = "Home Discover Avatar Friends Robux Search games Continue playing Recommended for you";
+        assert_eq!(classify_ocr(text), LoginState::Unknown);
+    }
+
+    #[test]
+    fn ocr_detects_explicit_roblox_disconnect_messages() {
+        let text = "Lost connection to the game server. Please reconnect (Error Code: 277)";
+        assert_eq!(classify_ocr(text), LoginState::ExperienceDisconnected);
+    }
+
+    #[test]
+    fn ocr_does_not_treat_generic_device_disconnect_as_experience_disconnect() {
+        assert_eq!(
+            classify_ocr("Your device was disconnected from the network"),
+            LoginState::Unknown
+        );
+    }
+
+    #[test]
+    fn ocr_detects_verification_and_loading_states_before_active_content() {
+        assert_eq!(
+            classify_ocr("Verify your identity and enter verification code"),
+            LoginState::ChallengeRequired
+        );
+        assert_eq!(classify_ocr("Joining server, please wait"), LoginState::Loading);
+    }
+
+    #[test]
+    fn ocr_rejects_empty_short_and_oversized_text() {
+        assert_eq!(classify_ocr(""), LoginState::Unknown);
+        assert_eq!(classify_ocr("Welcome"), LoginState::Unknown);
+        assert_eq!(classify_ocr(&"x".repeat(32 * 1024 + 1)), LoginState::Unknown);
     }
 
     #[test]
