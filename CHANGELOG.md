@@ -9,6 +9,7 @@ The Rust CLI follows Semantic Versioning. The 0.x series is under active develop
 ### Added
 - Established the Rust command-line application and the `rejoiner` executable.
 - Added versioned multi-profile configuration, guided setup, profile selection, and management commands.
+- Split the configuration monolith into dedicated schema, validation, legacy migration, and interactive wizard modules; retained `config.rs` as the persistence facade.
 - Added support for public Place IDs/game URLs, private/share links, and private-server access-code profiles.
 - Added validation, legacy configuration import, private-value handling, and platform-aware storage paths.
 - Added Termux local process monitoring, package-scoped launch recovery, launch verification, cooldowns, exponential backoff, and bounded failure handling.
@@ -53,7 +54,7 @@ The Rust CLI follows Semantic Versioning. The 0.x series is under active develop
 - Redacted private-server URLs, access codes, and Job IDs from the profile picker, `target list`, and `config show` output; added a regression test for destination-summary redaction.
 
 ### Verification
-- Latest local Windows verification after process-detection hardening, pure-Rust checksums, and the flat manifest addition: `cargo fmt --check`, `cargo check --locked`, `cargo test --locked` (74 passed), `cargo clippy --locked -- -D warnings`, `bash -n install.sh`, and `git diff --check` passed. Earlier `uninstall.sh` syntax validation also passed.
+- Latest local Windows verification after process-detection hardening, pure-Rust checksums, flat manifest parsing, and configuration module extraction: `cargo fmt --check`, `cargo check --locked`, `cargo test --locked` (74 passed), `cargo clippy --locked -- -D warnings`, and `git diff --check` passed. Both installer shell scripts also passed syntax validation in the preceding installer verification.
 - The Termux installer manifest parser and disabled-channel guard were reviewed against the current `enabled: false` manifest; no live release download or installation was attempted.
 - The monitor snapshot test verifies immediate writes on visible status changes and a five-second heartbeat when unchanged.
 - Previous live command smoke test on MuMu VM 0 returned `Unknown` for the observed screen and VM 0 was stopped afterward; both VMs were confirmed stopped. This did not validate a known Roblox login screen.
