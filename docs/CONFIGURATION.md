@@ -2,93 +2,80 @@
 
 ## Location and privacy
 
-The active configuration is stored at:
+The active JSON configuration is stored at:
 
-- Termux: `$HOME/.config/hoho-rejoiner/config.json`
-- Windows: `%APPDATA%\hoho-rejoiner\config.json` by default
+- Android / Termux: `$HOME/.config/hoho-rejoiner/config.json`
+- Windows: `%APPDATA%\hoho-rejoiner\config.json`
 
-Use `rejoiner paths` to print the exact active paths.
+Run `rejoiner paths` to print the exact resolved locations. XDG environment variables can override default roots; see [STORAGE.md](STORAGE.md).
 
-Use `rejoiner config show` to inspect settings with private values redacted, and `rejoiner config validate` to validate the complete file.
+The configuration is user data and may contain private-server links, access codes, Job IDs, and a Discord webhook URL. Do not commit it, upload it, or paste it into public issues.
 
-The configuration may contain private-server access codes, private links, and a Discord webhook URL. Do not share it or commit it to a public repository. The application creates owner-only configuration directories and files on Unix-like systems.
+## Configuration model
 
-## Game profiles
+The configuration has a schema version and contains global monitor settings plus named target/profile entries. A target describes a Roblox package and destination. Multiple profiles may refer to the same package on Android, but they cannot be monitored simultaneously on one device because process presence cannot distinguish which destination is active.
 
-Each saved game profile contains:
+Common target fields include:
+- Name and enabled state.
+- Android package identifier.
+- Destination details: Place ID, private link, access code, and optional Job ID.
+- Windows device selection: optional MuMu VM index/auto-start or explicit ADB serial.
 
-| Field | Meaning |
-|---|---|
-| `name` | Unique friendly profile label shown in the start menu |
-| `package` | Installed Android package identifier |
-| `enabled` | Whether monitoring includes this target |
-| `place_id` | Numeric Roblox Place ID; used for public games or with private-server credentials |
-| `access_code` | Optional private-server access code |
-| `job_id` | Optional specific server instance ID |
-| `private_link` | Supported Roblox HTTPS share/private-server link or supported Roblox URI; treated as a private/share destination and never printed in the menu |
-| `adb_serial` | Optional exact ADB serial used by the experimental host monitor; omitted or `null` means local Termux mode |
+Global settings include polling intervals, detection strictness, launch verification timeout, recovery cooldown, maximum backoff, failure limit, backoff multiplier, and optional Discord webhook URL.
 
-Use one destination per profile: a public Place ID, a Place ID with private-server access code/optional Job ID, or a private/share link. Multiple profiles may use the same Android package; profile names must remain unique. The validator rejects conflicting destinations.
+See [config.example.json](../config.example.json) for the current schema example.
 
-The setup wizard also accepts public Roblox game URLs (`/games/<place-id>/...`) and extracts the numeric Place ID. A private/share URL is stored as a private value. The start menu displays the profile name and destination type, not the private URL or access code.
-
-Manage profiles without replacing the full file:
+## Manage profiles
 
 ```sh
+rejoiner setup
 rejoiner target list
 rejoiner target add
-rejoiner target enable "Roblox Main"
-rejoiner target disable "Roblox Main"
-rejoiner target remove "Roblox Main"
+rejoiner target enable "Profile name"
+rejoiner target disable "Profile name"
+rejoiner target remove "Profile name"
+rejoiner config validate
 ```
 
-Adding a profile uses the same guided destination choices as first-time setup and hidden prompts for private values. See [profile menu and setup behavior](PROFILE-MENU-AND-SETUP.md) for selection rules and the `--all` limitation. Removing a target requires typing `REMOVE` to confirm. Names and package identifiers are matched case-insensitively.
+The setup flow supports public Place IDs/game URLs, private/share links, and private-server access-code profiles. Private values should be entered only into the prompts intended for them.
 
-## Global settings
+## Windows device assignment
 
-| Setting | Purpose |
-|---|---|
-| `strictness` | Number of consecutive absent-process checks required before recovery |
-| `healthy_poll_seconds` | Poll interval while targets are healthy |
-| `suspect_poll_seconds` | Poll interval while a target is suspected absent |
-| `loading_timeout_seconds` | Time allowed for a requested process launch to appear |
-| `recovery_cooldown_seconds` | Initial cooldown between failed recovery attempts |
-| `max_backoff_seconds` | Upper bound for exponential retry backoff |
-| `max_consecutive_failures` | Failure count at which recovery pauses |
-| `backoff_multiplier` | Exponential backoff multiplier |
-| `webhook_url` | Optional Discord webhook endpoint |
+Windows profiles use one device assignment:
 
-Strictness values:
-- `aggressive`: two absent checks.
-- `balanced`: three absent checks.
-- `conservative`: four absent checks.
+- MuMu VM: `rejoiner target mumu "Account name" VM_INDEX`
+- Clear MuMu assignment: `rejoiner target mumu "Account name"`
+- Explicit ADB serial: `rejoiner target device "Profile name" SERIAL`
+- Clear ADB serial: `rejoiner target device "Profile name"`
 
-Polling and retry values are validated against safe numeric bounds. See [config.example.json](../config.example.json) for a complete file.
+The interactive **Manage Accounts** menu also offers **Assign MuMu instance** and displays detected VM/player/Android/ADB status. A MuMu VM cannot be assigned to more than one account. Assigning a MuMu VM clears the explicit ADB serial; assigning an ADB serial clears the MuMu VM assignment.
+
+When Windows starts monitoring, existing assignments are reserved first. Enabled accounts without an assignment or explicit serial are assigned available MuMu VMs in sorted VM-index order. Each enabled account must use a distinct VM/device for `rejoiner start --all`.
+
+MuMu endpoints are resolved from the current inventory. Do not put ADB port formulas or remembered ports into configuration.
+
+## Credential vault is separate
+
+Windows-only commands can store optional Roblox username/password entries in the current Windows user's Credential Manager:
+
+```powershell
+rejoiner credentials set "Account name"
+rejoiner credentials status "Account name"
+rejoiner credentials remove "Account name"
+```
+
+These values are not part of the JSON schema. Credential retrieval is not integrated into login recovery, and saved credentials do not automatically sign Roblox in. See [STORAGE.md](STORAGE.md) and [SECURITY.md](SECURITY.md).
 
 ## Existing configuration import
 
-If the new configuration file is missing, Rejoiner checks supported previous checkout locations under the Termux home directory. It maps supported target and global settings into the current schema and writes the new configuration atomically. The source file is left unchanged.
+If the active configuration is missing, Rejoiner checks supported previous configuration locations under the Termux home directory. It maps supported account and game settings into the current schema, validates the result, and writes it atomically. The source file is left unchanged.
 
-For a custom source file, set `HOHO_REJOINER_IMPORT_CONFIG=/absolute/path/to/config.json` before running `rejoiner setup`, `rejoiner status`, or another command that loads configuration.
+For a custom source file, set `HOHO_REJOINER_IMPORT_CONFIG=/absolute/path/to/config.json` before running a command that loads configuration.
 
-The import validates the converted result before saving it. Unsupported fields are not carried forward. Private values are not printed during import.
+Unsupported fields are not carried forward. Private values are not printed as part of import progress.
 
 ## Discord notifications
 
-The webhook URL must use HTTPS and a supported Discord webhook host/path. Notifications are best-effort and do not stop monitoring when delivery fails. The client disables redirects, applies request timeouts, limits message sizes, suppresses duplicate events, and handles a bounded number of rate-limit/transient retries.
+The webhook URL must use HTTPS and a supported Discord webhook host/path. Notifications are best-effort and do not stop monitoring when delivery fails. Requests use bounded timeouts, disable redirects, limit message size, suppress duplicate events, and handle a bounded number of rate-limit/transient retries.
 
-The webhook URL is never included in operational logs or diagnostic reports.
-
-## Windows ADB device selection
-
-A profile may now contain an optional `adb_serial` field. Set or clear it without editing JSON:
-
-```powershell
-rejoiner adb list
-rejoiner target device "Profile name" SERIAL
-rejoiner target device "Profile name"
-```
-
-The selected serial is validated and checked with `adb -s SERIAL get-state` before monitoring. The serial can identify a MuMu endpoint, a physical Android device, or a cloud phone. The current schema stores only the serial; it does not map a profile to a MuMu VM index or guarantee that a serial remains stable after an emulator restart.
-
-MuMu inventory discovery is available through `rejoiner mumu endpoints`, but automatic VM assignment, auto-start, and multi-instance orchestration remain planned. The Windows ADB source implementation is experimental and still requires local Cargo checks and device testing.
+Treat the webhook URL as a secret. Do not put it in screenshots, logs, public issues, or documentation examples.
