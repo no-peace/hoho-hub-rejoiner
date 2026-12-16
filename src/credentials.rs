@@ -228,4 +228,29 @@ mod tests {
         assert!(target_name("bad\nname").is_err());
         assert!(target_name(" padded ").is_err());
     }
+
+    #[test]
+    fn credential_manager_round_trip() {
+        struct Cleanup(String);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = remove(&self.0);
+            }
+        }
+
+        let account = format!("__HohoRejoinerTest_{}", std::process::id());
+        let _cleanup = Cleanup(account.clone());
+        let mut password = "test-only-password-π".to_owned();
+
+        set(&account, "test-user", &mut password).unwrap();
+        assert!(password.is_empty());
+        assert!(status(&account).unwrap());
+
+        let (username, stored_password) = get(&account).unwrap().unwrap();
+        assert_eq!(username, "test-user");
+        assert_eq!(stored_password, "test-only-password-π");
+
+        assert!(remove(&account).unwrap());
+        assert!(!status(&account).unwrap());
+    }
 }
