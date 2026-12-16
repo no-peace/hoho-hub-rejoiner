@@ -46,6 +46,8 @@ enum AdbCommands {
     List,
     /// Connect to a Wi-Fi/cloud-phone/emulator endpoint in host:port form.
     Connect { endpoint: String },
+    /// Probe PID-scoped logcat access for a running package; raw logs are discarded.
+    LogcatProbe { serial: String, package: String },
 }
 #[cfg(windows)]
 #[derive(Debug, Subcommand)]
@@ -234,6 +236,9 @@ pub fn run() -> Result<()> {
                 Ok(())
             }
             AdbCommands::Connect { endpoint } => adb::AdbBackend::connect(&endpoint),
+            AdbCommands::LogcatProbe { serial, package } => {
+                adb::AdbBackend::probe_logcat(&serial, &package)
+            }
         },
         #[cfg(windows)]
         Commands::Mumu { command } => match command {
