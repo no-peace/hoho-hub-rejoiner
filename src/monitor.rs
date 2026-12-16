@@ -217,8 +217,7 @@ pub fn run(
             {
                 continue;
             }
-            let alive = match runtime.backend.is_process_running(&runtime.target.package)
-            {
+            let alive = match runtime.backend.is_process_running(&runtime.target.package) {
                 Ok(alive) => alive,
                 Err(error) => {
                     let detail = record_device_error(runtime, &config.global, &error);
@@ -338,8 +337,7 @@ pub fn run(
 
             // Re-check immediately before launch. Only a confirmed absent process
             // can produce a counted cold-start request.
-            let was_running = match runtime.backend.is_process_running(&runtime.target.package)
-            {
+            let was_running = match runtime.backend.is_process_running(&runtime.target.package) {
                 Ok(was_running) => was_running,
                 Err(error) => {
                     let detail = record_device_error(runtime, &config.global, &error);
@@ -349,10 +347,7 @@ pub fn run(
                         &format!("{}\n{detail}", runtime.target.name),
                         &format!("device-unavailable:{}", runtime.target.name),
                     );
-                    let _ = append_event(
-                        paths,
-                        &format!("{}: {detail}", runtime.target.name),
-                    );
+                    let _ = append_event(paths, &format!("{}: {detail}", runtime.target.name));
                     continue;
                 }
             };
