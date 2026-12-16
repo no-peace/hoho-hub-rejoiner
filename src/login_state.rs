@@ -434,7 +434,11 @@ pub fn classify_ocr(text: &str) -> LoginState {
     // game cards, or overlays and is not enough to infer an active experience.
     let gameplay_marker_count = gameplay_markers
         .iter()
-        .filter(|marker| normalized.contains(**marker))
+        .filter(|marker| {
+            normalized
+                .split(|character: char| !character.is_ascii_alphanumeric())
+                .any(|word| word == **marker)
+        })
         .count();
     let generic_words = [
         "roblox",
