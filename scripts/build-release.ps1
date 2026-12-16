@@ -28,10 +28,22 @@ if (-not $NdkPath -or -not (Test-Path (Join-Path $NdkPath "toolchains\llvm\prebu
 }
 $env:ANDROID_NDK_HOME = (Resolve-Path $NdkPath).Path
 
-if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
-    Stop-Build "Rust/Cargo is required on the maintainer's build PC."
+$cargoBin = Join-Path $env:USERPROFILE ".cargo\bin"
+$cargo = Join-Path $cargoBin "cargo.exe"
+$rustup = Join-Path $cargoBin "rustup.exe"
+if (-not (Test-Path $cargo)) {
+    $cargoCommand = Get-Command cargo -ErrorAction SilentlyContinue
+    if ($cargoCommand) { $cargo = $cargoCommand.Source }
+    else { Stop-Build "Rust/Cargo is required on the maintainer PC." }
 }
-if (-not (Get-Command cargo-ndk -ErrorAction SilentlyContinue)) {
+if (-not (Test-Path $rustup)) {
+    $rustupCommand = Get-Command rustup -ErrorAction SilentlyContinue
+    if ($rustupCommand) { $rustup = $rustupCommand.Source }
+    else { Stop-Build "rustup is required to install Android target standard libraries." }
+}
+$env:PATH = "$cargoBin;$env:PATH"
+& $cargo ndk --version
+if ($LASTEXITCODE -ne 0) {
     Stop-Build "cargo-ndk is required. Install it with: cargo install cargo-ndk --locked"
 }
 
@@ -41,10 +53,7 @@ $androidTargets = @(
     "i686-linux-android",
     "x86_64-linux-android"
 )
-if (-not (Get-Command rustup -ErrorAction SilentlyContinue)) {
-    Stop-Build "rustup is required to install the Android Rust target standard libraries."
-}
-& rustup target add @androidTargets
+& $rustup target add @androidTargets
 if ($LASTEXITCODE -ne 0) { Stop-Build "Could not install the Android Rust target standard libraries." }
 
 $version = (Select-String -Path "Cargo.toml" -Pattern '^version\s*=\s*"([^"]+)"').Matches.Groups[1].Value
@@ -63,7 +72,7 @@ $targets = @(
 
 foreach ($target in $targets) {
     Write-Host "Building Android ABI $($target.Abi)..." -ForegroundColor Cyan
-    & cargo ndk -t $target.Abi -p 23 build --release --locked
+    & $cargo ndk -t $target.Abi -p 23 build --release --locked
     if ($LASTEXITCODE -ne 0) { Stop-Build "Android build failed for $($target.Abi)." }
 
     $rustTarget = switch ($target.Abi) {
@@ -79,7 +88,7 @@ foreach ($target in $targets) {
 
 if (-not $AndroidOnly) {
     Write-Host "Building Windows x64..." -ForegroundColor Cyan
-    & cargo build --release --locked
+    & $cargo build --release --locked
     if ($LASTEXITCODE -ne 0) { Stop-Build "Windows release build failed." }
     $windowsBinary = Join-Path $repoRoot "target\release\rejoiner.exe"
     if (-not (Test-Path $windowsBinary)) { Stop-Build "Windows executable missing." }
