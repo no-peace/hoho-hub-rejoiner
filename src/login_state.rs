@@ -281,4 +281,3 @@ mod tests {
         assert!(classify("<hierarchy><node").is_err());
     }
 }
-
