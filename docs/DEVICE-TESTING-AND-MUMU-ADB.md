@@ -658,3 +658,50 @@ One successful parse contained six nodes, Android alert/dialog-related resource 
 VM 0 was stopped with `rejoiner mumu stop 0`. A final MuMu inventory reported both VM 0 and VM 1 stopped. The temporary UI hierarchy file was removed. The test ADB transport was disconnected; the ADB client retained an offline row for that serial after the VM stopped. This offline transport row is not evidence that the emulator remained running.
 
 No source code for UI classification was changed during this experiment. No CI or GitHub Actions were run.
+
+
+## 14. 2026-12-17 — read-only login status command smoke test
+
+### Environment and preconditions
+
+- Windows host with MuMu Player 15.0 / Android 15.
+- Configured account: Main Account, assigned to VM 0.
+- Before starting, MuMu inventory showed VM 0 and VM 1 both stopped; ADB showed no connected devices.
+- VM 0 was therefore known to be stopped before this test. VM 1 was not started.
+
+### Procedure
+
+1. Ran cargo run --locked -- mumu start 0 and waited for Android boot and ADB readiness using the endpoint returned by MuMu inventory.
+2. Ran cargo run --locked -- login status "Main Account".
+3. The command verified the configured Roblox package was installed, captured the current UI hierarchy through serial-scoped ADB, classified it, and attempted to remove the temporary hierarchy file.
+4. Ran cargo run --locked -- mumu stop 0.
+5. Queried MuMu inventory and ADB again.
+
+### Result
+
+    Account : Main Account
+    Device  : MuMu / ADB
+    Login UI: Unknown
+    ! The screen did not provide enough reliable evidence. Sign in manually if needed.
+
+- **Verified:** the new command built and executed against the assigned MuMu device.
+- **Verified:** the command returned Unknown rather than guessing a login state.
+- **Verified:** the command completed its normal cleanup path; otherwise it would have returned a cleanup error.
+- **Verified:** VM 0 was stopped by Rejoiner after the test. VM 1 remained stopped.
+- **Observed:** after shutdown, ADB retained an offline transport row for VM 0. The MuMu inventory confirmed both VMs were stopped; an offline ADB row is not a running emulator.
+- **Not established:** a known Roblox logged-out, logged-in, CAPTCHA/2FA, loading, or network-error screen. This was a command smoke test, not validation of every classifier state.
+- **Not tested:** actual Roblox server session health or automatic recovery. The login status command is not connected to monitor decisions.
+
+### Local source verification
+
+On the same Windows host:
+- cargo fmt --check — passed.
+- cargo check --locked — passed.
+- cargo test --locked — 64 passed, 0 failed.
+- cargo clippy --locked -- -D warnings — passed.
+- cargo run --locked -- login --help — passed.
+- cargo run --locked -- login status --help — passed.
+- git diff --check — passed.
+- Local branch clean and synchronized with origin/main (0 0).
+
+No CI or GitHub Actions were run. No credentials, raw UI XML, screenshots, or UI text were saved.
