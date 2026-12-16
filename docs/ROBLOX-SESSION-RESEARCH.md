@@ -91,3 +91,41 @@ For multiple accounts, run one independent monitor state machine per assigned VM
 - This project is a device/app lifecycle utility. It must not add gameplay macros, anti-AFK input, CAPTCHA automation, credential harvesting, or mechanisms to bypass Roblox security controls.
 
 This document records public product documentation and design constraints. It does not claim that the Windows multi-instance controller is implemented or tested.
+
+
+## Additional verified findings from the December 2026 implementation review
+
+### 4. Supported mobile login path
+
+Roblox's official mobile support instructions describe opening the Roblox mobile app and entering the account username/password in the app's login screen. Roblox's Account Switcher documentation explicitly describes the feature as a web account switcher, not an Android-client API.
+
+No official supported interface was found for silently signing into the Roblox Android app from a third-party controller. The product should therefore use a one-time manual sign-in per MuMu instance, then preserve that instance's app data across normal monitoring and recovery.
+
+Sources:
+- [Roblox Support — Mobile: Logging In and Out](https://en.help.roblox.com/hc/en-us/articles/203313450-Mobile-Logging-In-and-Out)
+- [Roblox Support — Account Switching](https://en.help.roblox.com/hc/en-us/articles/21037888001044-Account-Switching)
+
+### 5. MuMu clone semantics and ADB identity
+
+MuMu's multi-instance documentation says a copied instance duplicates the source device's settings and data. That confirms that cloning an already-authenticated instance can duplicate its Roblox state; it does not create a new Roblox identity. The correct setup is to create or clone the Android environment, then sign into the intended Roblox account separately in each instance.
+
+MuMu's Windows developer guide documents connecting ADB to the emulator's reported port and using adb -s <serial> when multiple devices are connected. The implementation was also checked against the installed MuMu version's live JSON inventory: the host address field is 'adb_host_ip', paired with 'adb_port'. Do not replace this with a guessed VM-index-to-port formula.
+
+Sources:
+- [MuMu Player — Multi-instance function tutorial](https://www.mumuplayer.com/help/win/multi-instance-guide.html)
+- [MuMu Player — Developers' Essentials: ADB manual](https://www.mumuplayer.com/help/win/developers-essentials-manual.html)
+
+### 6. Session-preservation rules
+
+- Use Android package force-stop/relaunch only when necessary; do not clear package data or uninstall Roblox as a recovery action.
+- Never transfer Roblox's private app data between instances as a login mechanism.
+- Treat a copied VM as potentially carrying the source account's session until the user verifies and changes it.
+- If Roblox opens to its login screen, report that sign-in is required and wait for the user. Do not store passwords or attempt automated credential entry.
+- Keep each MuMu VM assigned to one account and prevent two account records from sharing the same VM index.
+- On ADB failure, rediscover the assigned VM's current endpoint and reconnect; do not keep using a stale endpoint.
+
+### 7. Limits of process-only monitoring
+
+The Android process being alive is not evidence that Roblox is connected to a game server. Reliable detection of an in-game disconnect screen would require a separate, version-sensitive UI observation layer (for example, screenshots plus image/OCR classification). That feature should be optional, tested against current Roblox UI versions, and report uncertainty. It must not claim a successful rejoin solely because an activity launch or process start was accepted.
+
+A future UI-observation feature must not read credential screens, scrape account tokens, or automate login. It should focus narrowly on identifying known Roblox connection/error states and requesting a normal relaunch when confidence is high.
