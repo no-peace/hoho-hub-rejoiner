@@ -256,14 +256,12 @@ pub fn run(
                         runtime.session_probe_started_at = None;
                     }
                     Ok(Err(_)) => {
-                        runtime.state.experience = if session_probe_timed_out(
-                            runtime.session_probe_started_at,
-                            now,
-                        ) {
-                            "unknown (visual probe timed out)".into()
-                        } else {
-                            "unknown (visual probe unavailable)".into()
-                        };
+                        runtime.state.experience =
+                            if session_probe_timed_out(runtime.session_probe_started_at, now) {
+                                "unknown (visual probe timed out)".into()
+                            } else {
+                                "unknown (visual probe unavailable)".into()
+                            };
                         runtime.session_probe_started_at = None;
                         runtime.last_session_observation = None;
                         runtime.last_session_observation_at = None;
@@ -281,14 +279,12 @@ pub fn run(
                         runtime.session_probe = Some(receiver);
                     }
                     Err(TryRecvError::Disconnected) => {
-                        runtime.state.experience = if session_probe_timed_out(
-                            runtime.session_probe_started_at,
-                            now,
-                        ) {
-                            "unknown (visual probe timed out)".into()
-                        } else {
-                            "unknown (visual probe stopped)".into()
-                        };
+                        runtime.state.experience =
+                            if session_probe_timed_out(runtime.session_probe_started_at, now) {
+                                "unknown (visual probe timed out)".into()
+                            } else {
+                                "unknown (visual probe stopped)".into()
+                            };
                         runtime.session_probe_started_at = None;
                         runtime.last_session_observation = None;
                         runtime.last_session_observation_at = None;
