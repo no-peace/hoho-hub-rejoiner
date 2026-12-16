@@ -62,12 +62,12 @@ This one observed alert/dialog is not sufficient to infer a general Roblox login
 
 ## Implementation decision
 
-1. Keep the Rust implementation and add no third-party wrapper dependency.
-2. If UI inspection is implemented, isolate it behind the ADB backend and use a bounded temporary path with guaranteed cleanup.
-3. Parse only the minimum attributes required; never log or persist raw hierarchy XML or screen text.
-4. Classify explicit challenge/sign-in indicators conservatively. Do not classify a generic home/play screen as authenticated.
-5. Fail closed to `Unknown`; keep sign-in user-controlled. No password typing, CAPTCHA/2FA automation, gameplay input, or session-token handling.
-6. Keep screenshots out of logs and reports unless the user explicitly asks for a local diagnostic capture and the privacy implications are explained.
+1. Keep the Rust implementation; no third-party emulator wrapper was added as a runtime dependency.
+2. Implemented Windows `rejoiner login status ACCOUNT` through the serial-scoped ADB backend. It refuses to auto-start MuMu.
+3. The capture path validates a 1 MiB size ceiling before reading, parses in memory, attempts cleanup on normal return paths, and uses zeroizing buffers for captured XML and text aggregates.
+4. The classifier checks the first reported UI package, recognizes explicit challenge/network/login signals, and requires sign-out plus authenticated navigation for a likely-logged-in label. Generic Play/Continue labels remain `Unknown`.
+5. The command is diagnostic only and is not connected to the monitor. It does not read saved credentials, type passwords, tap, bypass CAPTCHA/2FA, or inject session tokens.
+6. The first live command smoke test returned `Unknown` on the observed screen. Known Roblox login/challenge states still require real-screen validation; see the latest device-testing record and [ADR-0002](decisions/0002-read-only-login-ui-inspection.md).
 
 ## Version and dependency policy
 
