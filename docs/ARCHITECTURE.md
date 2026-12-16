@@ -60,7 +60,7 @@ The monitor uses a device-backend abstraction. Android local mode uses Android p
 | `adb.rs` | Windows ADB discovery, device listing/connection, serial-scoped operations, and read-only foreground-package probing |
 | `mumu.rs` | MuMu CLI discovery, VM inventory, lifecycle/readiness, endpoint refresh, backend reconnect |
 | `login_state.rs` | Bounded, package-scoped XML UI classifier; conservative state labels and fail-closed behavior |
-| `monitor.rs` | Monitor lifecycle, per-account runtime, process-state checks, recovery, cooldown/backoff, status/log events |
+| `monitor.rs` | Monitor lifecycle, per-account runtime, process and asynchronous visual session checks, disconnect hysteresis, recovery, cooldown/backoff, status/log events |
 | `command.rs` | Bounded external-process execution without shell interpolation |
 | `control.rs` | Single-monitor coordination and authenticated local stop/control channel |
 | `paths.rs` | Platform-aware configuration/data/log/report/runtime paths |
@@ -85,22 +85,25 @@ Each account runtime maintains independent monitor state and uses its own device
 
 ## Detection semantics
 
-The Rust monitor is process-level:
+The Windows/MuMu monitor combines fast primary-process checks with slower, asynchronous visual session inspection:
 
-- `process absent` is an observation used by the configured recovery policy.
-- `launch accepted` means Android accepted the launch request.
+- `process absent` remains eligible for the existing process-recovery policy after its configured absence hysteresis.
+- `launch accepted` means Android accepted the launch request; it is not proof of a server join.
 - `process observed` means the primary `com.roblox.client` process appeared; a `:network` or `:game` secondary process alone is not sufficient.
-- `ps` parsing examines only the `NAME`, `CMD`, or `ARGS` column, never arbitrary command-line arguments.
-- Consecutive failure history is reset only after 25 seconds of continuously observed primary-process presence. A brief launch followed by a crash therefore retains its backoff history.
-- None of these proves that Roblox joined the intended experience or remains connected to a server.
-- The read-only UI classifier can now identify explicit Error 277 / "lost connection to the game server" wording as `ExperienceDisconnected`, distinct from generic network errors. This is a classifier capability only: it is not called by the monitor, and real Roblox/MuMu accessibility fixtures are still required before it can drive recovery.
-- A different foreground package means Roblox is backgrounded, not necessarily disconnected. A Roblox SurfaceView means the renderer owns a surface, not necessarily that an experience is active.
+- Windows visual probes capture the Android display whose focused window belongs to Roblox, map its logical display to the physical SurfaceFlinger display ID, and run the screenshot through the current Windows user's built-in OCR. UIAutomator remains a fallback for controls exposed to Android accessibility.
+- The monitor starts visual probes on background threads every 15 seconds, so screenshot/OCR work does not block the fast process poll. A probe or observation older than 45 seconds expires to Unknown.
+- Only explicit disconnect/network-error UI observations are eligible for session recovery. Two consecutive observations are required. Loading, Home, backgrounding, generic alerts, Unknown, stale observations, and ADB/device errors do not trigger a session rejoin.
+- On confirmed disconnect, the monitor sends the configured profile's saved Roblox launch request and waits for a fresh visual observation. It does not count this as a cold start while the Roblox process remains alive.
+- Gameplay text markers provide a conservative, game-agnostic indication of likely experience activity. This is visual evidence, not proof of a live server socket or authoritative Roblox session state.
+- The monitor resets consecutive recovery failures only after a stable process and positive visual active-experience observation. Unknown or error screens cannot make a session healthy merely because the app process remains present.
 
-The APK's AccessibilityService is a separate best-effort screen-observation path. There is no authenticated bridge from APK screen state into the Rust monitor.
+The live implementation has been exercised on MuMu Android 15 with Blox Fruits: the focused Roblox window was on logical display 2 while the launcher was on display 0; the visual detector recognized the active experience, recognized Roblox's Error 1026 disconnected dialog as a network error, and the monitor automatically requested a rejoin and later observed likely active gameplay. This is one live game/device validation, not a claim that every Roblox game has been tested.
+
+The APK's AccessibilityService remains a separate best-effort screen-observation path. It is not used by the Rust monitor and has no state bridge into it.
 
 ## Login and credential boundary
 
-On Windows, `rejoiner credentials set/status/remove` stores optional credentials in the current Windows user's Credential Manager. Credential retrieval is not called by the login inspection command or monitor. `rejoiner login status ACCOUNT` inspects an already-running assigned device without starting MuMu, entering credentials, or changing the app. The ADB backend captures a UIAutomator hierarchy to a temporary device-side file, checks its size before reading (1 MiB maximum), parses it in memory, attempts cleanup, and zeroizes the captured XML and parsed text buffers on drop. No raw hierarchy or screenshot is logged or persisted. The classifier recognizes only conservative UI signals and otherwise returns `Unknown`; `LikelyLoggedIn` is a UI indication, not proof of a Roblox server session. The command is read-only and is not connected to monitor decisions. Automatic login, password typing, CAPTCHA handling, and 2FA automation are not implemented. Roblox sign-in remains user-controlled. See [ADR-0001](decisions/0001-windows-credential-storage.md) and [ADR-0002](decisions/0002-read-only-login-ui-inspection.md).
+On Windows, `rejoiner credentials set/status/remove` stores optional credentials in the current Windows user's Credential Manager. Credential retrieval is not called by screen inspection or the monitor. `rejoiner login status ACCOUNT` inspects an already-running assigned device without starting MuMu, entering credentials, or changing the app. The ADB backend identifies the Roblox-focused Android display, captures that physical display to a bounded temporary PNG, runs Windows-native OCR, and removes the screenshot from both the device and host temporary directory. If OCR cannot establish a state, a bounded UIAutomator hierarchy capture is used as a fallback; raw image/XML/OCR text is not logged or persisted and transient buffers are zeroized where supported. The monitor calls this read-only inspection asynchronously and uses two consecutive explicit disconnect/network-error observations before requesting a rejoin. Positive gameplay text is labelled likely active, not proof of a live server connection. Automatic login, password typing, CAPTCHA handling, and 2FA automation are not implemented. Roblox sign-in remains user-controlled. See [ADR-0001](decisions/0001-windows-credential-storage.md) and [ADR-0002](decisions/0002-read-only-login-ui-inspection.md).
 
 ## Reliability principles
 
