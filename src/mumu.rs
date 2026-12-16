@@ -355,9 +355,7 @@ pub fn ensure_instance_ready(vm_index: u32, auto_start: bool, timeout: Duration)
                 "MuMu CLI rejected the startup request"
             };
             if launch.stdout_truncated || launch.stderr_truncated {
-                bail!(
-                    "Could not start MuMu VM {vm_index}: {detail} (CLI output was truncated)"
-                );
+                bail!("Could not start MuMu VM {vm_index}: {detail} (CLI output was truncated)");
             }
             bail!("Could not start MuMu VM {vm_index}: {detail}");
         }
