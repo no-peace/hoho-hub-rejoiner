@@ -1,5 +1,5 @@
-use anyhow::{Context, Result};
 use super::{AppConfig, GlobalConfig, TargetConfig};
+use anyhow::{Context, Result};
 
 pub(super) fn find_legacy_config() -> Option<std::path::PathBuf> {
     let home = std::env::var_os("HOME")
@@ -220,4 +220,3 @@ pub(super) fn migrate_legacy_config(raw: &str) -> Result<AppConfig> {
     config.validate()?;
     Ok(config)
 }
-
