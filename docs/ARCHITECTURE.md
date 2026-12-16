@@ -52,6 +52,7 @@ The monitor uses a device-backend abstraction. Android local mode uses Android p
 | `platform.rs` | Android/Termux-specific package, process, and launch operations |
 | `adb.rs` | Windows ADB discovery, device listing/connection, serial-scoped operations |
 | `mumu.rs` | MuMu CLI discovery, VM inventory, lifecycle/readiness, endpoint refresh, backend reconnect |
+| `login_state.rs` | Bounded, package-scoped XML UI classifier; conservative state labels and fail-closed behavior |
 | `monitor.rs` | Monitor lifecycle, per-account runtime, process-state checks, recovery, cooldown/backoff, status/log events |
 | `command.rs` | Bounded external-process execution without shell interpolation |
 | `control.rs` | Single-monitor coordination and authenticated local stop/control channel |
@@ -60,7 +61,7 @@ The monitor uses a device-backend abstraction. Android local mode uses Android p
 | `doctor.rs` | Platform-specific environment and device diagnostics |
 | `webhook.rs` | Bounded Discord webhook delivery, rate limiting, and duplicate suppression |
 | `update.rs` | Stable update manifest checks and verified update workflow |
-| `credentials.rs` | Windows Credential Manager storage for optional Roblox username/password entries; not yet connected to login automation |
+| `credentials.rs` | Windows Credential Manager storage for optional Roblox username/password entries; not connected to login automation |
 | `ui.rs` | Terminal presentation, prompts, and CLI styles |
 
 ## Windows account-to-device flow
@@ -88,7 +89,7 @@ The APK's AccessibilityService is a separate best-effort screen-observation path
 
 ## Login and credential boundary
 
-On Windows, `rejoiner credentials set/status/remove` stores optional credentials in the current Windows user's Credential Manager. The retrieval function exists for future work but is not called by the monitor. Retrieved passwords use a redacted `SecretString` backed by `zeroize::Zeroizing<String>`; this only provides best-effort zeroization of application-owned buffers. The username remains an ordinary in-memory `String`. Automatic login, password typing, CAPTCHA handling, and 2FA automation are not implemented. Login-state classification is also not implemented yet. Roblox sign-in remains user-controlled. See [ADR-0001](decisions/0001-windows-credential-storage.md) for the storage rationale.
+On Windows, `rejoiner credentials set/status/remove` stores optional credentials in the current Windows user's Credential Manager. Credential retrieval is not called by the login inspection command or monitor. `rejoiner login status ACCOUNT` inspects an already-running assigned device without starting MuMu, entering credentials, or changing the app. The ADB backend captures a UIAutomator hierarchy to a temporary device-side file, checks its size before reading (1 MiB maximum), parses it in memory, attempts cleanup, and zeroizes the captured XML and parsed text buffers on drop. No raw hierarchy or screenshot is logged or persisted. The classifier recognizes only conservative UI signals and otherwise returns `Unknown`; `LikelyLoggedIn` is a UI indication, not proof of a Roblox server session. The command is read-only and is not connected to monitor decisions. Automatic login, password typing, CAPTCHA handling, and 2FA automation are not implemented. Roblox sign-in remains user-controlled. See [ADR-0001](decisions/0001-windows-credential-storage.md) and [ADR-0002](decisions/0002-read-only-login-ui-inspection.md).
 
 ## Reliability principles
 
