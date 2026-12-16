@@ -7,9 +7,9 @@ The repository contains two separate applications:
 - **Rust CLI/controller** — runs locally in Android/Termux or on Windows. On Windows it manages MuMuPlayer instances and uses ADB to control their Android environments.
 - **Android APK** — a separate app with best-effort Accessibility-based disconnect-screen observation. It has an independent version and lifecycle; APK work is outside the current Windows/login-recovery workstream.
 
-**Rust CLI version:** `0.1.0` (development series)  
-**Android APK version:** `0.6.0` (independent)  
-**Executable:** `rejoiner`  
+**Rust CLI version:** `0.1.0` (development series)
+**Android APK version:** `0.6.0` (independent)
+**Executable:** `rejoiner`
 **Rust MSRV:** 1.75
 
 ## Current support
