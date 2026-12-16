@@ -1,40 +1,47 @@
-# Product map (one page)
+# Product map
 
+**Status date:** 2026-12-16  
+**Current implementation overview:** see [Architecture](ARCHITECTURE.md) and [Runtime modes](MODES.md).
+
+```text
+                         Hoho Rejoiner
+                              |
+               +--------------+--------------+
+               |                             |
+          Rust CLI/controller           Android APK
+               |                       (separate product)
+        +------+------+
+        |             |
+   Android/Termux   Windows host
+        |             |
+  LocalBackend    MuMu manager / ADB
+        |             |
+  Android package   Per-account VM mapping
+  + process APIs    + live endpoint discovery
+        |             |
+        +------ Monitor engine ------+
+                      |
+            process state / recovery
+                /             \
+           local storage    Discord webhook
 ```
-                    ┌─────────────────────────────────────┐
-                    │         Hoho Hub Rejoiner           │
-                    └─────────────────────────────────────┘
-                                      │
-          ┌───────────────────────────┼───────────────────────────┐
-          │                           │                           │
-          ▼                           ▼                           ▼
- ┌─────────────────┐       ┌─────────────────────┐     ┌──────────────────────┐
- │  Rust CLI       │       │  Android APK        │     │  Windows + ADB       │
- │  Termux local   │       │  Accessibility      │     │  host monitor        │
- │  established    │       │  separate product   │     │  experimental        │
- └────────┬────────┘       └──────────┬──────────┘     └──────────┬───────────┘
-          │                           │                           │
-          ▼                           ▼                           ▼
-  Process death?              Disconnect UI text?          ADB device online?
-  → VIEW intent rejoin        → click Reconnect            → -s SERIAL
-  Cannot see kick UI          → or deep-link               → same monitor rules
-  while process lives         while process lives            as Termux local
-```
 
-## Choose a mode
+## Choose a runtime
 
-| User situation | Use |
-|----------------|-----|
-| Phone / cloud phone / emulator **with Termux** | Rust CLI local mode |
-| Already-running emulator / phone / cloud phone with ADB on a Windows host | Experimental Windows ADB mode (one device) |
-| Needs click **Reconnect** on a dialog | APK |
-| Windows PC running multiple MuMu instances | Future multi-instance controller |
-| Same package, both APK + CLI | **Don’t** — pick one |
+| Situation | Use |
+|---|---|
+| Android phone/emulator with Termux | Rust CLI local mode |
+| Windows PC with MuMuPlayer | Windows/MuMu controller |
+| Windows PC with another ADB-connected Android device | Explicit ADB serial backend |
+| Needs best-effort reconnect-button detection | Separate Android APK |
 
-## Recovery guarantees
+## Important boundaries
 
-| Event | CLI | APK |
-|-------|-----|-----|
-| Roblox process killed / crash | Yes | Relaunch path |
-| Disconnect screen, process still alive | No | Best-effort if Accessibility exposes text |
-| Proof of server join | Never | Never |
+- The Rust monitor detects Android process state, not Roblox server-session health.
+- The APK's AccessibilityService is separate and has no state bridge to the CLI.
+- Windows account-to-VM assignments create separate device runtimes, but do not by themselves prove Roblox account/session isolation.
+- Roblox sign-in remains user-controlled. The Windows Credential Manager feature is storage groundwork only; automatic login is not implemented.
+- The tool supports any configured Roblox experience, not a specific game.
+- No anti-AFK, macros, synthetic gameplay input, CAPTCHA bypass, cookie extraction, or session-token injection.
+
+See [README](../README.md) for user workflows and [docs index](README.md) for the full reference.
