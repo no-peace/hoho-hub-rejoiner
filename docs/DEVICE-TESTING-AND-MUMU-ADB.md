@@ -782,3 +782,17 @@ Lifecycle safety remains unchanged:
 - An empty ADB list is an observation, not a shutdown condition.
 
 This is a source change only. It has not yet been locally verified in this update, and no MuMu instance was started or stopped.
+
+
+### Local verification after the inventory retry change
+
+The updated `main` branch was pulled into the Windows checkout. The following checks completed successfully:
+
+- `cargo fmt --check`
+- `cargo check --locked`
+- `cargo test --locked` — 86 passed, 0 failed
+- `cargo clippy --locked -- -D warnings`
+- `git diff --check`
+- Local branch `main` clean and synchronized with `origin/main` (0 ahead / 0 behind).
+
+No CI or GitHub Actions were run. No MuMu VM was started, stopped, or restarted for this source verification. The new retry path has passed compilation and the existing test suite, but it still needs a live slow-boot observation; that test must leave the VM running if readiness is not reached before the deadline.
