@@ -442,8 +442,8 @@ impl DeviceBackend for AdbBackend {
         AdbBackend::foreground_package(self)
     }
 
-    fn login_state(&self) -> Result<crate::login_state::LoginState> {
-        AdbBackend::login_state(self)
+    fn login_state(&self, package: &str) -> Result<crate::login_state::LoginState> {
+        AdbBackend::login_state(self, package)
     }
 
     fn launch(&self, target: &TargetConfig) -> Result<()> {
