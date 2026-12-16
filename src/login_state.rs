@@ -35,6 +35,7 @@ impl LoginState {
 #[derive(Default)]
 struct NodeSignals {
     package_is_roblox: bool,
+    package_present: bool,
     text: String,
     resource_id: String,
     class: String,
@@ -44,7 +45,10 @@ struct NodeSignals {
 impl NodeSignals {
     fn add(&mut self, key: &[u8], value: &str) {
         match key {
-            b"package" => self.package_is_roblox |= value == "com.roblox.client",
+            b"package" => {
+                self.package_present = true;
+                self.package_is_roblox = value == "com.roblox.client";
+            }
             b"text" | b"content-desc" => {
                 if !self.text.is_empty() {
                     self.text.push(' ');
@@ -77,6 +81,7 @@ pub fn classify(xml: &str) -> Result<LoginState> {
     let mut depth = 0usize;
     let mut nodes = 0usize;
     let mut package_seen = false;
+    let mut package_checked = false;
     let mut all_text = String::new();
     let mut all_ids = String::new();
     let mut all_classes = String::new();
@@ -99,7 +104,10 @@ pub fn classify(xml: &str) -> Result<LoginState> {
                     .map_err(|_| anyhow::anyhow!("Invalid UI hierarchy attribute encoding."))?;
                 signal.add(attribute.key.as_ref(), &value);
             }
-            package_seen |= signal.package_is_roblox;
+            if !package_checked && signal.package_present {
+                package_seen = signal.package_is_roblox;
+                package_checked = true;
+            }
             password_field |= signal.password;
             edit_text_count += usize::from(
                 signal.class.ends_with("EditText") || signal.class.contains(".EditText"),
