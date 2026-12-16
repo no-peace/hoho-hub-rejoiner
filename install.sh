@@ -57,13 +57,227 @@ cleanup() {
 trap cleanup EXIT
 
 info "Checking the stable release channel..."
-curl --fail --silent --show-error --location "$RAW_BASE/updates/stable.json" -o "$STAGE/stable.json" ||
+curl --fail --silent --show-error --location "$RAW_BASE/updates/stable.env" -o "$STAGE/stable.env" ||
     fail "Could not read the stable update manifest."
-SCHEMA_VERSION="$(sed -n 's/.*"schema_version"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' "$STAGE/stable.json")"
-ENABLED="$(sed -n 's/.*"enabled"[[:space:]]*:[[:space:]]*\(true\|false\).*/\1/p' "$STAGE/stable.json")"
-CHANNEL="$(sed -n 's/.*"channel"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$STAGE/stable.json")"
-VERSION="$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$STAGE/stable.json")"
-TAG="$(sed -n 's/.*"tag"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$STAGE/stable.json")"
+
+SCHEMA_VERSION=""
+ENABLED=""
+CHANNEL=""
+VERSION=""
+TAG=""
+SEEN_SCHEMA=0
+SEEN_ENABLED=0
+SEEN_CHANNEL=0
+SEEN_VERSION=0
+SEEN_TAG=0
+while IFS='=' read -r key value extra || [[ -n "${key:-}" ]]; do
+    key="${key%[[ "$SCHEMA_VERSION" == "1" ]] || fail "Stable manifest has an unsupported or invalid schema version."
+[[ "$CHANNEL" == "stable" ]] || fail "Stable manifest has an invalid release channel."
+[[ "$ENABLED" == "true" || "$ENABLED" == "false" ]] || fail "Stable manifest is malformed."
+[[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([+-][A-Za-z0-9.-]+)?$ ]] || fail "Stable manifest contains an invalid version."
+[[ "$TAG" == "v$VERSION" ]] || fail "Stable manifest tag must match its version (v$VERSION)."
+[[ "$ENABLED" == "true" ]] || fail "The stable release channel is currently disabled. Installation is paused by the maintainer."
+
+ASSET="rejoiner-android-$ABI"
+RELEASE_URL="https://github.com/$REPO/releases/download/$TAG"
+info "Device ABI: $ABI"
+info "Stable release: $VERSION ($TAG)"
+info "Downloading the prebuilt Android binary; no Rust toolchain is required..."
+curl --fail --silent --show-error --location "$RELEASE_URL/$ASSET" -o "$STAGE/$ASSET" ||
+    fail "The release does not contain $ASSET. Ask the maintainer to publish this architecture."
+curl --fail --silent --show-error --location "$RELEASE_URL/SHA256SUMS.txt" -o "$STAGE/SHA256SUMS" ||
+    fail "The release is missing SHA256SUMS."
+
+EXPECTED_HASH="$(awk -v name="$ASSET" '$2 == name {print $1}' "$STAGE/SHA256SUMS")"
+[[ "$EXPECTED_HASH" =~ ^[a-fA-F0-9]{64}$ ]] || fail "SHA256SUMS has no valid entry for $ASSET."
+printf '%s  %s\n' "$EXPECTED_HASH" "$STAGE/$ASSET" | sha256sum -c - >/dev/null ||
+    fail "The downloaded binary failed SHA-256 verification."
+
+chmod 700 "$STAGE/$ASSET"
+BUILT_VERSION="$("$STAGE/$ASSET" --version 2>/dev/null | awk '{print $NF}')"
+[[ "$BUILT_VERSION" == "$VERSION" ]] || fail "Binary version mismatch: expected $VERSION, got $BUILT_VERSION."
+
+mkdir -p "$PREFIX/bin" "$META_DIR"
+install -m 755 "$STAGE/$ASSET" "$NEW_BIN"
+if [[ -e "$APP_BIN" ]]; then
+    mv "$APP_BIN" "$BACKUP_BIN"
+fi
+INSTALL_ATTEMPTED=1
+mv "$NEW_BIN" "$APP_BIN" || fail "Could not install the new binary."
+if ! "$APP_BIN" --version >/dev/null 2>&1; then
+    fail "Installed binary failed its startup check; the previous version will be restored."
+fi
+INSTALL_COMMITTED=1
+printf '%s\n' "$VERSION" > "$META_DIR/version"
+printf '%s\n' "$TAG" > "$META_DIR/release-tag"
+ok "Hoho Rejoiner $VERSION installed at $APP_BIN."
+info "Your existing configuration and account data were left untouched."
+
+if [[ ! -f "$CONFIG_FILE" ]]; then
+    printf '\n'
+    if [[ -t 0 ]]; then
+        "$APP_BIN" setup || warn "Setup was not completed. Run: rejoiner setup"
+    else
+        info "First-time setup: rejoiner setup"
+    fi
+fi
+
+printf '\nCommands:\n'
+printf '  rejoiner             Open the main menu\n'
+printf '  rejoiner start       Start monitoring\n'
+printf '  rejoiner status      Show status\n'
+printf '  rejoiner doctor      Check the installation\n'
+\\r'}"
+    value="${value%[[ "$SCHEMA_VERSION" == "1" ]] || fail "Stable manifest has an unsupported or invalid schema version."
+[[ "$CHANNEL" == "stable" ]] || fail "Stable manifest has an invalid release channel."
+[[ "$ENABLED" == "true" || "$ENABLED" == "false" ]] || fail "Stable manifest is malformed."
+[[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([+-][A-Za-z0-9.-]+)?$ ]] || fail "Stable manifest contains an invalid version."
+[[ "$TAG" == "v$VERSION" ]] || fail "Stable manifest tag must match its version (v$VERSION)."
+[[ "$ENABLED" == "true" ]] || fail "The stable release channel is currently disabled. Installation is paused by the maintainer."
+
+ASSET="rejoiner-android-$ABI"
+RELEASE_URL="https://github.com/$REPO/releases/download/$TAG"
+info "Device ABI: $ABI"
+info "Stable release: $VERSION ($TAG)"
+info "Downloading the prebuilt Android binary; no Rust toolchain is required..."
+curl --fail --silent --show-error --location "$RELEASE_URL/$ASSET" -o "$STAGE/$ASSET" ||
+    fail "The release does not contain $ASSET. Ask the maintainer to publish this architecture."
+curl --fail --silent --show-error --location "$RELEASE_URL/SHA256SUMS.txt" -o "$STAGE/SHA256SUMS" ||
+    fail "The release is missing SHA256SUMS."
+
+EXPECTED_HASH="$(awk -v name="$ASSET" '$2 == name {print $1}' "$STAGE/SHA256SUMS")"
+[[ "$EXPECTED_HASH" =~ ^[a-fA-F0-9]{64}$ ]] || fail "SHA256SUMS has no valid entry for $ASSET."
+printf '%s  %s\n' "$EXPECTED_HASH" "$STAGE/$ASSET" | sha256sum -c - >/dev/null ||
+    fail "The downloaded binary failed SHA-256 verification."
+
+chmod 700 "$STAGE/$ASSET"
+BUILT_VERSION="$("$STAGE/$ASSET" --version 2>/dev/null | awk '{print $NF}')"
+[[ "$BUILT_VERSION" == "$VERSION" ]] || fail "Binary version mismatch: expected $VERSION, got $BUILT_VERSION."
+
+mkdir -p "$PREFIX/bin" "$META_DIR"
+install -m 755 "$STAGE/$ASSET" "$NEW_BIN"
+if [[ -e "$APP_BIN" ]]; then
+    mv "$APP_BIN" "$BACKUP_BIN"
+fi
+INSTALL_ATTEMPTED=1
+mv "$NEW_BIN" "$APP_BIN" || fail "Could not install the new binary."
+if ! "$APP_BIN" --version >/dev/null 2>&1; then
+    fail "Installed binary failed its startup check; the previous version will be restored."
+fi
+INSTALL_COMMITTED=1
+printf '%s\n' "$VERSION" > "$META_DIR/version"
+printf '%s\n' "$TAG" > "$META_DIR/release-tag"
+ok "Hoho Rejoiner $VERSION installed at $APP_BIN."
+info "Your existing configuration and account data were left untouched."
+
+if [[ ! -f "$CONFIG_FILE" ]]; then
+    printf '\n'
+    if [[ -t 0 ]]; then
+        "$APP_BIN" setup || warn "Setup was not completed. Run: rejoiner setup"
+    else
+        info "First-time setup: rejoiner setup"
+    fi
+fi
+
+printf '\nCommands:\n'
+printf '  rejoiner             Open the main menu\n'
+printf '  rejoiner start       Start monitoring\n'
+printf '  rejoiner status      Show status\n'
+printf '  rejoiner doctor      Check the installation\n'
+\\r'}"
+    extra="${extra%[[ "$SCHEMA_VERSION" == "1" ]] || fail "Stable manifest has an unsupported or invalid schema version."
+[[ "$CHANNEL" == "stable" ]] || fail "Stable manifest has an invalid release channel."
+[[ "$ENABLED" == "true" || "$ENABLED" == "false" ]] || fail "Stable manifest is malformed."
+[[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([+-][A-Za-z0-9.-]+)?$ ]] || fail "Stable manifest contains an invalid version."
+[[ "$TAG" == "v$VERSION" ]] || fail "Stable manifest tag must match its version (v$VERSION)."
+[[ "$ENABLED" == "true" ]] || fail "The stable release channel is currently disabled. Installation is paused by the maintainer."
+
+ASSET="rejoiner-android-$ABI"
+RELEASE_URL="https://github.com/$REPO/releases/download/$TAG"
+info "Device ABI: $ABI"
+info "Stable release: $VERSION ($TAG)"
+info "Downloading the prebuilt Android binary; no Rust toolchain is required..."
+curl --fail --silent --show-error --location "$RELEASE_URL/$ASSET" -o "$STAGE/$ASSET" ||
+    fail "The release does not contain $ASSET. Ask the maintainer to publish this architecture."
+curl --fail --silent --show-error --location "$RELEASE_URL/SHA256SUMS.txt" -o "$STAGE/SHA256SUMS" ||
+    fail "The release is missing SHA256SUMS."
+
+EXPECTED_HASH="$(awk -v name="$ASSET" '$2 == name {print $1}' "$STAGE/SHA256SUMS")"
+[[ "$EXPECTED_HASH" =~ ^[a-fA-F0-9]{64}$ ]] || fail "SHA256SUMS has no valid entry for $ASSET."
+printf '%s  %s\n' "$EXPECTED_HASH" "$STAGE/$ASSET" | sha256sum -c - >/dev/null ||
+    fail "The downloaded binary failed SHA-256 verification."
+
+chmod 700 "$STAGE/$ASSET"
+BUILT_VERSION="$("$STAGE/$ASSET" --version 2>/dev/null | awk '{print $NF}')"
+[[ "$BUILT_VERSION" == "$VERSION" ]] || fail "Binary version mismatch: expected $VERSION, got $BUILT_VERSION."
+
+mkdir -p "$PREFIX/bin" "$META_DIR"
+install -m 755 "$STAGE/$ASSET" "$NEW_BIN"
+if [[ -e "$APP_BIN" ]]; then
+    mv "$APP_BIN" "$BACKUP_BIN"
+fi
+INSTALL_ATTEMPTED=1
+mv "$NEW_BIN" "$APP_BIN" || fail "Could not install the new binary."
+if ! "$APP_BIN" --version >/dev/null 2>&1; then
+    fail "Installed binary failed its startup check; the previous version will be restored."
+fi
+INSTALL_COMMITTED=1
+printf '%s\n' "$VERSION" > "$META_DIR/version"
+printf '%s\n' "$TAG" > "$META_DIR/release-tag"
+ok "Hoho Rejoiner $VERSION installed at $APP_BIN."
+info "Your existing configuration and account data were left untouched."
+
+if [[ ! -f "$CONFIG_FILE" ]]; then
+    printf '\n'
+    if [[ -t 0 ]]; then
+        "$APP_BIN" setup || warn "Setup was not completed. Run: rejoiner setup"
+    else
+        info "First-time setup: rejoiner setup"
+    fi
+fi
+
+printf '\nCommands:\n'
+printf '  rejoiner             Open the main menu\n'
+printf '  rejoiner start       Start monitoring\n'
+printf '  rejoiner status      Show status\n'
+printf '  rejoiner doctor      Check the installation\n'
+\\r'}"
+    [[ -z "$key" || "$key" == \\#* ]] && continue
+    [[ -z "$extra" ]] || fail "Stable manifest contains an invalid key/value line."
+    case "$key" in
+        schema_version)
+            [[ "$SEEN_SCHEMA" == "0" ]] || fail "Stable manifest repeats schema_version."
+            SCHEMA_VERSION="$value"
+            SEEN_SCHEMA=1
+            ;;
+        enabled)
+            [[ "$SEEN_ENABLED" == "0" ]] || fail "Stable manifest repeats enabled."
+            ENABLED="$value"
+            SEEN_ENABLED=1
+            ;;
+        channel)
+            [[ "$SEEN_CHANNEL" == "0" ]] || fail "Stable manifest repeats channel."
+            CHANNEL="$value"
+            SEEN_CHANNEL=1
+            ;;
+        version)
+            [[ "$SEEN_VERSION" == "0" ]] || fail "Stable manifest repeats version."
+            VERSION="$value"
+            SEEN_VERSION=1
+            ;;
+        tag)
+            [[ "$SEEN_TAG" == "0" ]] || fail "Stable manifest repeats tag."
+            TAG="$value"
+            SEEN_TAG=1
+            ;;
+        *)
+            fail "Stable manifest contains an unsupported field: $key."
+            ;;
+    esac
+done < "$STAGE/stable.env"
+
+[[ "$SEEN_SCHEMA$SEEN_ENABLED$SEEN_CHANNEL$SEEN_VERSION$SEEN_TAG" == "11111" ]] ||
+    fail "Stable manifest is missing one or more required fields."
 [[ "$SCHEMA_VERSION" == "1" ]] || fail "Stable manifest has an unsupported or invalid schema version."
 [[ "$CHANNEL" == "stable" ]] || fail "Stable manifest has an invalid release channel."
 [[ "$ENABLED" == "true" || "$ENABLED" == "false" ]] || fail "Stable manifest is malformed."
