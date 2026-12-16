@@ -15,6 +15,7 @@ The Rust CLI follows Semantic Versioning. The 0.x series is under active develop
 - Added a foreground-package preflight to the manual login-status command and fail-closed UIAutomator capture: the hierarchy is captured only when the configured Roblox package is positively confirmed as foreground.
 - Fixed the foreground parser for MuMu Android 15 multi-display output by preferring the top-display focused root task and focused-window evidence over stale launcher activity records; added regression tests.
 - Live MuMu Android 15 validation confirmed the Roblox foreground probe and six-node UI hierarchy. UIAutomator exited 139 but produced valid XML for both Roblox and Settings; file-based validation correctly accepts this. The classifier conservatively returned `Unknown` because no strong state markers were exposed.
+- Added a regression test for the sanitized generic Roblox alert hierarchy so it remains `Unknown` rather than being misclassified as login, challenge, or authenticated state.
 - Added a read-only ADB foreground-package probe using top-resumed activity with older activity/window fallbacks; manual login inspection skips UIAutomator when another foreground package is reliably identified.
 - Added support for public Place IDs/game URLs, private/share links, and private-server access-code profiles.
 - Added validation, legacy configuration import, private-value handling, and platform-aware storage paths.
@@ -60,7 +61,7 @@ The Rust CLI follows Semantic Versioning. The 0.x series is under active develop
 - Redacted private-server URLs, access codes, and Job IDs from the profile picker, `target list`, and `config show` output; added a regression test for destination-summary redaction.
 
 ### Verification
-- Latest local Windows verification after the multi-display foreground parser correction: `cargo fmt --check`, `cargo check --locked`, `cargo test --locked` (82 passed), `cargo clippy --locked -- -D warnings`, and `git diff --check` passed. Both installer shell scripts also passed syntax validation in the preceding installer verification. The controlled MuMu test was then cleaned up: VM 0 and VM 1 are stopped; ADB retains an `offline` transport row for the stopped VM.
+- Latest local Windows verification after the multi-display foreground parser correction and generic-alert regression test: `cargo fmt --check`, `cargo check --locked`, `cargo test --locked` (83 passed), `cargo clippy --locked -- -D warnings`, and `git diff --check` passed. Both installer shell scripts also passed syntax validation in the preceding installer verification. The controlled MuMu test was then cleaned up: VM 0 and VM 1 are stopped; ADB retains an `offline` transport row for the stopped VM.
 - The Termux installer manifest parser and disabled-channel guard were reviewed against the current `enabled: false` manifest; no live release download or installation was attempted.
 - The monitor snapshot test verifies immediate writes on visible status changes and a five-second heartbeat when unchanged.
 - Previous live command smoke test on MuMu VM 0 returned `Unknown` for the observed screen and VM 0 was stopped afterward; both VMs were confirmed stopped. This did not validate a known Roblox login screen.
