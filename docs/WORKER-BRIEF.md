@@ -1,10 +1,10 @@
 # Engineering worker brief
 
-**Audience:** coding agents and maintainers  
-**Repository:** https://github.com/no-peace/hoho-hub-rejoiner  
-**Planner:** [PLAN.md](PLAN.md)  
-**Product overview:** [README.md](../README.md)  
-**Architecture:** [ARCHITECTURE.md](ARCHITECTURE.md)  
+**Audience:** coding agents and maintainers
+**Repository:** https://github.com/no-peace/hoho-hub-rejoiner
+**Planner:** [PLAN.md](PLAN.md)
+**Product overview:** [README.md](../README.md)
+**Architecture:** [ARCHITECTURE.md](ARCHITECTURE.md)
 **Documentation map:** [docs/README.md](README.md)
 
 ## Read these first
