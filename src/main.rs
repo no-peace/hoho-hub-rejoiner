@@ -376,7 +376,9 @@ fn show_status(paths: &AppPaths, json: bool) -> Result<()> {
 }
 
 fn test_target(paths: &AppPaths, query: &str) -> Result<()> {
-    let config = AppConfig::load(&paths.config_file)?;
+    let mut config = AppConfig::load(&paths.config_file)?;
+    #[cfg(windows)]
+    assign_default_mumu_instances(paths, &mut config)?;
     let target_index = find_target_index(&config, query)?;
     let target = &config.targets[target_index];
     if !target.enabled {
@@ -396,6 +398,57 @@ fn test_target(paths: &AppPaths, query: &str) -> Result<()> {
     ));
     Ok(())
 }
+#[cfg(windows)]
+fn assign_default_mumu_instances(paths: &AppPaths, config: &mut AppConfig) -> Result<()> {
+    use std::collections::HashSet;
+
+    let needs_assignment = config.targets.iter().any(|target| {
+        target.enabled && target.mumu_vm_index.is_none() && target.adb_serial.is_none()
+    });
+    if !needs_assignment {
+        return Ok(());
+    }
+
+    // MuMu reports the live inventory sorted by VM index. Reserve every
+    // explicitly assigned VM first, then allocate the lowest unclaimed VM
+    // to each unassigned enabled account in configuration order.
+    let instances = mumu::instances()?;
+    let mut assigned: HashSet<u32> = config
+        .targets
+        .iter()
+        .filter_map(|target| target.mumu_vm_index)
+        .collect();
+    let mut changed = false;
+
+    for target in config.targets.iter_mut().filter(|target| {
+        target.enabled && target.mumu_vm_index.is_none() && target.adb_serial.is_none()
+    }) {
+        let Some(instance) = instances
+            .iter()
+            .find(|instance| !assigned.contains(&instance.vm_index))
+        else {
+            break;
+        };
+
+        target.mumu_vm_index = Some(instance.vm_index);
+        target.mumu_auto_start = true;
+        assigned.insert(instance.vm_index);
+        changed = true;
+        ui::info(&format!(
+            "Default assignment: account '{}' → MuMu VM {} ({}).",
+            target.name, instance.vm_index, instance.name
+        ));
+    }
+
+    if changed {
+        config.validate()?;
+        config.save(&paths.config_file)?;
+        ui::success("Default MuMu assignments saved to the account configuration.");
+    }
+
+    Ok(())
+}
+
 fn build_backend(target: &crate::config::TargetConfig) -> Result<Box<dyn DeviceBackend>> {
     #[cfg(windows)]
     {
@@ -767,6 +820,8 @@ fn show_config(paths: &AppPaths) -> Result<()> {
 fn start_monitor(paths: &AppPaths, requested_target: Option<&str>, all: bool) -> Result<()> {
     let mut config = AppConfig::load(&paths.config_file)?;
     config.validate()?;
+    #[cfg(windows)]
+    assign_default_mumu_instances(paths, &mut config)?;
     let selected = if let Some(query) = requested_target {
         let target = &config.targets[find_target_index(&config, query)?];
         if !target.enabled {
