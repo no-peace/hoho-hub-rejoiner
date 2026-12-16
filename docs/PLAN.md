@@ -76,7 +76,7 @@
 
 ## Verification record at this snapshot
 
-The latest recorded local Windows code verification remains the credential-vault implementation check (55 tests passed). The 2026-12-17 documentation/source review did not run Cargo or device tests; documentation-only commits must not be described as a new code verification. The previously recorded local Windows check passed:
+The latest recorded local Windows code verification remains the credential-vault implementation check (55 tests passed). On 2026-12-17, `cargo run --locked -- mumu list` and `cargo run --locked -- adb list` also compiled the current checkout and executed successfully; both MuMu VMs were stopped and ADB had no connected devices. This is a command/build smoke check, not the full Cargo test/lint suite or a live device test. Documentation edits themselves do not constitute new code verification. The previously recorded local Windows check passed:
 - `cargo fmt --check`
 - `cargo check --locked`
 - `cargo test --locked` — 55 passed, 0 failed
