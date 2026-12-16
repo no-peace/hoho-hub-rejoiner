@@ -84,53 +84,61 @@ pub fn classify(xml: &str) -> Result<LoginState> {
     let mut edit_text_count = 0usize;
     let mut progress_indicator = false;
 
+    macro_rules! collect_node {
+        ($element:expr) => {{
+            nodes += 1;
+            if nodes > MAX_NODES {
+                bail!("UI hierarchy contains too many elements.");
+            }
+            let mut signal = NodeSignals::default();
+            for attribute in $element.attributes().with_checks(true) {
+                let attribute = attribute
+                    .map_err(|_| anyhow::anyhow!("Invalid UI hierarchy attribute."))?;
+                let value = attribute
+                    .decode_and_unescape_value(reader.decoder())
+                    .map_err(|_| anyhow::anyhow!("Invalid UI hierarchy attribute encoding."))?;
+                signal.add(attribute.key.as_ref(), &value);
+            }
+            package_seen |= signal.package_is_roblox;
+            password_field |= signal.password;
+            edit_text_count += usize::from(
+                signal.class.ends_with("EditText") || signal.class.contains(".EditText"),
+            );
+            progress_indicator |= signal.class.contains("ProgressBar")
+                || signal.class.contains("ProgressIndicator");
+            if !signal.text.is_empty() {
+                all_text.push(' ');
+                all_text.push_str(&signal.text);
+            }
+            if !signal.resource_id.is_empty() {
+                all_ids.push(' ');
+                all_ids.push_str(&signal.resource_id);
+            }
+            if !signal.class.is_empty() {
+                all_classes.push(' ');
+                all_classes.push_str(&signal.class);
+            }
+        }};
+    }
+
     loop {
         match reader.read_event() {
-            Ok(Event::Start(element)) | Ok(Event::Empty(element)) => {
-                let is_empty = matches!(reader.buffer_position(), _); // Event is handled below by depth-safe end tracking.
-                let _ = is_empty;
-                depth = depth.saturating_add(1);
+            Ok(Event::Start(element)) => {
+                depth += 1;
                 if depth > MAX_DEPTH {
                     bail!("UI hierarchy exceeds the safe nesting limit.");
                 }
-                nodes += 1;
-                if nodes > MAX_NODES {
-                    bail!("UI hierarchy contains too many elements.");
-                }
-
-                let mut signal = NodeSignals::default();
-                for attribute in element.attributes().with_checks(true) {
-                    let attribute = attribute.map_err(|_| anyhow::anyhow!("Invalid UI hierarchy attribute."))?;
-                    let value = attribute
-                        .decode_and_unescape_value(reader.decoder())
-                        .map_err(|_| anyhow::anyhow!("Invalid UI hierarchy attribute encoding."))?;
-                    signal.add(attribute.key.as_ref(), &value);
-                }
-                package_seen |= signal.package_is_roblox;
-                password_field |= signal.password;
-                edit_text_count += usize::from(signal.class.ends_with("EditText") || signal.class.contains(".EditText"));
-                progress_indicator |= signal.class.contains("ProgressBar") || signal.class.contains("ProgressIndicator");
-                if !signal.text.is_empty() {
-                    all_text.push(' ');
-                    all_text.push_str(&signal.text);
-                }
-                if !signal.resource_id.is_empty() {
-                    all_ids.push(' ');
-                    all_ids.push_str(&signal.resource_id);
-                }
-                if !signal.class.is_empty() {
-                    all_classes.push(' ');
-                    all_classes.push_str(&signal.class);
-                }
-
-                // Empty elements do not emit a matching End event. quick-xml's
-                // Event value is moved by the match, so identify the lexical
-                // empty-element form from the reader's current event buffer.
-                // This branch is replaced below by explicit Start/Empty arms.
+                collect_node!(element);
             }
+            Ok(Event::Empty(element)) => collect_node!(element),
             Ok(Event::End(_)) => depth = depth.saturating_sub(1),
             Ok(Event::Eof) => break,
-            Ok(Event::Decl(_) | Event::Comment(_) | Event::Text(_) | Event::CData(_) | Event::PI(_) | Event::DocType(_)) => {}
+            Ok(Event::Decl(_)
+            | Event::Comment(_)
+            | Event::Text(_)
+            | Event::CData(_)
+            | Event::PI(_)
+            | Event::DocType(_)) => {}
             Err(_) => bail!("UI hierarchy XML could not be parsed safely."),
         }
     }
