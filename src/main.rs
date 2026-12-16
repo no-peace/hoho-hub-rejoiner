@@ -556,11 +556,13 @@ fn manage_credentials(paths: &AppPaths, command: CredentialCommands) -> Result<(
                 anyhow::bail!("No username received; credential setup cancelled.");
             }
             let username = username.trim().to_owned();
-            let mut password = rpassword::prompt_password("Roblox password (input hidden): ")?;
+            let password = zeroize::Zeroizing::new(
+                rpassword::prompt_password("Roblox password (input hidden): ")?
+            );
             if password.is_empty() {
                 anyhow::bail!("Password cannot be empty.");
             }
-            credentials::set(&account_name, &username, &mut password)?;
+            credentials::set(&account_name, &username, password)?;
             ui::success(&format!(
                 "Credentials saved in Windows Credential Manager for '{account_name}'."
             ));
