@@ -325,7 +325,10 @@ mod adb_inventory_tests {
         assert_eq!(instances.len(), 2);
         assert_eq!(instances[0].vm_index, 0);
         assert_eq!(instances[0].name, "Main");
-        assert_eq!(instances[0].adb_endpoint().as_deref(), Some("127.0.0.1:16384"));
+        assert_eq!(
+            instances[0].adb_endpoint().as_deref(),
+            Some("127.0.0.1:16384")
+        );
         assert_eq!(instances[1].vm_index, 1);
         assert_eq!(instances[1].name, "Alt");
         assert_eq!(instances[1].adb_endpoint(), None);
