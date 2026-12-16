@@ -1,10 +1,16 @@
 # Audit index
 
-The repository's source audits and platform research are retained in [the audit archive](audit/README.md).
+The repository's dated source audits and technical research are retained in the [audit archive](audit/README.md). These reports preserve what was observed at the time; they are not automatically current implementation documentation.
 
-Current implementation status is tracked in:
-- [Engineering plan](PLAN.md)
-- [Rust product and engineering specification](RUST-TERMUX-REWRITE.md)
-- [Runtime modes and platform support](MODES.md)
+For current behavior, start with the [documentation index](README.md), especially:
 
-The archived reports describe the source state at the time each review was performed. They are historical records, not a description of current runtime behavior. No CI or GitHub Actions should be run.
+- [Architecture](ARCHITECTURE.md)
+- [Runtime modes](MODES.md)
+- [Storage locations](STORAGE.md)
+- [Security boundaries](SECURITY.md)
+- [Engineering roadmap](PLAN.md)
+- [Device testing record](DEVICE-TESTING-AND-MUMU-ADB.md)
+
+The source code and tests are authoritative for implemented behavior. Device-testing records are authoritative only for the specific environments and actions they document. Never infer a successful runtime result from a source audit alone.
+
+No CI or GitHub Actions should be run for this project.
