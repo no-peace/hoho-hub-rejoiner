@@ -549,4 +549,3 @@ mod adb_inventory_tests {
         assert!(super::parse_instances(r#"{"message":"not an inventory"}"#).is_err());
     }
 }
-
