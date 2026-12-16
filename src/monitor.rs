@@ -87,7 +87,6 @@ pub fn run(
     // The control server acquires the single-instance lock before monitoring.
     // A selected launch is queued for the monitor loop instead of performing
     // device I/O here, so a temporary startup disconnect cannot abort monitoring.
-    let loading_timeout_seconds = config.global.loading_timeout_seconds;
     let mut targets: Vec<Runtime> = config
         .targets
         .into_iter()
