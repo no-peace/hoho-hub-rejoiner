@@ -5,7 +5,8 @@
 //! logs, or diagnostic reports.
 
 use anyhow::{bail, Context, Result};
-use std::{ffi::c_void, ptr};
+use std::{ffi::c_void, fmt, ptr};
+use zeroize::{Zeroize, Zeroizing};
 
 const CRED_TYPE_GENERIC: u32 = 1;
 const CRED_PERSIST_LOCAL_MACHINE: u32 = 2;
