@@ -100,7 +100,29 @@ pub fn running_packages(packages: &[String]) -> Result<std::collections::HashSet
             }
         }
     }
+    let has_unobserved_package = packages
+        .iter()
+        .any(|package| valid_package(package) && !running.contains(package));
+    if has_unobserved_package && cross_process_visibility_restricted() {
+        bail!(
+            "Android cross-process visibility appears restricted (/proc/1/status is unreadable).              Roblox absence cannot be verified safely; run rejoiner doctor for details."
+        );
+    }
     Ok(running)
+}
+
+/// A conservative signal that this app can inspect its own proc entry but not
+/// PID 1. This is a hint of cross-process visibility restrictions, not proof
+/// that every Android process is hidden or visible.
+pub fn cross_process_visibility_restricted() -> bool {
+    process_visibility_is_limited(
+        std::fs::read("/proc/self/status").is_ok(),
+        std::fs::read("/proc/1/status").is_ok(),
+    )
+}
+
+fn process_visibility_is_limited(self_status_readable: bool, init_status_readable: bool) -> bool {
+    self_status_readable && !init_status_readable
 }
 
 fn package_not_found_response(response: &str, exit_code: Option<i32>) -> bool {
@@ -208,6 +230,13 @@ mod tests {
             "roblox://experiences/start?placeId=123&accessCode=a%20b%26c"
         );
     }
+    #[test]
+    fn proc_visibility_probe_requires_self_access_and_detects_hidden_init() {
+        assert!(process_visibility_is_limited(true, false));
+        assert!(!process_visibility_is_limited(true, true));
+        assert!(!process_visibility_is_limited(false, false));
+    }
+
     #[test]
     fn package_not_found_is_distinguished_from_package_manager_errors() {
         assert!(package_not_found_response(
