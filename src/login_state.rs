@@ -34,44 +34,59 @@ impl LoginState {
 }
 
 #[derive(Default)]
-struct NodeSignals {
-    package_is_roblox: bool,
+struct UiNode {
+    parent: Option<usize>,
     package_present: bool,
+    package_is_roblox: bool,
     text: Zeroizing<String>,
+    content_desc: Zeroizing<String>,
     resource_id: Zeroizing<String>,
     class: Zeroizing<String>,
     password: bool,
+    clickable: bool,
 }
 
-impl NodeSignals {
+impl UiNode {
     fn add(&mut self, key: &[u8], value: &str) {
         match key {
             b"package" => {
                 self.package_present = true;
                 self.package_is_roblox = value == "com.roblox.client";
             }
-            b"text" | b"content-desc" => {
-                if !self.text.is_empty() {
-                    self.text.push(' ');
-                }
-                self.text.push_str(value);
-            }
-            b"resource-id" => {
-                self.resource_id.push(' ');
-                self.resource_id.push_str(value);
-            }
-            b"class" => {
-                self.class.push(' ');
-                self.class.push_str(value);
-            }
+            b"text" => self.text.push_str(&value.to_ascii_lowercase()),
+            b"content-desc" => self.content_desc.push_str(&value.to_ascii_lowercase()),
+            b"resource-id" => self.resource_id.push_str(&value.to_ascii_lowercase()),
+            b"class" => self.class.push_str(&value.to_ascii_lowercase()),
             b"password" => self.password |= value.eq_ignore_ascii_case("true"),
+            b"clickable" => self.clickable |= value.eq_ignore_ascii_case("true"),
             _ => {}
         }
     }
+
+    fn has_label(&self, markers: &[&str]) -> bool {
+        contains_any(&self.text, markers) || contains_any(&self.content_desc, markers)
+    }
+
+    fn is_button(&self) -> bool {
+        self.clickable || self.class.contains("button")
+    }
+
+    fn is_edit_text(&self) -> bool {
+        self.class.ends_with("edittext") || self.class.contains(".edittext")
+    }
+
+    fn has_password_evidence(&self) -> bool {
+        self.password || self.resource_id.contains("password")
+    }
 }
 
-/// Classify only strong, package-scoped UI evidence. Conflicting or incomplete
-/// evidence deliberately returns Unknown. This is not proof of a server session.
+fn contains_any(value: &str, markers: &[&str]) -> bool {
+    markers.iter().any(|marker| value.contains(marker))
+}
+
+/// Classify strong, package-scoped UI evidence while retaining node boundaries.
+/// Conflicting or incomplete evidence deliberately returns Unknown. This is
+/// not proof of a live Roblox server session.
 pub fn classify(xml: &str) -> Result<LoginState> {
     if xml.is_empty() || xml.len() > MAX_XML_BYTES {
         bail!("UI hierarchy is empty or exceeds the safe size limit.");
@@ -80,53 +95,35 @@ pub fn classify(xml: &str) -> Result<LoginState> {
     let mut reader = Reader::from_str(xml);
     reader.config_mut().trim_text(true);
     let mut depth = 0usize;
-    let mut nodes = 0usize;
-    let mut package_seen = false;
+    let mut stack: Vec<usize> = Vec::new();
+    let mut nodes: Vec<UiNode> = Vec::new();
     let mut package_checked = false;
-    let mut all_text = Zeroizing::new(String::new());
-    let mut all_ids = Zeroizing::new(String::new());
-    let mut all_classes = Zeroizing::new(String::new());
-    let mut password_field = false;
-    let mut edit_text_count = 0usize;
-    let mut progress_indicator = false;
+    let mut package_is_roblox = false;
 
     macro_rules! collect_node {
-        ($element:expr) => {{
-            nodes += 1;
-            if nodes > MAX_NODES {
+        ($element:expr, $parent:expr) => {{
+            if nodes.len() >= MAX_NODES {
                 bail!("UI hierarchy contains too many elements.");
             }
-            let mut signal = NodeSignals::default();
+            let mut node = UiNode {
+                parent: $parent,
+                ..UiNode::default()
+            };
             for attribute in $element.attributes().with_checks(true) {
                 let attribute =
                     attribute.map_err(|_| anyhow::anyhow!("Invalid UI hierarchy attribute."))?;
                 let value = attribute
                     .decode_and_unescape_value(reader.decoder())
                     .map_err(|_| anyhow::anyhow!("Invalid UI hierarchy attribute encoding."))?;
-                signal.add(attribute.key.as_ref(), &value);
+                let value = Zeroizing::new(value.into_owned());
+                node.add(attribute.key.as_ref(), &value);
             }
-            if !package_checked && signal.package_present {
-                package_seen = signal.package_is_roblox;
+            if !package_checked && node.package_present {
+                package_is_roblox = node.package_is_roblox;
                 package_checked = true;
             }
-            password_field |= signal.password;
-            edit_text_count += usize::from(
-                signal.class.ends_with("EditText") || signal.class.contains(".EditText"),
-            );
-            progress_indicator |=
-                signal.class.contains("ProgressBar") || signal.class.contains("ProgressIndicator");
-            if !signal.text.is_empty() {
-                all_text.push(' ');
-                all_text.push_str(&signal.text);
-            }
-            if !signal.resource_id.is_empty() {
-                all_ids.push(' ');
-                all_ids.push_str(&signal.resource_id);
-            }
-            if !signal.class.is_empty() {
-                all_classes.push(' ');
-                all_classes.push_str(&signal.class);
-            }
+            nodes.push(node);
+            nodes.len() - 1
         }};
     }
 
@@ -137,10 +134,16 @@ pub fn classify(xml: &str) -> Result<LoginState> {
                 if depth > MAX_DEPTH {
                     bail!("UI hierarchy exceeds the safe nesting limit.");
                 }
-                collect_node!(element);
+                let index = collect_node!(element, stack.last().copied());
+                stack.push(index);
             }
-            Ok(Event::Empty(element)) => collect_node!(element),
-            Ok(Event::End(_)) => depth = depth.saturating_sub(1),
+            Ok(Event::Empty(element)) => {
+                collect_node!(element, stack.last().copied());
+            }
+            Ok(Event::End(_)) => {
+                depth = depth.saturating_sub(1);
+                stack.pop();
+            }
             Ok(Event::Eof) => break,
             Ok(
                 Event::Decl(_)
@@ -155,15 +158,20 @@ pub fn classify(xml: &str) -> Result<LoginState> {
         }
     }
 
-    if !package_seen {
+    if !package_checked || !package_is_roblox {
         return Ok(LoginState::Unknown);
     }
 
-    let text = Zeroizing::new(all_text.to_ascii_lowercase());
-    let ids = Zeroizing::new(all_ids.to_ascii_lowercase());
-    let classes = Zeroizing::new(all_classes.to_ascii_lowercase());
-
-    let challenge = [
+    let challenge_markers = [
+        "captcha",
+        "verification",
+        "two_step",
+        "two-step",
+        "twofactor",
+        "security_code",
+        "authenticator",
+    ];
+    let challenge_phrases = [
         "captcha",
         "two-step verification",
         "two step verification",
@@ -172,49 +180,81 @@ pub fn classify(xml: &str) -> Result<LoginState> {
         "security code",
         "verify it's you",
         "verify your identity",
-    ]
-    .iter()
-    .any(|phrase| text.contains(phrase) || ids.contains(phrase));
+    ];
+    let challenge = nodes.iter().enumerate().any(|(index, node)| {
+        if contains_any(&node.resource_id, &challenge_markers) {
+            return true;
+        }
+        if !node.has_label(&challenge_phrases) {
+            return false;
+        }
+        let is_challenge_surface =
+            node.class.contains("webview") || node.class.contains("textview");
+        let has_related_control = nodes.iter().any(|candidate| {
+            candidate.parent == node.parent
+                && (candidate.is_edit_text() || candidate.is_button())
+        });
+        is_challenge_surface && (has_related_control || index == 0)
+    });
     if challenge {
         return Ok(LoginState::ChallengeRequired);
     }
 
-    let network_error = [
+    let network_phrases = [
         "network error",
         "connection error",
         "check your internet",
         "no internet connection",
         "unable to connect",
         "connection timed out",
-    ]
-    .iter()
-    .any(|phrase| text.contains(phrase));
+    ];
+    let network_error = nodes.iter().any(|node| {
+        contains_any(&node.resource_id, &["network_error", "connection_error"])
+            || (node.class.contains("textview") || node.class.contains("webview"))
+                && node.has_label(&network_phrases)
+    });
     if network_error {
         return Ok(LoginState::NetworkError);
     }
 
-    let sign_in = ["sign in", "log in", "login"]
+    let sign_in_markers = ["sign in", "log in", "login"];
+    let sign_in_ids = ["login", "sign_in", "signin"];
+    let sign_in_control = nodes.iter().any(|node| {
+        node.is_button()
+            && (node.has_label(&sign_in_markers)
+                || contains_any(&node.resource_id, &sign_in_ids))
+    });
+    let password_control = nodes
         .iter()
-        .any(|phrase| text.contains(phrase) || ids.contains(phrase));
-    let sign_out = ["sign out", "log out", "logout"]
-        .iter()
-        .any(|phrase| text.contains(phrase) || ids.contains(phrase));
-    let has_password_control = password_field
-        || (classes.contains("edittext")
-            && (ids.contains("password") || text.contains("password")));
-    if sign_in && has_password_control && edit_text_count >= 2 {
+        .any(|node| node.is_edit_text() && node.has_password_evidence());
+    let edit_text_count = nodes.iter().filter(|node| node.is_edit_text()).count();
+    if sign_in_control && password_control && edit_text_count >= 2 {
         return Ok(LoginState::LoggedOut);
     }
 
-    let authenticated_navigation = ["friends", "avatar", "robux"]
-        .iter()
-        .filter(|marker| text.contains(**marker) || ids.contains(**marker))
-        .count();
-    if sign_out && authenticated_navigation >= 1 {
+    let sign_out_markers = ["sign out", "log out", "logout"];
+    let sign_out_ids = ["logout", "sign_out", "signout"];
+    let sign_out_control = nodes.iter().any(|node| {
+        node.is_button()
+            && (node.has_label(&sign_out_markers)
+                || contains_any(&node.resource_id, &sign_out_ids))
+    });
+    let authenticated_navigation = nodes.iter().any(|node| {
+        node.has_label(&["friends", "avatar", "robux"])
+            || contains_any(
+                &node.resource_id,
+                &["friends", "avatar", "robux", "navigation"],
+            )
+    });
+    if sign_out_control && authenticated_navigation {
         return Ok(LoginState::LikelyLoggedIn);
     }
 
-    if progress_indicator || text.contains("loading") {
+    if nodes.iter().any(|node| {
+        node.class.contains("progressbar")
+            || node.class.contains("progressindicator")
+            || node.has_label(&["loading"])
+    }) {
         return Ok(LoginState::Loading);
     }
 
@@ -234,9 +274,17 @@ mod tests {
     #[test]
     fn detects_explicit_login_form_only_with_password_and_two_fields() {
         let xml = hierarchy(
-            r#"<node class="android.widget.EditText" text="Username"/><node class="android.widget.EditText" password="true"/><node class="android.widget.Button" text="Log In"/>"#,
+            r#"<node class="android.widget.EditText" text="Username"/><node class="android.widget.EditText" password="true"/><node class="android.widget.Button" text="Log In" clickable="true"/>"#,
         );
         assert_eq!(classify(&xml).unwrap(), LoginState::LoggedOut);
+    }
+
+    #[test]
+    fn ignores_login_words_outside_a_login_control() {
+        let xml = hierarchy(
+            r#"<node class="android.widget.TextView" text="My login guide"/><node class="android.widget.EditText" password="true"/><node class="android.widget.EditText" text="Bio"/>"#,
+        );
+        assert_eq!(classify(&xml).unwrap(), LoginState::Unknown);
     }
 
     #[test]
@@ -248,7 +296,15 @@ mod tests {
     }
 
     #[test]
-    fn detects_network_error_only_from_specific_phrases() {
+    fn detects_challenge_from_locale_independent_resource_id() {
+        let xml = hierarchy(
+            r#"<node class="android.webkit.WebView" resource-id="com.roblox.client:id/captcha_container"/>"#,
+        );
+        assert_eq!(classify(&xml).unwrap(), LoginState::ChallengeRequired);
+    }
+
+    #[test]
+    fn detects_network_error_only_from_specific_node_evidence() {
         let xml = hierarchy(
             r#"<node class="android.widget.TextView" text="Check your internet connection"/>"#,
         );
@@ -256,9 +312,9 @@ mod tests {
     }
 
     #[test]
-    fn likely_logged_in_requires_sign_out_and_authenticated_navigation() {
+    fn likely_logged_in_requires_sign_out_control_and_authenticated_navigation() {
         let xml = hierarchy(
-            r#"<node class="android.widget.TextView" text="Friends"/><node class="android.widget.Button" text="Log Out"/>"#,
+            r#"<node class="android.widget.TextView" text="Friends"/><node class="android.widget.Button" text="Log Out" clickable="true"/>"#,
         );
         assert_eq!(classify(&xml).unwrap(), LoginState::LikelyLoggedIn);
     }
