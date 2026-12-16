@@ -47,7 +47,7 @@ The Rust CLI follows Semantic Versioning. The 0.x series is under active develop
 - Redacted private-server URLs, access codes, and Job IDs from the profile picker, `target list`, and `config show` output; added a regression test for destination-summary redaction.
 
 ### Verification
-- Latest local Windows verification after the monitor snapshot-cadence change: `cargo fmt --check`, `cargo check --locked`, `cargo test --locked` (65 passed), `cargo clippy --locked -- -D warnings`, `bash -n install.sh`, `bash -n uninstall.sh`, and `git diff --check` passed.
+- Latest local Windows verification after the monitor snapshot-cadence change: `cargo fmt --check`, `cargo check --locked`, `cargo test --locked` (66 passed), `cargo clippy --locked -- -D warnings`, `bash -n install.sh`, `bash -n uninstall.sh`, and `git diff --check` passed.
 - The Termux installer manifest parser and disabled-channel guard were reviewed against the current `enabled: false` manifest; no live release download or installation was attempted.
 - The monitor snapshot test verifies immediate writes on visible status changes and a five-second heartbeat when unchanged.
 - Previous live command smoke test on MuMu VM 0 returned `Unknown` for the observed screen and VM 0 was stopped afterward; both VMs were confirmed stopped. This did not validate a known Roblox login screen.
