@@ -31,12 +31,16 @@ macro_rules! wait_for_operation {
                 .Status()
                 .with_context(|| format!("Could not read Windows OCR {} status", $label))?
             {
-                AsyncStatus::Completed => break operation
-                    .GetResults()
-                    .with_context(|| format!("Windows OCR {} failed", $label))?,
-                AsyncStatus::Error | AsyncStatus::Canceled => break operation
-                    .GetResults()
-                    .with_context(|| format!("Windows OCR {} failed", $label))?,
+                AsyncStatus::Completed => {
+                    break operation
+                        .GetResults()
+                        .with_context(|| format!("Windows OCR {} failed", $label))?
+                }
+                AsyncStatus::Error | AsyncStatus::Canceled => {
+                    break operation
+                        .GetResults()
+                        .with_context(|| format!("Windows OCR {} failed", $label))?
+                }
                 _ => {
                     if Instant::now() >= deadline {
                         let _ = operation.Cancel();
@@ -75,3 +79,5 @@ pub fn recognize_png(path: &Path) -> Result<Zeroizing<String>> {
 
     Ok(Zeroizing::new(text))
 }
+
+[executed on device: LAPTOP-IMF92QBC (efda119c-91a6-4721-8982-4dac3bec9988)]
