@@ -57,17 +57,17 @@ impl Drop for CredentialGuard {
 }
 
 fn target_name(account: &str) -> Result<Vec<u16>> {
-    let account = account.trim();
-    if account.is_empty()
-        || account.len() > 80
-        || account.chars().any(char::is_control)
-        || account != account.trim()
+    let trimmed = account.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > 80
+        || trimmed.chars().any(char::is_control)
+        || trimmed != account
     {
         bail!(
             "Account name must contain 1-80 printable characters without surrounding whitespace."
         );
     }
-    Ok(format!("HohoRejoiner/Roblox/{account}")
+    Ok(format!("HohoRejoiner/Roblox/{trimmed}")
         .encode_utf16()
         .chain(std::iter::once(0))
         .collect())
