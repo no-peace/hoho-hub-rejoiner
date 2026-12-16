@@ -549,3 +549,5 @@ mod adb_inventory_tests {
         assert!(super::parse_instances(r#"{"message":"not an inventory"}"#).is_err());
     }
 }
+
+[executed on device: LAPTOP-IMF92QBC (efda119c-91a6-4721-8982-4dac3bec9988)]
