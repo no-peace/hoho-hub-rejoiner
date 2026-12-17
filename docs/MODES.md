@@ -26,7 +26,7 @@ A source build or unit test is not the same as device verification. The device-t
 - Uses an authenticated local control channel for monitor coordination and stop requests.
 - Uses repeated absence checks, launch verification, cooldowns, exponential backoff, and bounded retries.
 
-The monitor cannot identify a disconnect overlay while the Roblox process remains present.
+The Termux monitor cannot identify a disconnect/kick/ban overlay while the Roblox process remains present. Windows + MuMu has a separate visual error-screen inspection path.
 
 ## Windows / MuMu controller
 
