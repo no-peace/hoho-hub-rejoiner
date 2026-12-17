@@ -427,10 +427,7 @@ pub fn run(
                             &format!("{}\n{detail}", runtime.target.name),
                             &format!("kick-force-stop-failed:{}", runtime.target.name),
                         );
-                        let _ = append_event(
-                            paths,
-                            &format!("{}: {detail}", runtime.target.name),
-                        );
+                        let _ = append_event(paths, &format!("{}: {detail}", runtime.target.name));
                         continue;
                     }
                     match runtime.backend.launch(&runtime.target) {
