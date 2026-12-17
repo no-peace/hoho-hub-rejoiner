@@ -445,14 +445,6 @@ pub fn classify_ocr(text: &str) -> LoginState {
     // Require more than one independent HUD/gameplay indicator. A single
     // generic word such as "level" or "players" can appear on Roblox Home,
     // game cards, or overlays and is not enough to infer an active experience.
-    let gameplay_marker_count = gameplay_markers
-        .iter()
-        .filter(|marker| {
-            normalized
-                .split(|character: char| !character.is_ascii_alphanumeric())
-                .any(|word| word == **marker)
-        })
-        .count();
     let generic_words = [
         "roblox",
         "menu",
@@ -508,12 +500,31 @@ pub fn classify_ocr(text: &str) -> LoginState {
         "previous",
         "finished",
     ];
-    let content_words = normalized
-        .split(|character: char| !character.is_ascii_alphanumeric())
-        .filter(|word| word.len() >= 4 && !generic_words.contains(word))
-        .collect::<std::collections::HashSet<_>>();
+    // Only two distinct gameplay markers and five distinct content words are
+    // needed. Track those small bounded sets directly instead of allocating a
+    // HashSet for every 15-second monitor probe.
+    let mut first_gameplay_marker: Option<&str> = None;
+    let mut has_second_gameplay_marker = false;
+    let mut content_words: Vec<&str> = Vec::with_capacity(5);
+    for word in normalized.split(|character: char| !character.is_ascii_alphanumeric()) {
+        if gameplay_markers.contains(&word) {
+            match first_gameplay_marker {
+                None => first_gameplay_marker = Some(word),
+                Some(first) if first != word => has_second_gameplay_marker = true,
+                Some(_) => {}
+            }
+        }
 
-    if gameplay_marker_count >= 2 && content_words.len() >= 5 {
+        if word.len() >= 4 && !generic_words.contains(&word) && !content_words.contains(&word) {
+            content_words.push(word);
+        }
+
+        if has_second_gameplay_marker && content_words.len() >= 5 {
+            break;
+        }
+    }
+
+    if has_second_gameplay_marker && content_words.len() >= 5 {
         LoginState::ExperienceActive
     } else {
         LoginState::Unknown
