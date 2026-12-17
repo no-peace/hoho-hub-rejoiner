@@ -62,25 +62,28 @@ After the restart safety fix:
 - Working tree was clean and synchronized with `origin/main`.
 - No CI or GitHub Actions were run.
 
-## Follow-up verification — UI capture hardening
+## Follow-up verification — UI capture hardening and second-experience probe
 
 Date: 2026-12-17  
-Commit: `da973f2`
+Commits: `da973f2`, `1198b71`
 
-The UIAutomator fallback previously ignored the capture command's timeout and exit status before attempting to read its output. It now rejects timed-out and unsuccessful captures before reading the hierarchy. Regression tests cover both rejection paths and the successful path.
+The UIAutomator fallback now rejects timed-out captures but does not reject a completed dump solely because the `uiautomator` process exits non-zero. This distinction is required by observed MuMu Android 15 behavior: UIAutomator can write a valid hierarchy and then exit with code 139. The monitor trusts the bounded file-size/read checks and XML validation instead of the process exit status. Regression tests cover timeout rejection and acceptance of a completed capture for subsequent validation.
 
 Verification on the Windows x64 host:
 - `cargo test --locked -- --test-threads=1`: 111 passed, 0 failed.
 - `cargo fmt --check`: passed.
 - `cargo clippy --locked -- -D warnings`: passed.
-- `cargo build --release --locked`: passed.
-- `scripts/build-release.ps1 -WindowsOnly -OutputDirectory dist\release`: passed.
-- Production artifact size: 8,537,577 bytes.
-- Production artifact SHA-256: `3c9c5867814a8e460c9866228d9debda46ae900e33226a5c89287b82159e8bc5`.
+- Windows release build via `scripts/build-release.ps1 -WindowsOnly -OutputDirectory dist\release`: passed.
+- Production artifact size: 8,537,756 bytes.
+- Production artifact SHA-256: `d5a3eb318838e46f34fe52e92492a69fc7440e8514d05f0495609f671f31233d`.
 - `SHA256SUMS.txt` matches the executable hash.
-- Production binary `--version`, `--help`, `doctor`, `config validate`, `status --json`, `adb list`, `mumu list`, and `mumu endpoints` completed successfully. Doctor correctly reported that no ADB device was currently ready; neither MuMu instance was started.
-- Both MuMu VM0 and VM1 were observed stopped. Neither was started or stopped during this follow-up.
-- Working tree clean and synchronized with `origin/main`.
+- Production binary `--version`, `--help`, `doctor`, `config validate`, `status --json`, `adb list`, `mumu list`, and `mumu endpoints` completed successfully. Doctor correctly reported that no ADB device was ready before VM0 was started.
 - No CI or GitHub Actions were run.
 
-This follow-up is a Windows CLI/build verification. It does not add a second Roblox experience to runtime coverage; the existing Blox Fruits-only limitation remains.
+### Exploratory second-experience validation
+
+Used the public Roblox experience Natural Disaster Survival (Place ID `189707`) as a non-Blox-Fruits target. VM0 was started; VM1 was not touched. The public game URL opened Roblox's experience details page, and the Roblox app became the foreground package with its primary process running. The page visibly showed the game's title, creator, and Play control.
+
+The app's UIAutomator hierarchy exposed only the Roblox SurfaceView, and `rejoiner login status` correctly returned `Unknown (no reliable experience indicator)`. The Play control was not successfully activated, so this test does **not** establish that the experience server was joined or that gameplay-state detection works in Natural Disaster Survival. It does establish that the detector did not mistake a game-details page for an active experience.
+
+At the end of this test VM0 remained running and VM1 remained stopped. No VM was shut down. Temporary screenshot files were removed. The second-experience runtime test remains incomplete; the prior Blox Fruits runtime test is still the only confirmed end-to-end automatic rejoin cycle.
