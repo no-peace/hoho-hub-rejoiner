@@ -317,7 +317,7 @@ impl AdbBackend {
                 &["shell", "uiautomator", "dump", "--compressed", &remote_path],
                 UI_DUMP_TIMEOUT,
             )?;
-            validate_ui_dump_completion(dump.timed_out, dump.success())?;
+            validate_ui_dump_completion(dump.timed_out)?;
 
             let size = self.shell(&["wc", "-c", &remote_path])?;
             if !size.success() {
@@ -487,13 +487,13 @@ impl DeviceBackend for AdbBackend {
     }
 }
 
-fn validate_ui_dump_completion(timed_out: bool, succeeded: bool) -> Result<()> {
+fn validate_ui_dump_completion(timed_out: bool) -> Result<()> {
     if timed_out {
         bail!("Android UI hierarchy capture timed out.");
     }
-    if !succeeded {
-        bail!("Android could not capture the UI hierarchy.");
-    }
+    // Some Android 15 builds return a non-zero uiautomator exit status after
+    // successfully writing a readable hierarchy. Trust bounded file validation
+    // and parsing below rather than the process exit status.
     Ok(())
 }
 
@@ -775,14 +775,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn rejects_timed_out_or_failed_ui_hierarchy_capture() {
-        assert!(validate_ui_dump_completion(true, true).is_err());
-        assert!(validate_ui_dump_completion(false, false).is_err());
+    fn rejects_timed_out_ui_hierarchy_capture() {
+        assert!(validate_ui_dump_completion(true).is_err());
     }
 
     #[test]
-    fn accepts_successful_ui_hierarchy_capture() {
-        assert!(validate_ui_dump_completion(false, true).is_ok());
+    fn permits_completed_capture_to_be_validated_even_if_uiautomator_exits_nonzero() {
+        assert!(validate_ui_dump_completion(false).is_ok());
     }
 
     #[test]
