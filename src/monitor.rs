@@ -376,7 +376,9 @@ pub fn run(
                     let reason = runtime.terminal_failure_reason.clone();
                     let stop_result = match runtime.target.mumu_vm_index {
                         Some(vm_index) => crate::mumu::stop(vm_index),
-                        None => anyhow::bail!("This profile has no assigned MuMu VM to stop."),
+                        None => Err(anyhow::anyhow!(
+                            "This profile has no assigned MuMu VM to stop."
+                        )),
                     };
                     match stop_result {
                         Ok(()) => {
@@ -464,6 +466,9 @@ pub fn run(
                             );
                         }
                     }
+                    // Do not run the process-absence recovery path in the same
+                    // iteration as a kick-triggered launch request.
+                    continue;
                 }
             }
             let recovering_from_device_error = runtime.state.state == "device unavailable";
