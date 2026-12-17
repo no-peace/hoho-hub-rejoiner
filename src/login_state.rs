@@ -224,8 +224,7 @@ pub fn classify(xml: &str) -> Result<LoginState> {
             .parent
             .map(|parent| &nodes[parent].children)
             .unwrap_or(&root_siblings);
-        let has_related_control =
-            summary.edit_text_count > 0 || summary.has_button;
+        let has_related_control = summary.edit_text_count > 0 || summary.has_button;
         is_challenge_surface && (has_related_control || index == 0)
     });
     if challenge {
