@@ -310,6 +310,8 @@ pub(super) fn manage_login_status(paths: &AppPaths, command: LoginCommands) -> R
                     login_state::LoginState::ExperienceDisconnected => {
                         "Disconnected (explicit Roblox disconnect UI)"
                     }
+                    login_state::LoginState::ExperienceKicked => "Kicked from this experience",
+                    login_state::LoginState::ExperienceBanned => "Banned from this experience",
                     login_state::LoginState::ExperienceActive => {
                         "Likely inside experience (visual text evidence)"
                     }

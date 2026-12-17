@@ -20,6 +20,8 @@ After session-recovery backoff and device-loss probe invalidation:
 
 ## Product scope and constraints
 
+**Recovery-first direction update (2026-12-17):** Windows + MuMu is the first release priority. Rejoiner must recover Roblox process crashes and explicit disconnects, distinguish kicks from bans, stop only the affected MuMu VM on a confirmed ban or repeated kicks, and notify. A successful launch request is the recovery action; positive gameplay-HUD classification and server-join verification are not release requirements. Do not describe an accepted launch as proof of server connectivity. See [Windows + MuMu recovery-first release plan](WINDOWS-MUMU-RECOVERY-RELEASE-PLAN.md) for the new release tracks and acceptance tests.
+
 - Support any Roblox experience; do not hard-code one game.
 - Android/Termux is the established local runtime.
 - Windows is the host controller for MuMu instances and explicit ADB devices.
@@ -27,7 +29,7 @@ After session-recovery backoff and device-loss probe invalidation:
 - No CI, GitHub Actions, or required PR workflow.
 - No anti-AFK, macros, synthetic taps/movement, or gameplay input.
 - No credential harvesting, cookie extraction, session injection, CAPTCHA bypass, or automated 2FA.
-- Process presence is not session health; launch acceptance is not join success.
+- Do not require positive session-health or server-join verification to complete a recovery action. Launch acceptance is not proof of a server join.
 
 ## Implemented baseline
 

@@ -10,7 +10,6 @@ use std::{
 use zeroize::Zeroizing;
 
 const ADB_TIMEOUT: Duration = Duration::from_secs(8);
-const ROOT_TIMEOUT: Duration = Duration::from_secs(5);
 const UI_DUMP_TIMEOUT: Duration = Duration::from_secs(20);
 const MAX_UI_DUMP_BYTES: usize = 1_048_576;
 const MAX_SCREENSHOT_BYTES: u64 = 8 * 1024 * 1024;
@@ -186,22 +185,6 @@ impl AdbBackend {
             );
         }
         Ok(output.stdout.trim() == "1")
-    }
-
-    fn root_available(&self) -> bool {
-        // Root requests are bounded and never block normal non-root recovery.
-        let root = self.run(&["root"], ROOT_TIMEOUT);
-        if !matches!(root, Ok(ref output) if output.success()) {
-            return false;
-        }
-        matches!(
-            self.shell(&["id"]),
-            Ok(output)
-                if output.success()
-                    && output.stdout.split_whitespace().any(|part| {
-                        part == "uid=0(root)" || part.starts_with("uid=0(")
-                    })
-        )
     }
 
     pub fn list_devices() -> Result<Vec<AdbDevice>> {
@@ -477,9 +460,8 @@ impl DeviceBackend for AdbBackend {
         if !platform::valid_package(package) {
             bail!("Invalid Android package identifier");
         }
-        if !self.root_available() {
-            return Ok(false);
-        }
+        // ADB's shell UID is allowed to issue am force-stop for apps.
+        // This is a host-authorized ADB operation and does not require su/root.
         let output = self.shell(&["am", "force-stop", package])?;
         if output.timed_out || !output.status.success() {
             bail!("Android force-stop failed on the selected ADB device.");

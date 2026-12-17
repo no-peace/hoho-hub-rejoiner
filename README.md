@@ -43,9 +43,9 @@ The project does not use CI/GitHub Actions. Verification is performed locally an
 
 The Windows/MuMu Rust monitor combines primary Roblox process checks with periodic visual session inspection. It captures the Android display actually hosting Roblox, runs Windows-native OCR, and uses UIAutomator as a fallback. Visual checks run asynchronously every 15 seconds so they do not block the fast process poll.
 
-The monitor can recognize explicit Roblox disconnect/network-error UI and likely active gameplay text. It requires two consecutive disconnect observations before requesting a rejoin. Loading, Roblox Home, backgrounding, Unknown, stale observations, and ADB/device errors do not trigger session recovery. After a rejoin request, it waits for fresh screen evidence.
+The Windows monitor is being changed to focus on **failure detection**, not proving that a player joined a particular server. It checks the Roblox process for crashes and periodically inspects Roblox UI for explicit disconnect, kick, and ban screens. Disconnect/network errors require two consecutive observations before rejoin. Error 267/600 and explicit experience-ban text are classified as bans; Error 268 and explicit kick text are classified separately. The current branch stops only the assigned MuMu VM on an explicit ban or after three distinct kick events within ten minutes, then sends a notification. Loading, Home, Unknown, stale observations, and ADB/device errors do not trigger VM shutdown.
 
-**Visual evidence is not authoritative server health.** A likely-active label means the screen contains generic gameplay indicators; it does not independently prove that Roblox's game server still considers the player connected. Detection has been live-tested on MuMu Android 15 with Blox Fruits, but other games and emulator versions still need validation. The APK's separate best-effort AccessibilityService is not used by the Rust monitor and has no state bridge into it.
+A launch request accepted by Android is treated as a completed recovery action; Rejoiner does not need a positive gameplay-HUD signal to declare the recovery request complete. It does not claim that a server join was independently verified. The disconnect path has been live-tested on MuMu Android 15 with Blox Fruits. Kick/ban shutdown behavior is covered by classifier and local code tests but still needs controlled live validation. The APK's separate best-effort AccessibilityService is not used by the Rust monitor and has no state bridge into it.
 
 ## Install
 
@@ -148,6 +148,7 @@ Start at the [documentation index](docs/README.md).
 - [Runtime modes](docs/MODES.md), [MuMu controller](docs/MUMU-WINDOWS-CONTROLLER.md), and [troubleshooting](docs/TROUBLESHOOTING.md).
 - [Development](docs/DEVELOPMENT.md), [versioning](docs/VERSIONING.md), [releasing](docs/RELEASING.md), and [roadmap](docs/PLAN.md).
 - [Device testing record](docs/DEVICE-TESTING-AND-MUMU-ADB.md) and [historical audit archive](docs/audit/README.md).
+- [Windows + MuMu recovery-first release plan](docs/WINDOWS-MUMU-RECOVERY-RELEASE-PLAN.md) — kick/ban policy, VM-scoped shutdown, sign-in automation, and the three release tracks.
 
 ## Build and verify locally
 

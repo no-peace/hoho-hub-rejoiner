@@ -26,7 +26,7 @@ A source build or unit test is not the same as device verification. The device-t
 - Uses an authenticated local control channel for monitor coordination and stop requests.
 - Uses repeated absence checks, launch verification, cooldowns, exponential backoff, and bounded retries.
 
-The monitor cannot identify a disconnect overlay while the Roblox process remains present.
+The Termux monitor cannot identify a disconnect/kick/ban overlay while the Roblox process remains present. Windows + MuMu has a separate visual error-screen inspection path.
 
 ## Windows / MuMu controller
 
@@ -41,6 +41,11 @@ Windows is a host-side controller. It does not use Termux paths or execute Andro
 - Each account runtime has an independent backend and monitor state.
 - Windows has an authenticated local control channel for single-instance coordination and stop requests.
 - Stopping the monitor does not automatically shut down MuMu.
+- Visual error-screen checks run asynchronously every 15 seconds; the monitor does not require a positive active-gameplay classification to complete a rejoin action.
+- Two consecutive disconnect/network-error observations trigger a rejoin request.
+- Error 267/600 or explicit experience-ban text triggers shutdown of only the assigned MuMu VM and a notification.
+- Error 268 or explicit kick text triggers an ADB shell `am force-stop` of Roblox followed by a relaunch request (no Android root required for host ADB). Three distinct kick events within ten minutes stop only the assigned VM and notify.
+- Unknown UI, loading, Home, ADB loss, and stale observations never trigger a ban shutdown.
 
 For a generic ADB device, an explicit serial can be assigned to a profile. Use the MuMu assignment path for MuMu instances so the controller can resolve the current endpoint after restarts.
 
@@ -62,7 +67,7 @@ rejoiner stop
 
 ## Credential storage and login behavior
 
-Windows-only `rejoiner credentials set/status/remove` commands store optional credentials in Windows Credential Manager. Retrieval is not yet integrated into the login flow. Rejoiner does not automatically sign into Roblox, type passwords, bypass CAPTCHA, automate 2FA, extract cookies, or inject session tokens. The user must sign in through Roblox's normal UI or official Quick Login.
+Windows-only `rejoiner credentials set/status/remove` commands store optional credentials in Windows Credential Manager. Retrieval is implemented as a storage API but is not yet connected to Roblox sign-in automation. The Windows release plan is to support opt-in normal sign-in only after positively identifying the Roblox foreground package and supported login form. CAPTCHA, 2FA, passkeys, and device approval remain manual; Rejoiner must pause and notify rather than bypass them. Cookie extraction and session-token injection are prohibited.
 
 ## Android APK
 
@@ -78,9 +83,9 @@ Keep these states distinct:
 4. Roblox package installed.
 5. Roblox process observed.
 6. Android accepted a launch request.
-7. Roblox joined the intended server.
+7. Explicit Roblox failure UI observed (disconnect, kick, ban, login/challenge).
 
-The CLI can observe the first six only to the extent exposed by the platform/backend. It does not positively verify item 7. Never report a successful server join based only on process presence.
+The recovery workflow does not need to positively verify that Roblox joined the intended server. It reports that Android accepted a launch request, then monitors the process and supported failure screens. Do not label launch acceptance as independently verified server connectivity.
 
 ## Background operation
 
