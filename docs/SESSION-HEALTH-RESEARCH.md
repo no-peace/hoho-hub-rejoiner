@@ -232,3 +232,49 @@ The same emulator session's Reconnect action returned to Blox Fruits loading and
 Roblox's current official error-code index does not list code 278. The implementation therefore keys off the observed explicit message phrase rather than treating the numeric code as authoritative. References: [Roblox Error Codes](https://en.help.roblox.com/hc/en-us/articles/36639955031060-Roblox-Error-Codes); [Roblox Wiki error reference](https://roblox.fandom.com/wiki/Error). The latter is community-maintained and is contextual research, not an official Roblox specification.
 
 This remains one observed idle-disconnect screen on MuMu Android 15. The classifier change has synthetic regression coverage; the idle-timeout message has not yet been reproduced in a second Roblox experience or on physical Android hardware. VM0 remains running, VM1 was not touched, and the temporary screenshots used in this test were deleted.
+
+
+## Roblox mobile-control detector: platform variability research — 2026-12-17
+
+Official Roblox documentation confirms that default mobile controls are not a universal property of an active experience:
+
+- `DevTouchMovementMode` supports `UserChoice`, `DynamicThumbstick`, `Thumbstick`, `ClickToMove`, and `Scriptable`. `ClickToMove` uses tap-to-move with a jump button; `DynamicThumbstick` places a virtual thumbstick where the player first touches the lower screen and uses a separate jump button. `Scriptable` allows the experience to define its own controls.
+- Experiences can disable the default touch controls through `GuiService.TouchControlsEnabled = false`.
+- Roblox's mobile-input guidance explicitly calls out device orientation and cross-platform input differences.
+- Roblox announced updated default thumbstick and jump-button positions and sizes on April 30, 2026.
+
+Primary references:
+- [Roblox Creator Hub: DevTouchMovementMode](https://create.roblox.com/docs/reference/engine/enums/DevTouchMovementMode)
+- [Roblox Creator Hub: Disable Default UI](https://create.roblox.com/docs/players/disable-ui)
+- [Roblox Creator Hub: Mobile input](https://create.roblox.com/docs/input/mobile)
+- [Roblox announcement: Character Controller Library update](https://devforum.roblox.com/t/full-release-the-future-of-character-movement-character-controller-library/4565267)
+
+### Detector implications
+
+The paired thumbstick/jump detector can only be an optional positive hint when both controls are visibly present. It must not:
+- treat missing controls as evidence of Home, loading, or disconnect;
+- assume fixed pixel coordinates, dimensions, or one control scheme;
+- require the default Roblox controls for an experience to be considered active;
+- infer server connectivity or a healthy session from a static screenshot;
+- trigger recovery by itself.
+
+The observed Hough-circle false positive on Roblox Home remains disqualifying for a circle-only detector. The earlier one-template correlation experiment is also insufficient: it used one game, one emulator, and a small set of screenshots, and a dimmed leave-confirmation overlay retained substantial similarity.
+
+A future prototype should be a multi-signal *candidate hint*, not a binary state classifier. It should first normalize image coordinates to display dimensions and inspect several scale ranges. Candidate evidence could combine control-shape geometry, local contrast/edge structure, expected relative regions, and temporal persistence across independent captures. Each feature must be tested against negative UI states. Template correlation alone is not robust to restyling, transparent controls, scaling, brightness, or overlays.
+
+### Required validation matrix before implementation
+
+Collect a labeled, sanitized image set on at least two Roblox experiences and more than one display size/orientation. Include:
+1. Roblox Home and experience details.
+2. Experience loading and teleport transitions.
+3. Lobby and active gameplay.
+4. In-game menu, chat, inventory, and leave-confirmation overlays.
+5. Explicit disconnect and reconnect dialogs.
+6. Screens with controls hidden, custom controls, click-to-move, or no visible default controls.
+7. Dimmed/brightened images and UI elements partially occluded by overlays.
+
+For every sample, record only state label, display dimensions/orientation, experience identifier if public, and detector feature scores. Do not commit account identifiers, raw OCR text, or private screenshots. Split evaluation by experience/device rather than randomly splitting near-identical screenshots. Report false-positive and false-negative counts per state, and choose thresholds on held-out samples.
+
+### Current decision
+
+No production visual-control detector is justified yet. The official platform variability makes a universal control-presence detector impossible by design, while the current sample set is too small to calibrate a supplementary positive hint safely. Continue gathering independent fixtures and improve the test harness first. Until then, retain the existing OCR classifier and fail-closed `Unknown` behavior. The monitor's two-observation disconnect requirement remains unchanged.
