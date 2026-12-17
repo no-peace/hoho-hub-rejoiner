@@ -243,7 +243,6 @@ pub fn run(
                             match observation {
                                 crate::login_state::LoginState::ExperienceActive => {
                                     runtime.session_disconnect_checks = 0;
-                                    runtime.session_recovery_until = None;
                                 }
                                 crate::login_state::LoginState::ExperienceDisconnected
                                 | crate::login_state::LoginState::NetworkError => {
@@ -323,6 +322,7 @@ pub fn run(
                 {
                     runtime.state.consecutive_failures = 0;
                     runtime.state.last_error.clear();
+                    runtime.session_recovery_until = None;
                 }
                 #[cfg(not(windows))]
                 if healthy_session_stable(running_since, now) {
@@ -394,8 +394,10 @@ pub fn run(
                                 Ok(()) => {
                                     runtime.session_disconnect_checks = 0;
                                     runtime.session_recovery_until = Some(
-                                        now + Duration::from_secs(
-                                            config.global.loading_timeout_seconds,
+                                        session_recovery_deadline(
+                                            now,
+                                            &config.global,
+                                            runtime.state.consecutive_failures,
                                         ),
                                     );
                                     runtime.last_session_probe = Some(now);
@@ -766,6 +768,12 @@ fn retry_delay(config: &GlobalConfig, failures: u32) -> Duration {
     )
 }
 
+#[cfg(windows)]
+fn session_recovery_deadline(now: Instant, config: &GlobalConfig, failures: u32) -> Instant {
+    let loading_grace = Duration::from_secs(config.loading_timeout_seconds);
+    now + loading_grace.saturating_add(retry_delay(config, failures))
+}
+
 const MIN_HEALTHY_SESSION: Duration = Duration::from_secs(25);
 
 fn healthy_session_stable(running_since: Instant, now: Instant) -> bool {
@@ -998,6 +1006,31 @@ mod tests {
         assert!(!super::session_disconnect_confirmed(0));
         assert!(!super::session_disconnect_confirmed(1));
         assert!(super::session_disconnect_confirmed(2));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn accepted_session_rejoin_waits_for_loading_grace_then_exponential_backoff() {
+        let config = GlobalConfig {
+            loading_timeout_seconds: 90,
+            recovery_cooldown_seconds: 12,
+            backoff_multiplier: 2.0,
+            max_backoff_seconds: 25,
+            ..GlobalConfig::default()
+        };
+        let now = Instant::now();
+        assert_eq!(
+            super::session_recovery_deadline(now, &config, 1) - now,
+            Duration::from_secs(102)
+        );
+        assert_eq!(
+            super::session_recovery_deadline(now, &config, 2) - now,
+            Duration::from_secs(114)
+        );
+        assert_eq!(
+            super::session_recovery_deadline(now, &config, 3) - now,
+            Duration::from_secs(115)
+        );
     }
 
     #[cfg(windows)]
