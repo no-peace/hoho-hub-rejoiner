@@ -134,11 +134,4 @@ A future UI-observation feature must not read credential screens, scrape account
 
 ## Implementation update — 2026-12-17
 
-The Windows credential-storage groundwork now exists in `src/credentials.rs`:
-
-- `credentials set/status/remove` operate on the current Windows user's Credential Manager.
-- Password retrieval is represented by a redacted `SecretString` backed by `zeroize::Zeroizing<String>`.
-- Credential retrieval is not called by the monitor and does not sign into Roblox.
-- No login-state classifier has been implemented yet. The next step is a separate, fail-closed state observer; it must not inspect or retain unrelated account information from the UI hierarchy.
-
-See [ADR-0001](decisions/0001-windows-credential-storage.md) for the rationale and [Security](SECURITY.md) for memory-handling limitations.
+The former Windows username/password storage implementation has been removed. Rejoiner does not collect or persist Roblox login credentials. Roblox sign-in remains manual; the Windows login-status command is read-only. See [Security](SECURITY.md) for the current authentication boundary.
