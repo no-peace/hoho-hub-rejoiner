@@ -29,20 +29,26 @@ class RejoinAccessibilityService : AccessibilityService() {
         private const val NOTIF_ID = 4201
         private const val CHANNEL_ID = "rejoiner_monitor"
 
-        private val BAD_TEXT = listOf(
-            "disconnected",
-            "connection lost",
-            "lost connection",
-            "error 277",
-            "error 279",
-            "error 268",
+        private val DISCONNECT_PHRASES = listOf(
+            "disconnected from this experience",
+            "disconnected from the game",
+            "lost connection to the game server",
+            "lost connection to game server",
+            "disconnected for being idle",
+            "you were kicked from this experience",
+            "you have been kicked from this experience",
+            "unexpected client behavior",
             "roblox has stopped",
-            "left the game",
-            "kicked from",
+            "check your internet connection",
+            "no internet connection",
             "network error",
             "unable to connect",
-            "failed to connect"
+            "failed to connect",
         )
+
+        private val DISCONNECT_CODE_PATTERN = Regex("""\berror(?:\s+code)?\s*:?\s*(277|279)\b""")
+        private val IDLE_CODE_PATTERN = Regex("""\berror(?:\s+code)?\s*:?\s*278\b""")
+        private val KICK_CODE_PATTERN = Regex("""\berror(?:\s+code)?\s*:?\s*268\b""")
 
         private val CLICK_LABELS = listOf(
             "reconnect",
@@ -51,6 +57,31 @@ class RejoinAccessibilityService : AccessibilityService() {
         )
 
         @Volatile var instance: RejoinAccessibilityService? = null
+
+        private fun isBadScreen(screenText: String): Boolean {
+            if (DISCONNECT_PHRASES.any { screenText.contains(it) }) return true
+            if (DISCONNECT_CODE_PATTERN.containsMatchIn(screenText) &&
+                (screenText.contains("connection") || screenText.contains("disconnect") || screenText.contains("reconnect"))
+            ) {
+                return true
+            }
+            if (IDLE_CODE_PATTERN.containsMatchIn(screenText) &&
+                (screenText.contains("idle") || screenText.contains("disconnected"))
+            ) {
+                return true
+            }
+            return KICK_CODE_PATTERN.containsMatchIn(screenText) &&
+                (screenText.contains("kicked") || screenText.contains("unexpected client behavior"))
+        }
+
+        private fun safeRecycle(node: AccessibilityNodeInfo?) {
+            if (node == null || Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) return
+            try {
+                @Suppress("DEPRECATION")
+                node.recycle()
+            } catch (_: Exception) {
+            }
+        }
     }
 
     private var lastScanMs = 0L
@@ -99,19 +130,20 @@ class RejoinAccessibilityService : AccessibilityService() {
             return
         }
         val snapshot = try {
+            @Suppress("DEPRECATION")
             AccessibilityNodeInfo.obtain(activeRoot)
         } catch (e: Exception) {
             Log.d(TAG, "Could not snapshot active accessibility tree", e)
             null
         } finally {
-            try { activeRoot.recycle() } catch (_: Exception) { }
+            safeRecycle(activeRoot)
         } ?: return
 
         scanInProgress = true
         serviceScope.launch(Dispatchers.Default) {
             try {
                 val screenText = collectText(snapshot).lowercase()
-                val looksBad = BAD_TEXT.any { screenText.contains(it) }
+                val looksBad = isBadScreen(screenText)
                 val shouldRecover = withContext(Dispatchers.Main.immediate) {
                     if (!looksBad) {
                         consecutiveBad = 0
@@ -158,7 +190,7 @@ class RejoinAccessibilityService : AccessibilityService() {
             } catch (e: Exception) {
                 Log.w(TAG, "Accessibility recovery task failed", e)
             } finally {
-                try { snapshot.recycle() } catch (_: Exception) { }
+                safeRecycle(snapshot)
                 withContext(Dispatchers.Main.immediate) {
                     scanInProgress = false
                     recoveryInProgress = false
@@ -191,7 +223,7 @@ class RejoinAccessibilityService : AccessibilityService() {
                 } catch (e: Exception) {
                     Log.d(TAG, "Accessibility node changed during text scan", e)
                 } finally {
-                    try { child.recycle() } catch (_: Exception) { }
+                    safeRecycle(child)
                 }
             }
         } catch (e: Exception) {
@@ -207,20 +239,28 @@ class RejoinAccessibilityService : AccessibilityService() {
             val variants = listOf(label, label.replaceFirstChar { it.uppercase() }, label.uppercase())
             for (v in variants) {
                 val nodes = root.findAccessibilityNodeInfosByText(v) ?: continue
-                for (n in nodes.take(50)) {
-                    val clicked = try {
-                        tryClickChain(n)
-                    } catch (e: Exception) {
-                        Log.d(TAG, "Accessibility search result became stale", e)
-                        false
-                    } finally {
-                        try { n.recycle() } catch (_: Exception) { }
+                var clickedMatch = false
+                try {
+                    for (i in 0 until nodes.size.coerceAtMost(50)) {
+                        val n = nodes[i] ?: continue
+                        val clicked = try {
+                            tryClickChain(n)
+                        } catch (e: Exception) {
+                            Log.d(TAG, "Accessibility search result became stale", e)
+                            false
+                        }
+                        if (clicked) {
+                            Log.i(TAG, "Clicked node with label: $v")
+                            clickedMatch = true
+                            break
+                        }
                     }
-                    if (clicked) {
-                        Log.i(TAG, "Clicked node with label: $v")
-                        return true
+                } finally {
+                    for (n in nodes) {
+                        safeRecycle(n)
                     }
                 }
+                if (clickedMatch) return true
             }
         }
         // Fallback: walk tree for clickable nodes whose text matches ignore-case
@@ -237,14 +277,14 @@ class RejoinAccessibilityService : AccessibilityService() {
                     target.performAction(AccessibilityNodeInfo.ACTION_CLICK)
                 ) return true
                 val parent = target.parent
-                ownedParent?.recycle()
+                safeRecycle(ownedParent)
                 ownedParent = parent
                 target = parent
                 hops++
             }
             return false
         } finally {
-            try { ownedParent?.recycle() } catch (_: Exception) { }
+            safeRecycle(ownedParent)
         }
     }
 
@@ -272,7 +312,7 @@ class RejoinAccessibilityService : AccessibilityService() {
                     Log.d(TAG, "Accessibility tree changed during click scan", e)
                     false
                 } finally {
-                    try { child.recycle() } catch (_: Exception) { }
+                    safeRecycle(child)
                 }
                 if (clicked) return true
             }

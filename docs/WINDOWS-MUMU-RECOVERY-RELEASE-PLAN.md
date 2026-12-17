@@ -15,11 +15,11 @@ A successful Android launch request is sufficient to finish a recovery action. R
 | Observed condition | Required action |
 |---|---|
 | Roblox process crashes or disappears unexpectedly | Relaunch the configured experience after bounded absence checks |
-| Explicit network / experience disconnect screen | Relaunch the configured experience |
+| Explicit network / experience disconnect screen | Force-stop Roblox via host ADB and relaunch the configured experience |
 | Explicit experience kick | Record a kick and apply a bounded retry policy |
 | Repeated kicks in one recovery session | Stop only that account's assigned MuMu VM and notify |
 | Explicit experience ban | Stop only that account's assigned MuMu VM immediately and notify |
-| Roblox login screen | Attempt normal sign-in only when credentials were explicitly saved and the login form is positively identified |
+| Roblox login screen | Report `Logged out` in read-only inspection; pause and sign in manually |
 | CAPTCHA, 2FA, passkey, security challenge, ambiguous login UI | Do not bypass or guess; pause automation and notify |
 | Loading, Home, unknown UI, ADB errors, stale observations | Do not classify as kick/ban or trigger VM shutdown |
 
@@ -36,21 +36,16 @@ Initial documented Roblox signals:
 
 A generic developer kick can include custom wording and may not always use the same UI. Ambiguous cases must not be treated as bans. Keep sanitized fixtures and per-class false-positive tests.
 
-## Automatic sign-in
+## Roblox sign-in
 
-Windows + MuMu should support optional normal Roblox app sign-in using credentials stored in the current Windows user's Credential Manager.
+Roblox sign-in is manual. The former Windows Credential Manager username/password storage implementation and CLI commands were removed in commit `224e0f7`.
 
 Requirements:
-- Credentials are opt-in and associated with the named Rejoiner account/profile.
-- Read credentials only when Roblox is positively identified in a supported login form.
-- Confirm the foreground package, login form, username field, password field, and submit control before interacting.
-- Do not type into an unknown foreground window or a game UI.
-- Never put a password in command-line arguments, logs, status output, screenshots, or diagnostics.
-- Prefer a transport that sends secret input over standard input or another non-command-line channel; validate the exact Android input behavior before implementation.
-- Do not bypass CAPTCHA, 2FA, passkeys, device approval, or account-security prompts. Pause and notify when encountered.
-- After sign-in is submitted, return to normal monitoring; do not claim a server join.
-
-Roblox's documented Android login flow uses the app's Login screen with username and password. Official Quick Login is an alternative that requires a one-time code and approval from an already logged-in device; it is not a silent passwordless bypass.
+- Rejoiner does not request, collect, or store Roblox usernames or passwords.
+- Sign in manually through the official Roblox app or official Quick Login.
+- `rejoiner login status ACCOUNT` remains read-only and never enters credentials or triggers input.
+- Do not automate password entry, CAPTCHA, 2FA, passkeys, or device approval.
+- Cookie extraction and session-token injection are prohibited.
 
 ## Windows + MuMu implementation requirements
 
@@ -68,7 +63,7 @@ Roblox's documented Android login flow uses the app's Login screen with username
 
 The project will be delivered in three core release tracks:
 
-1. **Windows + MuMuPlayer** — first priority. Complete recovery policy, explicit kick/ban handling, VM-scoped shutdown, notifications, optional secure automatic sign-in, installer, and live tests.
+1. **Windows + MuMuPlayer** — first priority. Complete recovery policy, explicit kick/ban handling, VM-scoped shutdown, notifications, installer, and live tests.
 2. **Android / Termux root** — root-specific process control where available, plus the same recovery policy within Android's actual UI and background restrictions.
 3. **Android / Termux non-root** — process/crash recovery and supported detection, with clear limits where Android prevents reading Roblox UI while the process remains alive.
 
@@ -83,9 +78,8 @@ The existing Android APK remains a separate optional product/add-on. It is not a
 - [ ] Generic disconnect / unrelated Android alert / Unknown UI → no ban or kick action.
 - [ ] ADB loss or MuMu inventory failure → device-unavailable state; no VM shutdown.
 - [ ] Two profiles on two VMs → an event on one VM never issues commands to the other.
-- [ ] Login form with saved credentials → normal sign-in flow only after positive UI identification.
+- [ ] Login screen → `rejoiner login status ACCOUNT` reports `Logged out` read-only with no credential collection or input.
 - [ ] CAPTCHA / 2FA / passkey → automation pauses and notifies without bypass.
-- [ ] Credential never appears in process arguments, logs, status, or reports.
 - [ ] Live test on VM0 only; VM1 remains untouched.
 - [ ] Local fmt, check, test, Clippy, release build, and manual live tests pass. No CI.
 
@@ -97,6 +91,7 @@ On the recovery-first branch, a Windows x64 release build was produced and live-
 
 **VM3 clone test (2026-12-17):** With explicit approval, VM0 was shut down temporarily, cloned to MuMu index 2 and renamed `VM3`, then VM0 and VM3 were both started. VM1 was never touched. VM3 retained the cloned Roblox app data/session and launched the Roblox app. The Main Account profile was temporarily assigned to VM3; a controlled Roblox force-stop on VM3 was detected and recovered with one cold-launch request (monitor log: `Android accepted a cold-launch request`, then `confirmed cold start; counter 1`). VM3's Roblox process returned. The monitor was stopped, and Main Account was restored to VM0 in the configuration. VM0 and VM3 were left running; VM1 remained stopped.
 
-The supplied username/password were **not** successfully stored in Windows Credential Manager: `credentials status 'Main Account'` still reports no saved credentials. Because the clone already carried VM0's signed-in Roblox app state, this test does not verify fresh credential-based sign-in. Automatic sign-in remains unimplemented and is not part of this merge.
-
-Latest local branch checks: `cargo fmt --check`, `cargo test --locked` (121 passed), `cargo clippy --locked -- -D warnings`, and `cargo build --release --locked` passed after the conservative kick/ban context checks. The latest release binary SHA-256 is `8EF27BA2F773940F08FCC343C84DE0839F196EF9B26348BAEC8D72FA1610D485` (8,562,658 bytes). No CI or GitHub Actions were run. Automatic Roblox sign-in remains unimplemented; Credential Manager storage and UI login detection exist, but credentials are not yet entered into the Roblox login UI.
+**Follow-up status (2026-12-17):**
+- Commit `224e0f7` removed Windows Credential Manager username/password storage and CLI commands. Roblox sign-in is manual only.
+- PR #11 (`e4fc6d3`) merged disconnect force-stop + launch and recovery status states into `main`; PR #12 remains open for bulk start and the compact dashboard.
+- Pending hardening follow-ups on `src/monitor.rs` and `src/login_state.rs`: unify `loading_until` / `session_recovery_until` into one `TargetPhase` state machine, add hysteresis and transition-based deduplication for kick/ban events, restrict failure-counter resets to verified active sessions, verify MuMu instance identity before shutdown behind `DeviceBackend`, add digit/word boundaries and modal context to ban/kick classification, share marker tables across XML and OCR, and pass `expected_package` into `classify()`.

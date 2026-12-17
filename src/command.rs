@@ -1,10 +1,19 @@
 use anyhow::{Context, Result};
 use std::{
-    io::{BufReader, Read},
+    fs::File,
+    io::{BufReader, Read, Write},
+    path::Path,
     process::{Command, ExitStatus, Stdio},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc, Arc,
+    },
     thread,
     time::{Duration, Instant},
 };
+
+const MAX_FILE_OUTPUT_BYTES: u64 = 8 * 1024 * 1024 + 1;
+const READER_DRAIN_TIMEOUT: Duration = Duration::from_secs(2);
 
 pub struct CommandOutput {
     pub status: ExitStatus,
@@ -48,7 +57,9 @@ fn read_limited<R: Read>(reader: R, limit: usize) -> (Vec<u8>, bool) {
 
     loop {
         match reader.read(&mut chunk) {
-            Ok(0) | Err(_) => break,
+            Ok(0) => break,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => break,
             Ok(count) => {
                 let remaining = limit.saturating_sub(captured.len());
                 let keep = remaining.min(count);
@@ -59,6 +70,52 @@ fn read_limited<R: Read>(reader: R, limit: usize) -> (Vec<u8>, bool) {
     }
 
     (captured, truncated)
+}
+
+fn copy_limited<R: Read, W: Write>(
+    reader: R,
+    mut writer: W,
+    limit: u64,
+    exceeded: &AtomicBool,
+) -> u64 {
+    let mut reader = BufReader::new(reader);
+    let mut written = 0_u64;
+    let mut chunk = [0_u8; 8192];
+
+    loop {
+        match reader.read(&mut chunk) {
+            Ok(0) => break,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => break,
+            Ok(count) => {
+                let remaining = limit.saturating_sub(written);
+                let keep = remaining.min(count as u64) as usize;
+                if keep > 0 {
+                    if writer.write_all(&chunk[..keep]).is_err() {
+                        break;
+                    }
+                    written += keep as u64;
+                }
+                if keep < count {
+                    exceeded.store(true, Ordering::Release);
+                    break;
+                }
+            }
+        }
+    }
+
+    let _ = writer.flush();
+    written
+}
+
+fn recv_reader_output<T: Default>(receiver: mpsc::Receiver<T>, wait_bounded: bool) -> T {
+    if wait_bounded {
+        receiver
+            .recv_timeout(READER_DRAIN_TIMEOUT)
+            .unwrap_or_default()
+    } else {
+        receiver.recv().unwrap_or_default()
+    }
 }
 
 pub fn run(program: &str, args: &[&str], timeout: Duration) -> Result<CommandOutput> {
@@ -78,14 +135,15 @@ pub fn run_bounded(
 }
 
 /// Execute a command while streaming binary stdout to a file instead of
-/// buffering it in memory or converting it to UTF-8.
+/// buffering it in memory or converting it to UTF-8. Output stops at a safe
+/// byte ceiling so a misbehaving child cannot exhaust disk space.
 pub fn run_stdout_to_file(
     program: &str,
     args: &[&str],
     timeout: Duration,
-    output_path: &std::path::Path,
+    output_path: &Path,
 ) -> Result<FileCommandOutput> {
-    let output_file = std::fs::File::create(output_path).with_context(|| {
+    let output_file = File::create(output_path).with_context(|| {
         format!(
             "Could not create command output file: {}",
             output_path.display()
@@ -93,21 +151,47 @@ pub fn run_stdout_to_file(
     })?;
     let mut child = Command::new(program)
         .args(args)
-        .stdout(Stdio::from(output_file))
+        .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .with_context(|| format!("Could not start command: {program}"))?;
 
+    let stdout = child
+        .stdout
+        .take()
+        .context("Could not capture command stdout")?;
     let stderr = child
         .stderr
         .take()
         .context("Could not capture command stderr")?;
-    let stderr_reader = thread::spawn(move || read_limited(stderr, 4_096));
+
+    let limit_exceeded = Arc::new(AtomicBool::new(false));
+    let reader_exceeded = Arc::clone(&limit_exceeded);
+    let (stdout_tx, stdout_rx) = mpsc::channel();
+    let (stderr_tx, stderr_rx) = mpsc::channel();
+
+    thread::spawn(move || {
+        let written = copy_limited(stdout, output_file, MAX_FILE_OUTPUT_BYTES, &reader_exceeded);
+        let _ = stdout_tx.send(written);
+    });
+    thread::spawn(move || {
+        let result = read_limited(stderr, 4_096);
+        let _ = stderr_tx.send(result);
+    });
 
     let started = Instant::now();
     let (status, timed_out) = loop {
         match child.try_wait() {
             Ok(Some(status)) => break (status, false),
+            Ok(None) if limit_exceeded.load(Ordering::Acquire) => {
+                let _ = child.kill();
+                break (
+                    child
+                        .wait()
+                        .context("Could not collect oversized command status")?,
+                    false,
+                );
+            }
             Ok(None) if started.elapsed() < timeout => thread::sleep(Duration::from_millis(25)),
             Ok(None) => {
                 let _ = child.kill();
@@ -126,10 +210,9 @@ pub fn run_stdout_to_file(
         }
     };
 
-    let _ = stderr_reader.join().unwrap_or_default();
-    let stdout_bytes = std::fs::metadata(output_path)
-        .map(|metadata| metadata.len())
-        .unwrap_or(0);
+    let wait_bounded = timed_out || limit_exceeded.load(Ordering::Acquire);
+    let stdout_bytes = recv_reader_output(stdout_rx, wait_bounded);
+    let _ = recv_reader_output(stderr_rx, wait_bounded);
 
     Ok(FileCommandOutput {
         status,
@@ -160,24 +243,31 @@ fn run_inner(
         .take()
         .context("Could not capture command stderr")?;
 
-    let (stdout_reader, stderr_reader) = match limits {
-        Some((stdout_limit, stderr_limit)) => (
-            thread::spawn(move || read_limited(stdout, stdout_limit)),
-            thread::spawn(move || read_limited(stderr, stderr_limit)),
-        ),
-        None => (
+    let (stdout_tx, stdout_rx) = mpsc::channel();
+    let (stderr_tx, stderr_rx) = mpsc::channel();
+
+    match limits {
+        Some((stdout_limit, stderr_limit)) => {
+            thread::spawn(move || {
+                let _ = stdout_tx.send(read_limited(stdout, stdout_limit));
+            });
+            thread::spawn(move || {
+                let _ = stderr_tx.send(read_limited(stderr, stderr_limit));
+            });
+        }
+        None => {
             thread::spawn(move || {
                 let mut bytes = Vec::new();
                 let _ = BufReader::new(stdout).read_to_end(&mut bytes);
-                (bytes, false)
-            }),
+                let _ = stdout_tx.send((bytes, false));
+            });
             thread::spawn(move || {
                 let mut bytes = Vec::new();
                 let _ = BufReader::new(stderr).read_to_end(&mut bytes);
-                (bytes, false)
-            }),
-        ),
-    };
+                let _ = stderr_tx.send((bytes, false));
+            });
+        }
+    }
 
     let started = Instant::now();
     let (status, timed_out) = loop {
@@ -201,8 +291,8 @@ fn run_inner(
         }
     };
 
-    let (stdout, stdout_truncated) = stdout_reader.join().unwrap_or_default();
-    let (stderr, stderr_truncated) = stderr_reader.join().unwrap_or_default();
+    let (stdout, stdout_truncated) = recv_reader_output(stdout_rx, timed_out);
+    let (stderr, stderr_truncated) = recv_reader_output(stderr_rx, timed_out);
     Ok(BoundedCommandOutput {
         output: CommandOutput {
             status,
@@ -217,8 +307,12 @@ fn run_inner(
 
 #[cfg(test)]
 mod tests {
-    use super::{run, run_bounded};
-    use std::time::Duration;
+    use super::{copy_limited, run, run_bounded};
+    use std::{
+        io::Cursor,
+        sync::atomic::{AtomicBool, Ordering},
+        time::Duration,
+    };
 
     #[cfg(windows)]
     fn command_args(script: &str) -> (String, Vec<String>) {
@@ -322,6 +416,30 @@ mod tests {
         assert!(result.timed_out);
         assert!(!result.success());
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn copy_limited_stops_at_ceiling_and_signals_overflow() {
+        let source = vec![b'x'; 20_000];
+        let mut destination = Vec::new();
+        let exceeded = AtomicBool::new(false);
+        let written = copy_limited(Cursor::new(source), &mut destination, 128, &exceeded);
+        assert_eq!(written, 128);
+        assert_eq!(destination.len(), 128);
+        assert!(exceeded.load(Ordering::Acquire));
+
+        let small = vec![b'y'; 64];
+        let mut small_destination = Vec::new();
+        let small_exceeded = AtomicBool::new(false);
+        let small_written = copy_limited(
+            Cursor::new(small),
+            &mut small_destination,
+            128,
+            &small_exceeded,
+        );
+        assert_eq!(small_written, 64);
+        assert_eq!(small_destination.len(), 64);
+        assert!(!small_exceeded.load(Ordering::Acquire));
     }
 
     #[test]

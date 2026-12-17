@@ -94,19 +94,25 @@ pub fn running_packages(packages: &[String]) -> Result<std::collections::HashSet
                 output.status.code().unwrap_or(-1)
             );
         }
+        let mut saw_unobserved = false;
         for package in fallback {
             if crate::process::process_list_contains(&output.stdout, &package) {
                 running.insert(package);
+            } else {
+                saw_unobserved = true;
             }
         }
-    }
-    let has_unobserved_package = packages
-        .iter()
-        .any(|package| valid_package(package) && !running.contains(package));
-    if has_unobserved_package && cross_process_visibility_restricted() {
-        bail!(
-            "Android cross-process visibility appears restricted (/proc/1/status is unreadable).              Roblox absence cannot be verified safely; run rejoiner doctor for details."
-        );
+        // Unreadable /proc/1/status is common on non-rooted Android even when
+        // ps -A still lists other users. Fail closed only when ps -A also
+        // exposes no other UIDs.
+        if saw_unobserved
+            && cross_process_visibility_restricted()
+            && !ps_exposes_multiple_users(&output.stdout)
+        {
+            bail!(
+                "Android cross-process visibility appears restricted (/proc/1/status is unreadable and ps -A exposes no other users). Roblox absence cannot be verified safely; run rejoiner doctor for details."
+            );
+        }
     }
     Ok(running)
 }
@@ -123,6 +129,25 @@ pub fn cross_process_visibility_restricted() -> bool {
 
 fn process_visibility_is_limited(self_status_readable: bool, init_status_readable: bool) -> bool {
     self_status_readable && !init_status_readable
+}
+
+fn ps_exposes_multiple_users(output: &str) -> bool {
+    let mut first_user: Option<&str> = None;
+    for line in output
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .skip(1)
+    {
+        let Some(user) = line.split_whitespace().next() else {
+            continue;
+        };
+        match first_user {
+            None => first_user = Some(user),
+            Some(existing) if existing != user => return true,
+            Some(_) => {}
+        }
+    }
+    false
 }
 
 fn package_not_found_response(response: &str, exit_code: Option<i32>) -> bool {
@@ -193,6 +218,7 @@ pub(crate) fn target_link(target: &TargetConfig) -> Result<String> {
     }
     Ok(format!("roblox://experiences/start?{}", values.join("&")))
 }
+
 fn encode_component(value: &str) -> String {
     let mut encoded = String::new();
     for byte in value.bytes() {
@@ -204,6 +230,7 @@ fn encode_component(value: &str) -> String {
     }
     encoded
 }
+
 pub(crate) fn valid_package(value: &str) -> bool {
     let parts: Vec<&str> = value.split('.').collect();
     parts.len() >= 2
@@ -215,9 +242,11 @@ pub(crate) fn valid_package(value: &str) -> bool {
                     .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
         })
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
     fn encodes_private_server_values() {
         let target = TargetConfig {
@@ -230,11 +259,22 @@ mod tests {
             "roblox://experiences/start?placeId=123&accessCode=a%20b%26c"
         );
     }
+
     #[test]
     fn proc_visibility_probe_requires_self_access_and_detects_hidden_init() {
         assert!(process_visibility_is_limited(true, false));
         assert!(!process_visibility_is_limited(true, true));
         assert!(!process_visibility_is_limited(false, false));
+    }
+
+    #[test]
+    fn ps_multi_user_check_distinguishes_self_only_from_cross_user_output() {
+        let self_only = "USER PID NAME\nu0_a60 100 com.termux\nu0_a60 101 ps\n";
+        let multi_user = "USER PID NAME\nroot 1 init\nu0_a60 100 com.termux\n";
+        assert!(!ps_exposes_multiple_users(""));
+        assert!(!ps_exposes_multiple_users("USER PID NAME\n"));
+        assert!(!ps_exposes_multiple_users(self_only));
+        assert!(ps_exposes_multiple_users(multi_user));
     }
 
     #[test]
