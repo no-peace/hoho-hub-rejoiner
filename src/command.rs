@@ -127,14 +127,13 @@ pub fn run_stdout_to_file(
         }
     };
 
-    let (_, stderr_truncated) = stderr_reader.join().unwrap_or_default();
+    let _ = stderr_reader.join().unwrap_or_default();
     let stdout_bytes = std::fs::metadata(output_path)
         .map(|metadata| metadata.len())
         .unwrap_or(0);
 
     Ok(FileCommandOutput {
         status,
-        stderr_truncated,
         timed_out,
         stdout_bytes,
     })
@@ -297,7 +296,6 @@ mod tests {
 
         assert!(result.success());
         assert!(result.stdout_bytes > 0);
-        assert!(!result.stderr_truncated);
         assert_eq!(
             std::fs::read(&path).unwrap(),
             if cfg!(windows) {
