@@ -424,7 +424,7 @@ pub fn run(
                         ui::warning(&format!("{} · {detail}", runtime.target.name));
                         let _ = webhook.notify(
                             "Could not reset Roblox after experience kick",
-                            &format!("{}\\n{detail}", runtime.target.name),
+                            &format!("{}\n{detail}", runtime.target.name),
                             &format!("kick-force-stop-failed:{}", runtime.target.name),
                         );
                         let _ = append_event(
