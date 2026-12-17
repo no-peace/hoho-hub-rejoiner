@@ -715,8 +715,7 @@ fn parse_focused_display_id(output: &str, package: &str) -> Option<u32> {
 
 fn line_mentions_package_component(line: &str, package: &str) -> bool {
     line.split(|character: char| {
-        !(character.is_ascii_alphanumeric()
-            || matches!(character, '.' | '_' | '/'))
+        !(character.is_ascii_alphanumeric() || matches!(character, '.' | '_' | '/'))
     })
     .filter(|token| !token.is_empty())
     .any(|token| {
