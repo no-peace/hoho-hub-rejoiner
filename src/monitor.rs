@@ -57,6 +57,8 @@ struct Runtime {
     #[cfg(windows)]
     session_probe_started_at: Option<Instant>,
     #[cfg(windows)]
+    session_probe_invalidated: bool,
+    #[cfg(windows)]
     last_session_observation: Option<crate::login_state::LoginState>,
     #[cfg(windows)]
     last_session_observation_at: Option<Instant>,
@@ -134,6 +136,8 @@ pub fn run(
                 last_session_probe: None,
                 #[cfg(windows)]
                 session_probe_started_at: None,
+                #[cfg(windows)]
+                session_probe_invalidated: false,
                 #[cfg(windows)]
                 last_session_observation: None,
                 #[cfg(windows)]
@@ -230,9 +234,17 @@ pub fn run(
             if let Some(receiver) = runtime.session_probe.take() {
                 match receiver.try_recv() {
                     Ok(Ok(observation)) => {
-                        if session_probe_timed_out(runtime.session_probe_started_at, now) {
-                            // A late result must not revive an expired observation.
-                            runtime.state.experience = "unknown (visual probe timed out)".into();
+                        if !session_probe_result_is_usable(
+                            runtime.session_probe_invalidated,
+                            runtime.session_probe_started_at,
+                            now,
+                        ) {
+                            // An interrupted or late result must not revive an expired observation.
+                            runtime.state.experience = if runtime.session_probe_invalidated {
+                                "unknown (visual probe invalidated by device error)".into()
+                            } else {
+                                "unknown (visual probe timed out)".into()
+                            };
                             runtime.last_session_observation = None;
                             runtime.last_session_observation_at = None;
                             runtime.session_disconnect_checks = 0;
@@ -253,15 +265,18 @@ pub fn run(
                             }
                         }
                         runtime.session_probe_started_at = None;
+                        runtime.session_probe_invalidated = false;
                     }
                     Ok(Err(_)) => {
-                        runtime.state.experience =
-                            if session_probe_timed_out(runtime.session_probe_started_at, now) {
-                                "unknown (visual probe timed out)".into()
-                            } else {
-                                "unknown (visual probe unavailable)".into()
-                            };
+                        runtime.state.experience = if runtime.session_probe_invalidated {
+                            "unknown (visual probe invalidated by device error)".into()
+                        } else if session_probe_timed_out(runtime.session_probe_started_at, now) {
+                            "unknown (visual probe timed out)".into()
+                        } else {
+                            "unknown (visual probe unavailable)".into()
+                        };
                         runtime.session_probe_started_at = None;
+                        runtime.session_probe_invalidated = false;
                         runtime.last_session_observation = None;
                         runtime.last_session_observation_at = None;
                         runtime.session_disconnect_checks = 0;
@@ -285,6 +300,7 @@ pub fn run(
                                 "unknown (visual probe stopped)".into()
                             };
                         runtime.session_probe_started_at = None;
+                        runtime.session_probe_invalidated = false;
                         runtime.last_session_observation = None;
                         runtime.last_session_observation_at = None;
                         runtime.session_disconnect_checks = 0;
@@ -796,6 +812,15 @@ fn session_probe_timed_out(started: Option<Instant>, now: Instant) -> bool {
 }
 
 #[cfg(windows)]
+fn session_probe_result_is_usable(
+    invalidated: bool,
+    started: Option<Instant>,
+    now: Instant,
+) -> bool {
+    !invalidated && !session_probe_timed_out(started, now)
+}
+
+#[cfg(windows)]
 fn session_observation_stale(observed: Option<Instant>, now: Instant) -> bool {
     observed.is_some_and(|observed| {
         now.saturating_duration_since(observed) >= SESSION_OBSERVATION_MAX_AGE
@@ -833,6 +858,14 @@ fn record_device_error(
     let detail = format!("Device connection unavailable: {error:#}");
     runtime.state.last_error = detail.clone();
     runtime.state.state = "device unavailable".into();
+    #[cfg(windows)]
+    {
+        runtime.session_probe_invalidated |= runtime.session_probe.is_some();
+        runtime.state.experience = "unknown (device unavailable)".into();
+        runtime.last_session_observation = None;
+        runtime.last_session_observation_at = None;
+        runtime.session_disconnect_checks = 0;
+    }
     runtime.cooldown_until =
         Some(Instant::now() + retry_delay(config, runtime.state.consecutive_failures));
     detail
@@ -1030,6 +1063,23 @@ mod tests {
             super::session_recovery_deadline(now, &config, 3) - now,
             Duration::from_secs(115)
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn device_error_invalidates_an_in_flight_session_probe_result() {
+        let now = Instant::now();
+        assert!(!super::session_probe_result_is_usable(true, Some(now), now));
+        assert!(!super::session_probe_result_is_usable(
+            false,
+            Some(now),
+            now + SESSION_PROBE_TIMEOUT
+        ));
+        assert!(super::session_probe_result_is_usable(
+            false,
+            Some(now),
+            now + Duration::from_secs(1)
+        ));
     }
 
     #[cfg(windows)]
