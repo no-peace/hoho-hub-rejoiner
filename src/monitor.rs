@@ -387,7 +387,10 @@ pub fn run(
                             let detail = format!(
                                 "{} · VM {} stopped. {}",
                                 runtime.target.name,
-                                runtime.target.mumu_vm_index.map_or_else(|| "unknown".into(), |vm| vm.to_string()),
+                                runtime
+                                    .target
+                                    .mumu_vm_index
+                                    .map_or_else(|| "unknown".into(), |vm| vm.to_string()),
                                 reason
                             );
                             let _ = webhook.notify(
@@ -459,10 +462,7 @@ pub fn run(
                                 format!("Kick recovery launch request failed: {error:#}");
                             let _ = append_event(
                                 paths,
-                                &format!(
-                                    "{}: {}",
-                                    runtime.target.name, runtime.state.last_error
-                                ),
+                                &format!("{}: {}", runtime.target.name, runtime.state.last_error),
                             );
                         }
                     }
@@ -496,7 +496,17 @@ pub fn run(
             if alive {
                 let running_since = *runtime.running_since.get_or_insert(now);
                 #[cfg(windows)]
-                if healthy_session_stable(running_since, now) {
+                if healthy_session_stable(running_since, now)
+                    && !matches!(
+                        runtime.last_session_observation,
+                        Some(
+                            crate::login_state::LoginState::ExperienceDisconnected
+                                | crate::login_state::LoginState::NetworkError
+                                | crate::login_state::LoginState::ExperienceKicked
+                                | crate::login_state::LoginState::ExperienceBanned
+                        )
+                    )
+                {
                     runtime.state.consecutive_failures = 0;
                     runtime.state.last_error.clear();
                 }
