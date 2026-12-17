@@ -115,3 +115,14 @@ After the Natural Disaster Survival test and the wording correction for an Unkno
 - Production `mumu list` confirmed VM0 running/ready and VM1 stopped; `adb list` confirmed VM0 at `127.0.0.1:16384` in the `device` state.
 - Temporary local screenshots used for the visual-control experiment were deleted. No raw screenshots or OCR text were committed.
 - No CI or GitHub Actions were run.
+
+
+## Follow-up visual detector baseline — 2026-12-17
+
+- Natural Disaster Survival was re-entered on MuMu Android 15 VM0. The lobby and two later in-round captures displayed the standard mobile joystick and jump controls; production `login status` still returned `Unknown` for this game's HUD.
+- The configured Blox Fruits target was launched manually through the production CLI. It first reported `Loading`, then reported `Likely inside a Roblox experience (visual text evidence)` on the team-selection screen. This is UI evidence only and does not independently prove server connectivity.
+- Roblox Home was reached by leaving the Natural Disaster Survival session. Production `login status` returned `Unknown`, as expected.
+- A simple Hough-circle detector falsely found a paired-control pattern on Roblox Home. It was rejected as unsafe. A temporary template-matching experiment separated the sampled Home and Blox Fruits team-selection screens from the sampled Natural Disaster Survival controls, but the sample is too small and too emulator-specific for production use. No image detector was added.
+- The Blox Fruits team-selection screen was not advanced to a team choice. No monitor or automatic recovery was started.
+- VM0 was started after it was found stopped at the beginning of this follow-up; it remains running. VM1 remained stopped and untouched. No VM shutdown/restart was issued.
+- Temporary screenshots from the validation were deleted from the desktop and emulator. No screenshots or OCR text were committed.
