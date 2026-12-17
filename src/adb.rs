@@ -705,7 +705,7 @@ fn parse_focused_display_id(output: &str, package: &str) -> Option<u32> {
         }
         if current_display.is_some()
             && (line.contains("mCurrentFocus") || line.contains("mFocusedApp"))
-            && line.contains(package)
+            && line_mentions_package_component(line, package)
         {
             return current_display;
         }
@@ -713,22 +713,45 @@ fn parse_focused_display_id(output: &str, package: &str) -> Option<u32> {
     None
 }
 
+fn line_mentions_package_component(line: &str, package: &str) -> bool {
+    line.split(|character: char| {
+        !(character.is_ascii_alphanumeric()
+            || matches!(character, '.' | '_' | '/'))
+    })
+    .filter(|token| !token.is_empty())
+    .any(|token| {
+        token
+            .split_once('/')
+            .map_or(token == package, |(component_package, _)| {
+                component_package == package
+            })
+    })
+}
+
 /// Map an Android logical display ID to the physical ID accepted by screencap.
+/// Malformed viewport entries are skipped; they must not hide a later valid match.
 fn parse_physical_display_id(output: &str, logical_display: u32) -> Option<String> {
     for viewport in output.split("DisplayViewport{").skip(1) {
-        let viewport = viewport.split('}').next()?;
-        let display_id = viewport
-            .split("displayId=")
-            .nth(1)?
+        let Some(viewport) = viewport.split('}').next() else {
+            continue;
+        };
+        let Some(display_field) = viewport.split("displayId=").nth(1) else {
+            continue;
+        };
+        let Some(display_id) = display_field
             .split(|character: char| !character.is_ascii_digit())
-            .next()?
-            .parse::<u32>()
-            .ok()?;
+            .next()
+            .and_then(|value| value.parse::<u32>().ok())
+        else {
+            continue;
+        };
         if display_id != logical_display {
             continue;
         }
 
-        let unique_id = viewport.split("uniqueId='local:").nth(1)?;
+        let Some(unique_id) = viewport.split("uniqueId='local:").nth(1) else {
+            continue;
+        };
         let physical_id: String = unique_id.chars().take_while(char::is_ascii_digit).collect();
         if !physical_id.is_empty() {
             return Some(physical_id);
@@ -856,6 +879,29 @@ mod tests {
             Some(2)
         );
         assert_eq!(parse_focused_display_id(output, "com.example.other"), None);
+    }
+
+    #[test]
+    fn focused_display_parser_rejects_package_prefix_collisions() {
+        let output = concat!(
+            "Display: mDisplayId=2 (organized)\\n",
+            "  mCurrentFocus=Window{ab02 u0 com.roblox.client2/com.roblox.client2.ActivityNativeMain}\\n",
+        );
+        assert_eq!(parse_focused_display_id(output, "com.roblox.client"), None);
+    }
+
+    #[test]
+    fn physical_display_parser_skips_malformed_viewports_before_valid_match() {
+        let output = concat!(
+            "mViewports=[",
+            "DisplayViewport{type=INTERNAL, malformed=true}, ",
+            "DisplayViewport{type=INTERNAL, displayId=2, uniqueId='local:222333', physicalPort=1}",
+            "]",
+        );
+        assert_eq!(
+            parse_physical_display_id(output, 2).as_deref(),
+            Some("222333")
+        );
     }
 
     #[test]
