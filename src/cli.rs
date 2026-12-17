@@ -56,16 +56,6 @@ pub(super) enum LoginCommands {
     Status { account: String },
 }
 
-#[cfg(windows)]
-#[derive(Debug, Subcommand)]
-pub(super) enum CredentialCommands {
-    /// Save or replace the login for a configured account.
-    Set { account: String },
-    /// Check whether a configured account has saved credentials.
-    Status { account: String },
-    /// Remove saved credentials for a configured account.
-    Remove { account: String },
-}
 #[derive(Debug, Subcommand)]
 pub(super) enum TargetCommands {
     /// List saved game profiles without displaying private values.
