@@ -148,6 +148,7 @@ Start at the [documentation index](docs/README.md).
 - [Runtime modes](docs/MODES.md), [MuMu controller](docs/MUMU-WINDOWS-CONTROLLER.md), and [troubleshooting](docs/TROUBLESHOOTING.md).
 - [Development](docs/DEVELOPMENT.md), [versioning](docs/VERSIONING.md), [releasing](docs/RELEASING.md), and [roadmap](docs/PLAN.md).
 - [Device testing record](docs/DEVICE-TESTING-AND-MUMU-ADB.md) and [historical audit archive](docs/audit/README.md).
+- [Windows + MuMu recovery-first release plan](docs/WINDOWS-MUMU-RECOVERY-RELEASE-PLAN.md) — kick/ban policy, VM-scoped shutdown, sign-in automation, and the three release tracks.
 
 ## Build and verify locally
 
