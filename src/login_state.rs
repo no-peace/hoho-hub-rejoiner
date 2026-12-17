@@ -613,6 +613,8 @@ mod tests {
         let idle_timeout = hierarchy(
             r#"<node class="android.widget.TextView" text="You were disconnected for being idle 20 minutes (Error Code: 278)"/>"#,
         );
+        let idle_code_only =
+            hierarchy(r#"<node class="android.widget.TextView" text="Error Code: 278"/>"#);
         assert_eq!(
             classify(&old_message).unwrap(),
             LoginState::ExperienceDisconnected
@@ -625,6 +627,7 @@ mod tests {
             classify(&idle_timeout).unwrap(),
             LoginState::ExperienceDisconnected
         );
+        assert_eq!(classify(&idle_code_only).unwrap(), LoginState::Unknown);
     }
 
     #[test]
@@ -699,6 +702,7 @@ mod tests {
             classify_ocr(idle_timeout),
             LoginState::ExperienceDisconnected
         );
+        assert_eq!(classify_ocr("Error Code: 278"), LoginState::Unknown);
     }
 
     #[test]
