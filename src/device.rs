@@ -18,7 +18,7 @@ pub trait DeviceBackend: Send + Sync {
     #[cfg(windows)]
     fn login_state(&self, package: &str) -> Result<crate::login_state::LoginState>;
 
-    /// True only when force-stop was issued with verified root; false means skipped.
+    /// True when the backend successfully issued a package-scoped force-stop; false means unsupported or skipped.
     /// Reserved as an optional capability; normal recovery does not require it.
     #[allow(dead_code)]
     fn force_stop(&self, _package: &str) -> Result<bool> {
