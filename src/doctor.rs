@@ -304,7 +304,7 @@ fn run_android(paths: &AppPaths, check_root: bool) -> Result<()> {
 }
 
 #[cfg(windows)]
-fn run_windows(paths: &AppPaths, check_root: bool) -> Result<()> {
+fn run_windows(paths: &AppPaths, _check_root: bool) -> Result<()> {
     use crate::{adb::AdbBackend, config::AppConfig, device::DeviceBackend, mumu};
     use std::collections::HashMap;
 
@@ -488,25 +488,9 @@ fn run_windows(paths: &AppPaths, check_root: bool) -> Result<()> {
             }
         }
         checks.push(Check {
-            name: "Roblox app packages",
+            name: "Roblox installation on assigned Android devices",
             status: if checked == 0 { "WARN" } else if installed == checked && unavailable == 0 { "PASS" } else { "WARN" },
-            detail: format!("{installed} installed package(s) confirmed across {checked} checked account device(s); {unavailable} device(s) unavailable"),
-        });
-    }
-
-    if check_root {
-        checks.push(Check {
-            name: "Root availability",
-            status: "INFO",
-            detail:
-                "Root checks apply only to Android/Termux; Windows uses ADB device authorisation."
-                    .into(),
-        });
-    } else {
-        checks.push(Check {
-            name: "Root availability",
-            status: "INFO",
-            detail: "Not applicable to the Windows host. Android root is optional.".into(),
+            detail: format!("{installed} installation(s) confirmed across {checked} checked Android device(s); {unavailable} assigned device(s) unavailable"),
         });
     }
 
