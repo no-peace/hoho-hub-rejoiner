@@ -419,6 +419,20 @@ pub fn run(
                     runtime.session_kick_pending = false;
                     runtime.state.consecutive_failures =
                         runtime.state.consecutive_failures.saturating_add(1);
+                    if let Err(error) = runtime.backend.force_stop(&runtime.target.package) {
+                        let detail = record_device_error(runtime, &config.global, &error);
+                        ui::warning(&format!("{} · {detail}", runtime.target.name));
+                        let _ = webhook.notify(
+                            "Could not reset Roblox after experience kick",
+                            &format!("{}\\n{detail}", runtime.target.name),
+                            &format!("kick-force-stop-failed:{}", runtime.target.name),
+                        );
+                        let _ = append_event(
+                            paths,
+                            &format!("{}: {detail}", runtime.target.name),
+                        );
+                        continue;
+                    }
                     match runtime.backend.launch(&runtime.target) {
                         Ok(()) => {
                             runtime.session_recovery_until = Some(session_recovery_deadline(
