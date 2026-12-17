@@ -111,6 +111,21 @@ A local, temporary OpenCV Hough-circle experiment found the expected left moveme
 
 This remains exploratory, not a production signal. Evidence is limited to one Roblox experience, one MuMu Android 15 image, and a handful of screenshots. Other experiences can hide, replace, move, or restyle controls; overlays can also produce circular shapes. The experiment used OpenCV on the test host, which is not a project dependency. No image classifier has been added, no raw screenshots or OCR text were committed, and the candidate must not influence automatic recovery until tested against Roblox Home, details, loading, lobby, active gameplay, disconnect, and modal states across multiple experiences and device layouts.
 
+### Follow-up control-detector validation — 2026-12-17
+
+The paired-control experiment was repeated with explicit non-game and second-experience baselines. Screenshots were captured from the Roblox Home screen, Natural Disaster Survival, and the configured Blox Fruits experience. The test host used temporary OpenCV scripts only; no OpenCV dependency or production image-processing code was added.
+
+Observed results:
+- Natural Disaster Survival lobby/welcome screen and two later in-round captures showed the same left movement joystick and right jump control at the expected lower-corner positions. A simple Hough-circle detector found a pair in all three.
+- The same Hough-circle approach also reported a false pair on Roblox Home because Home contains other circular UI elements. It is therefore not suitable as a production detector by itself.
+- A stricter normalized template-matching experiment used 220×220 crops of the Natural Disaster Survival joystick and jump controls. Scores were 1.00/1.00 on the lobby and both in-round captures, but only 0.414/0.129 on Roblox Home, 0.236/0.252 on the Blox Fruits team-selection screen, and 0.248/0.229 on a Roblox in-game menu screenshot. The leave-confirmation overlay, which dims the controls behind it, scored 0.623/0.549. These are exploratory scores from a template taken from the same emulator/game session, not a calibrated threshold or independent cross-device validation.
+- The Blox Fruits team-selection screen had no matching mobile-control templates, but the existing OCR classifier reported `ExperienceActive` from visible game UI text such as team, Bounty, and Honor. That is an in-experience visual indication, not proof of server connectivity.
+- Roblox Home remained `Unknown` in the production CLI. This is the expected fail-closed result for an authenticated Home screen.
+
+The combined evidence supports a possible *supplementary* mobile-control signal when OCR is inconclusive, but it does not yet justify implementation. A robust implementation would need multi-scale matching, brightness/modal handling, orientation and resolution variation, multiple game experiences, and negative fixtures for Home, game details, loading, reconnect dialogs, and unrelated circular UI. A one-game screenshot template must never be used as a standalone recovery trigger.
+
+
+
 The monitor was deliberately not started for this test: the saved account target still points to Blox Fruits (Place ID 2753915549), so recovery could have launched the wrong game. VM0 was left running and VM1 was not touched. This test establishes a successful second-experience join and a detection false-negative; it does not establish automatic rejoin compatibility for Natural Disaster Survival.
 
 ## /proc and network counter correction
