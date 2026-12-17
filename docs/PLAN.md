@@ -54,7 +54,7 @@ After session-recovery backoff and device-loss probe invalidation:
 - Separate backend and monitor runtime per account; `start --all` requires distinct device assignments.
 - Authenticated Windows local monitor control and graceful stop.
 - Safe handling of ambiguous launch outcomes: a potentially accepted launch is not blindly repeated.
-- Windows Credential Manager set/status/remove commands for optional credentials. Retrieval is not connected to login recovery.
+- The former Windows Credential Manager username/password storage feature has been removed. Roblox sign-in remains manual.
 
 ### Separate Android APK
 - Accessibility-based best-effort disconnect phrase/reconnect control observation.
@@ -64,7 +64,7 @@ After session-recovery backoff and device-loss probe invalidation:
 ## Remaining work
 
 ### Priority 0 — secret handling and login-state recovery
-- [x] Harden the currently implemented credential retrieval foundation: password buffers use `Zeroizing<String>`, the `SecretString` and `RobloxCredentials` debug representations redact contents, and UTF-16 password buffers are zeroized on drop. This is best-effort process-memory hygiene, not a guarantee that every OS/runtime copy is erased. Keep retrieval short-lived and do not connect it to sign-in until the UI-state and user-consent design is validated.
+- [x] Remove optional Roblox username/password collection and persistence; retain only read-only login UI inspection.
 - [x] Implement Windows-only, read-only login UI inspection with bounded temporary XML capture, in-memory parsing, cleanup, and zeroizing buffers.
 - [x] Add synthetic fixtures for login form, challenge, network error, likely-authenticated UI, generic Play label, wrong package, and malformed/oversized XML.
 - [x] Fail closed to `Unknown` when package identity or strong UI indicators are missing. The command is not connected to monitor decisions.
