@@ -165,7 +165,7 @@ The screenshot/OCR path now uses `adb exec-out screencap -d DISPLAY -p` and stre
 Validation:
 - A direct MuMu VM0 `exec-out` capture produced a valid PNG signature and a 704,586-byte image; the temporary file was deleted immediately.
 - The production release's `login status Main Account` exercised the new capture/OCR path successfully and returned `Unknown` on the current Roblox screen. This is expected conservative behavior, not a failure or proof of a logged-out state.
-- Production command elapsed time in this single run: approximately 4.3 seconds. The previous single sample was approximately 4.7 seconds; these are not controlled benchmarks and no speedup percentage is claimed.
-- `cargo fmt --check`: passed; `cargo test --locked -- --test-threads=1`: 114 passed, 0 failed; `cargo clippy --locked -- -D warnings`: passed.
-- Windows x64 release build: passed. Executable size: 8,552,276 bytes. SHA-256: `1562a17b84993795d138e1a4e9a4b4d2176627c995c7db1e31db433dafef2391`; checksum manifest matches.
+- Production command elapsed time in this single run: approximately 4.1 seconds. The previous single sample was approximately 4.7 seconds; these are not controlled benchmarks and no speedup percentage is claimed.
+- `cargo fmt --check`: passed; `cargo test --locked -- --test-threads=1`: 115 passed, 0 failed; `cargo clippy --locked -- -D warnings`: passed. The binary file-output runner also has a timeout regression test.
+- Windows x64 release build: passed. Executable size: 8,552,276 bytes. SHA-256: `f7cc2283475a3e7479b9cdbca11dc9a6bc51d2619a46b9ed81e674e9badd48a2`; checksum manifest matches.
 - VM0 remains running/ADB-ready; VM1 remains stopped and untouched. No CI/GitHub Actions were run.
