@@ -27,6 +27,21 @@ pub struct BoundedCommandOutput {
     pub stderr_truncated: bool,
 }
 
+/// Result of a command whose binary stdout is streamed directly to a file.
+pub struct FileCommandOutput {
+    pub status: ExitStatus,
+    pub stderr: String,
+    pub stderr_truncated: bool,
+    pub timed_out: bool,
+    pub stdout_bytes: u64,
+}
+
+impl FileCommandOutput {
+    pub fn success(&self) -> bool {
+        self.status.success() && !self.timed_out
+    }
+}
+
 fn read_limited<R: Read>(reader: R, limit: usize) -> (Vec<u8>, bool) {
     let mut reader = BufReader::new(reader);
     let mut captured = Vec::with_capacity(limit.min(8192));
@@ -62,6 +77,65 @@ pub fn run_bounded(
     stderr_limit: usize,
 ) -> Result<BoundedCommandOutput> {
     run_inner(program, args, timeout, Some((stdout_limit, stderr_limit)))
+}
+
+/// Execute a command while streaming binary stdout to a file instead of
+/// buffering it in memory or converting it to UTF-8.
+pub fn run_stdout_to_file(
+    program: &str,
+    args: &[&str],
+    timeout: Duration,
+    output_path: &std::path::Path,
+) -> Result<FileCommandOutput> {
+    let output_file = std::fs::File::create(output_path)
+        .with_context(|| format!("Could not create command output file: {}", output_path.display()))?;
+    let mut child = Command::new(program)
+        .args(args)
+        .stdout(Stdio::from(output_file))
+        .stderr(Stdio::piped())
+        .spawn()
+        .with_context(|| format!("Could not start command: {program}"))?;
+
+    let stderr = child
+        .stderr
+        .take()
+        .context("Could not capture command stderr")?;
+    let stderr_reader = thread::spawn(move || read_limited(stderr, 4_096));
+
+    let started = Instant::now();
+    let (status, timed_out) = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break (status, false),
+            Ok(None) if started.elapsed() < timeout => thread::sleep(Duration::from_millis(25)),
+            Ok(None) => {
+                let _ = child.kill();
+                break (
+                    child
+                        .wait()
+                        .context("Could not collect timed-out command status")?,
+                    true,
+                );
+            }
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(error).context("Could not inspect command process");
+            }
+        }
+    };
+
+    let (stderr, stderr_truncated) = stderr_reader.join().unwrap_or_default();
+    let stdout_bytes = std::fs::metadata(output_path)
+        .map(|metadata| metadata.len())
+        .unwrap_or(0);
+
+    Ok(FileCommandOutput {
+        status,
+        stderr: String::from_utf8_lossy(&stderr).into_owned(),
+        stderr_truncated,
+        timed_out,
+        stdout_bytes,
+    })
 }
 
 fn run_inner(
@@ -204,6 +278,37 @@ mod tests {
         assert_eq!(result.output.stderr.len(), 64);
         assert!(result.stdout_truncated);
         assert!(result.stderr_truncated);
+    }
+
+    #[test]
+    fn streams_command_stdout_to_a_file_without_text_conversion() {
+        let path = std::env::temp_dir().join(format!(
+            "hoho-command-output-{}.bin",
+            std::process::id()
+        ));
+        let (program, args) = command_args(if cfg!(windows) {
+            "echo binary-output"
+        } else {
+            "printf 'binary-output'"
+        });
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let result = super::run_stdout_to_file(
+            &program,
+            &args,
+            Duration::from_secs(2),
+            &path,
+        )
+        .unwrap();
+
+        assert!(result.success());
+        assert!(result.stdout_bytes > 0);
+        assert!(!result.stderr_truncated);
+        assert_eq!(std::fs::read(&path).unwrap(), if cfg!(windows) {
+            b"binary-output\\r\\n".to_vec()
+        } else {
+            b"binary-output".to_vec()
+        });
+        let _ = std::fs::remove_file(path);
     }
 
     #[test]
