@@ -61,3 +61,26 @@ After the restart safety fix:
 - `git diff --check` passed.
 - Working tree was clean and synchronized with `origin/main`.
 - No CI or GitHub Actions were run.
+
+## Follow-up verification — UI capture hardening
+
+Date: 2026-12-17  
+Commit: `da973f2`
+
+The UIAutomator fallback previously ignored the capture command's timeout and exit status before attempting to read its output. It now rejects timed-out and unsuccessful captures before reading the hierarchy. Regression tests cover both rejection paths and the successful path.
+
+Verification on the Windows x64 host:
+- `cargo test --locked -- --test-threads=1`: 111 passed, 0 failed.
+- `cargo fmt --check`: passed.
+- `cargo clippy --locked -- -D warnings`: passed.
+- `cargo build --release --locked`: passed.
+- `scripts/build-release.ps1 -WindowsOnly -OutputDirectory dist\release`: passed.
+- Production artifact size: 8,537,577 bytes.
+- Production artifact SHA-256: `3c9c5867814a8e460c9866228d9debda46ae900e33226a5c89287b82159e8bc5`.
+- `SHA256SUMS.txt` matches the executable hash.
+- Production binary `--version`, `--help`, `doctor`, `config validate`, `status --json`, `adb list`, `mumu list`, and `mumu endpoints` completed successfully. Doctor correctly reported that no ADB device was currently ready; neither MuMu instance was started.
+- Both MuMu VM0 and VM1 were observed stopped. Neither was started or stopped during this follow-up.
+- Working tree clean and synchronized with `origin/main`.
+- No CI or GitHub Actions were run.
+
+This follow-up is a Windows CLI/build verification. It does not add a second Roblox experience to runtime coverage; the existing Blox Fruits-only limitation remains.
