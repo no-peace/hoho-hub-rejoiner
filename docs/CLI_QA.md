@@ -143,3 +143,17 @@ Validation on the local Windows x64 checkout:
 - Release executable: 8,546,902 bytes; SHA-256 `756580aa21f9ef9496cd449e74f89b83e601d37029d2c3191a65db0dc249e662`; checksum manifest matches.
 - Production `login status Main Account` completed in approximately 4.7 seconds on MuMu VM0. It reported the Roblox process running and foreground, but session state `Unknown`. This is a single-screen timing sample, not a benchmark or evidence of active server connectivity.
 - No CI/GitHub Actions were run. No VM was stopped or restarted.
+
+## Additional classifier allocation optimization — 2026-12-17
+
+Two more hot-path optimizations were added:
+- UI hierarchy parsing now records each node's direct-child control summary on its parent as nodes are parsed. This removes the temporary sibling `HashMap` and the separate post-parse summary pass while retaining direct-sibling matching for login/challenge evidence.
+- OCR normalization now writes lowercased, whitespace-collapsed text directly into one pre-sized zeroizing string. It no longer creates a temporary vector of word slices and a joined string.
+- Added a mixed-whitespace OCR regression test to verify tabs, newlines, and repeated whitespace preserve classification behavior.
+
+Validation after these changes:
+- `cargo fmt --check`: passed.
+- `cargo test --locked -- --test-threads=1`: 113 passed, 0 failed.
+- `cargo clippy --locked -- -D warnings`: passed.
+- `git diff --check`: passed; working tree clean after synchronization.
+- No CI/GitHub Actions were run.
