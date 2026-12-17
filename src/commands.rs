@@ -349,7 +349,7 @@ pub(super) fn manage_login_status(paths: &AppPaths, command: LoginCommands) -> R
                         "This is a UI-based indication only. It does not prove a Roblox server session.",
                     ),
                     login_state::LoginState::Unknown => ui::warning(
-                        "The screen did not provide enough reliable evidence. Sign in manually if needed.",
+                        "No reliable login or experience indicators were available on this screen. Unknown does not mean logged out.",
                     ),
                     login_state::LoginState::ChallengeRequired => ui::warning(
                         "Complete the Roblox verification challenge manually.",
