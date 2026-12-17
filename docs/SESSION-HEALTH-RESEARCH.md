@@ -205,3 +205,11 @@ The XML classifier previously re-scanned the complete node list for each challen
 The OCR classifier previously allocated a `HashSet` containing every distinct non-generic content word on every probe. The existing acceptance rule only needs two distinct gameplay markers and five distinct content words. It now tracks those bounded thresholds directly and exits the token scan once both are satisfied. Existing classification fixtures continue to pass; the evidence threshold and fail-closed behavior were not relaxed.
 
 This is a CPU/allocation optimization only. It does not improve Natural Disaster Survival recognition, add a new visual detector, or establish live server connectivity. The detector research conclusions remain unchanged: naive Hough circles are unsafe, and the sampled template matching is not production-ready.
+
+## Follow-up hot-path allocation work — 2026-12-17
+
+The UI hierarchy parser now aggregates direct-child facts into the parent node while parsing. A separate sibling `HashMap` and post-parse scan are no longer required. The classifier still checks only direct siblings for login fields and challenge controls, so the structural evidence rules are unchanged. This reduces temporary data structures and avoids a second pass over the parsed hierarchy.
+
+OCR normalization now writes directly into a pre-sized zeroizing string while collapsing whitespace and applying ASCII lowercase conversion. The previous implementation built a temporary vector of word slices and then joined them into a second string. Mixed tabs/newlines/repeated whitespace are covered by a regression test. No OCR markers, thresholds, or recovery rules changed.
+
+These changes target per-probe CPU and allocation overhead. No benchmark suite has yet quantified the speedup, so no percentage improvement is claimed.
