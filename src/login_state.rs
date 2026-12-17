@@ -245,7 +245,12 @@ pub fn classify(xml: &str) -> Result<LoginState> {
         "permanently banned",
         "temporarily banned",
     ];
-    let ban_code_markers = ["error code: 267", "error code 267", "error code: 600", "error code 600"];
+    let ban_code_markers = [
+        "error code: 267",
+        "error code 267",
+        "error code: 600",
+        "error code 600",
+    ];
     let has_ban_phrase = nodes.iter().any(|node| {
         (node.class.contains("textview") || node.class.contains("webview"))
             && node.has_label(&ban_phrases)
@@ -421,11 +426,15 @@ pub fn classify_ocr(text: &str) -> LoginState {
         "permanently banned",
         "temporarily banned",
     ];
-    let ban_code_markers = ["error code: 267", "error code 267", "error code: 600", "error code 600"];
+    let ban_code_markers = [
+        "error code: 267",
+        "error code 267",
+        "error code: 600",
+        "error code 600",
+    ];
     let has_ban_code = contains_any(&normalized, &ban_code_markers);
     if contains_any(&normalized, &ban_markers)
-        || (has_ban_code
-            && (normalized.contains("banned") || normalized.contains("disconnected")))
+        || (has_ban_code && (normalized.contains("banned") || normalized.contains("disconnected")))
     {
         return LoginState::ExperienceBanned;
     }
@@ -733,9 +742,8 @@ mod tests {
             r#"<node class="android.widget.TextView" text="Banned from this experience (Error Code: 267)"/>"#,
         );
         assert_eq!(classify(&xml).unwrap(), LoginState::ExperienceBanned);
-        let code_only = hierarchy(
-            r#"<node class="android.widget.TextView" text="Error Code: 267"/>"#,
-        );
+        let code_only =
+            hierarchy(r#"<node class="android.widget.TextView" text="Error Code: 267"/>"#);
         assert_eq!(classify(&code_only).unwrap(), LoginState::Unknown);
     }
 
