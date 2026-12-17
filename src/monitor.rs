@@ -880,7 +880,7 @@ pub fn run(
             let dashboard = status_text(&targets);
             let status_changed = dashboard != last_dashboard;
             if status_changed {
-                render_status(&dashboard);
+                render_status(&dashboard, &last_dashboard);
                 last_dashboard = dashboard;
             }
             if should_write_snapshot(last_snapshot, Instant::now(), status_changed) {
@@ -1116,50 +1116,90 @@ fn stop_hint() -> &'static str {
 }
 
 fn status_text(targets: &[Runtime]) -> String {
+    let total = targets
+        .iter()
+        .filter(|runtime| runtime.target.enabled)
+        .count();
+    let fixed = targets
+        .iter()
+        .filter(|runtime| runtime.state.state == "fixed")
+        .count();
+    let recovering = targets
+        .iter()
+        .filter(|runtime| runtime.state.state == "rejoining")
+        .count();
+    let failed = targets
+        .iter()
+        .filter(|runtime| {
+            runtime.state.state == "recovery unconfirmed"
+                || runtime.state.state == "cooldown"
+                || runtime.state.state == "banned"
+        })
+        .count();
     let mut lines = vec![format!(
-        "Hoho Rejoiner v{} · Live monitor",
+        "HOHO REJOINER v{}  |  BULK MONITOR",
         env!("CARGO_PKG_VERSION")
     )];
-    lines.push("────────────────────────────────────────────────────".into());
-    for runtime in targets {
+    lines.push(format!(
+        "Accounts: {total}   Fixed: {fixed}   Recovering: {recovering}   Needs attention: {failed}"
+    ));
+    lines.push(String::new());
+    lines.push(format!(
+        "{:<20} {:<14} {:>8}  {}",
+        "ACCOUNT", "STATUS", "LAUNCHES", "EXPERIENCE"
+    ));
+    lines.push("--------------------------------------------------------------------------".into());
+    for runtime in targets.iter().filter(|runtime| runtime.target.enabled) {
         let state = &runtime.state;
         let display_state = match state.state.as_str() {
             "fixed" => "FIXED",
             "recovery unconfirmed" => "NOT FIXED",
             "rejoining" => "RECOVERING",
+            "cooldown" => "RETRY WAIT",
+            "banned" => "BANNED",
+            "unavailable" => "OFFLINE",
             other => other,
         };
-        lines.push(format!(
-            "  {:<18} {:<14} launches: {}",
-            state.name, display_state, state.launches_started
-        ));
-        if state.state == "fixed" {
-            lines.push("    Roblox is back inside the experience.".into());
+        let experience = if state.state == "fixed" {
+            "Active experience"
         } else if state.state == "rejoining" {
-            lines.push(
-                "    Disconnect detected. Restarted Roblox; checking the experience...".into(),
-            );
+            "Verifying reconnect"
         } else if state.state == "recovery unconfirmed" {
-            lines.push(
-                "    Roblox restarted, but the experience reconnect was not confirmed.".into(),
-            );
+            "Reconnect unconfirmed"
         } else if !state.experience.is_empty() {
-            lines.push(format!("    {}", state.experience));
-        }
-        if !state.last_error.is_empty() && state.state != "rejoining" {
-            lines.push(format!("    {}", state.last_error));
+            state.experience.as_str()
+        } else {
+            "Waiting for status"
+        };
+        lines.push(format!(
+            "{:<20.20} {:<14.14} {:>8}  {}",
+            state.name, display_state, state.launches_started, experience
+        ));
+        if !state.last_error.is_empty() && state.state != "rejoining" && state.state != "fixed" {
+            lines.push(format!(
+                "  ! {}",
+                state.last_error.chars().take(110).collect::<String>()
+            ));
         }
     }
-    lines.push("────────────────────────────────────────────────────".into());
-    lines.push(stop_hint().into());
+    lines.push(String::new());
+    lines.push("Ctrl+C: stop monitor   |   rejoiner stop: stop from another terminal".into());
     lines.join("\n")
 }
-fn render_status(dashboard: &str) {
+fn render_status(dashboard: &str, previous: &str) {
     let mut stdout = io::stdout();
-    if stdout.is_terminal() && std::env::var_os("NO_COLOR").is_none() {
-        let _ = write!(stdout, "\x1b[2J\x1b[H{dashboard}");
+    if stdout.is_terminal() {
+        // Clear and redraw at the same cursor position in interactive terminals.
+        let _ = write!(stdout, "\x1b[2J\x1b[H{dashboard}\x1b[J");
     } else {
-        let _ = writeln!(stdout, "{dashboard}");
+        // IDE output panes and redirected logs cannot redraw. Emit only changed rows
+        // instead of appending the entire dashboard on every state transition.
+        let old: Vec<&str> = previous.lines().collect();
+        for (index, line) in dashboard.lines().enumerate() {
+            if old.get(index).copied() != Some(line) {
+                let _ = writeln!(stdout, "{line}");
+            }
+        }
     }
     let _ = stdout.flush();
 }

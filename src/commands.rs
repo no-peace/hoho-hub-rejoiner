@@ -701,8 +701,12 @@ pub(super) fn start_monitor(
         None
     } else {
         match select_profile(&config)? {
-            Some(target) => Some(target),
-            None => return Ok(()),
+            ProfileSelection::Target(target) => Some(*target),
+            ProfileSelection::All => {
+                validate_all_profiles(&config)?;
+                None
+            }
+            ProfileSelection::Cancel => return Ok(()),
         }
     };
 
@@ -725,7 +729,13 @@ pub(super) fn start_monitor(
 
     monitor::run(config, paths, selected, backends)
 }
-fn select_profile(config: &AppConfig) -> Result<Option<crate::config::TargetConfig>> {
+enum ProfileSelection {
+    Target(Box<crate::config::TargetConfig>),
+    All,
+    Cancel,
+}
+
+fn select_profile(config: &AppConfig) -> Result<ProfileSelection> {
     use std::io::{IsTerminal, Write};
     if !std::io::stdin().is_terminal() {
         anyhow::bail!("The account picker needs an interactive terminal. Use 'rejoiner start --target NAME' or 'rejoiner start --all'.");
@@ -751,21 +761,43 @@ fn select_profile(config: &AppConfig) -> Result<Option<crate::config::TargetConf
             state
         );
     }
+    let enabled_count = config
+        .targets
+        .iter()
+        .filter(|target| target.enabled)
+        .count();
+    println!();
+    println!("   A. Start all enabled profiles ({enabled_count})");
     println!("   0. Cancel");
     println!();
 
     loop {
-        print!("Choose a profile [0-{}]: ", config.targets.len());
+        print!(
+            "Choose a profile [1-{}], A for bulk, or 0 to cancel: ",
+            config.targets.len()
+        );
         std::io::stdout().flush()?;
         let mut input = String::new();
         if std::io::stdin().read_line(&mut input)? == 0 {
             anyhow::bail!("No selection received; start cancelled.");
         }
-        let choice = input.trim().parse::<usize>();
+        let trimmed = input.trim();
+        if trimmed.eq_ignore_ascii_case("a") {
+            if enabled_count == 0 {
+                ui::warning("There are no enabled profiles to monitor.");
+                continue;
+            }
+            validate_all_profiles(config)?;
+            ui::success(&format!(
+                "Bulk monitoring selected: {enabled_count} enabled profile(s)."
+            ));
+            return Ok(ProfileSelection::All);
+        }
+        let choice = trimmed.parse::<usize>();
         match choice {
             Ok(0) => {
                 ui::info("Start cancelled.");
-                return Ok(None);
+                return Ok(ProfileSelection::Cancel);
             }
             Ok(index) if (1..=config.targets.len()).contains(&index) => {
                 let target = &config.targets[index - 1];
@@ -778,9 +810,11 @@ fn select_profile(config: &AppConfig) -> Result<Option<crate::config::TargetConf
                 }
                 println!();
                 ui::success(&format!("Selected '{}' · {}", target.name, target.package));
-                return Ok(Some(target.clone()));
+                return Ok(ProfileSelection::Target(Box::new(target.clone())));
             }
-            _ => ui::warning("Enter one of the listed account numbers, or 0 to cancel."),
+            _ => {
+                ui::warning("Enter an account number, A for all enabled profiles, or 0 to cancel.")
+            }
         }
     }
 }
