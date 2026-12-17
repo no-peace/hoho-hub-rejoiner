@@ -884,8 +884,8 @@ mod tests {
     #[test]
     fn focused_display_parser_rejects_package_prefix_collisions() {
         let output = concat!(
-            "Display: mDisplayId=2 (organized)\\n",
-            "  mCurrentFocus=Window{ab02 u0 com.roblox.client2/com.roblox.client2.ActivityNativeMain}\\n",
+            "Display: mDisplayId=2 (organized)\n",
+            "  mCurrentFocus=Window{ab02 u0 com.roblox.client2/com.roblox.client2.ActivityNativeMain}\n",
         );
         assert_eq!(parse_focused_display_id(output, "com.roblox.client"), None);
     }
