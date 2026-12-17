@@ -313,10 +313,11 @@ impl AdbBackend {
         let _ = self.shell(&["rm", "-f", &remote_path]);
 
         let capture = (|| -> Result<Zeroizing<String>> {
-            let _ = self.run(
+            let dump = self.run(
                 &["shell", "uiautomator", "dump", "--compressed", &remote_path],
                 UI_DUMP_TIMEOUT,
             )?;
+            validate_ui_dump_completion(dump.timed_out, dump.success())?;
 
             let size = self.shell(&["wc", "-c", &remote_path])?;
             if !size.success() {
@@ -484,6 +485,16 @@ impl DeviceBackend for AdbBackend {
         }
         Ok(true)
     }
+}
+
+fn validate_ui_dump_completion(timed_out: bool, succeeded: bool) -> Result<()> {
+    if timed_out {
+        bail!("Android UI hierarchy capture timed out.");
+    }
+    if !succeeded {
+        bail!("Android could not capture the UI hierarchy.");
+    }
+    Ok(())
 }
 
 pub fn parse_devices(output: &str) -> Vec<AdbDevice> {
@@ -762,6 +773,17 @@ fn parse_physical_display_id(output: &str, logical_display: u32) -> Option<Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rejects_timed_out_or_failed_ui_hierarchy_capture() {
+        assert!(validate_ui_dump_completion(true, true).is_err());
+        assert!(validate_ui_dump_completion(false, false).is_err());
+    }
+
+    #[test]
+    fn accepts_successful_ui_hierarchy_capture() {
+        assert!(validate_ui_dump_completion(false, true).is_ok());
+    }
 
     #[test]
     fn parses_adb_devices_and_states() {
