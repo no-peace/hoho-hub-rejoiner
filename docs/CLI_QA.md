@@ -100,3 +100,18 @@ The production command `rejoiner login status "Main Account"` still returned `Un
 A temporary OpenCV Hough-circle experiment on the local screenshots detected both expected corner control circles in the post-overlay lobby and active-round captures. It did not detect the pair in the idle-disconnect dialog or in an obstructed key-overlay capture. This is a promising additional visual signal, not yet a validated detector: the sample is one game, one emulator image, and a small number of screenshots. OpenCV is not a project dependency and no image-processing code was added. Screenshots were kept local for the experiment and are not committed.
 
 No monitor or automatic recovery was started for this second-game test. The real account profile still targets Blox Fruits (Place ID 2753915549), so starting recovery could have launched the wrong experience. VM0 remains running; VM1 was not touched. This confirms that the app can join and render a second experience, but not that automatic rejoin or general active-session detection works for it.
+
+
+## Post-follow-up production rebuild
+
+After the Natural Disaster Survival test and the wording correction for an Unknown login-screen result:
+- `cargo fmt --check`: passed.
+- `cargo test --locked -- --test-threads=1`: 111 passed, 0 failed.
+- `cargo clippy --locked -- -D warnings`: passed.
+- Windows x64 release build via `scripts/build-release.ps1 -WindowsOnly -OutputDirectory dist\release`: passed.
+- Production executable size: 8,537,756 bytes.
+- Production executable SHA-256: `b351e5b6f844eb37cc2139126846e7481e347cff34982a098e5f2a80dd35c9dd`; `SHA256SUMS.txt` matches.
+- Production `login status Main Account` was rerun against the Natural Disaster Survival round. It remained `Unknown`, and now correctly explains that Unknown does not mean logged out.
+- Production `mumu list` confirmed VM0 running/ready and VM1 stopped; `adb list` confirmed VM0 at `127.0.0.1:16384` in the `device` state.
+- Temporary local screenshots used for the visual-control experiment were deleted. No raw screenshots or OCR text were committed.
+- No CI or GitHub Actions were run.
