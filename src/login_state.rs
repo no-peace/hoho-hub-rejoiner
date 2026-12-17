@@ -324,12 +324,22 @@ pub fn classify_ocr(text: &str) -> LoginState {
         return LoginState::Unknown;
     }
 
-    let normalized = Zeroizing::new(
-        text.to_ascii_lowercase()
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" "),
-    );
+    // Normalize whitespace directly into the zeroizing buffer. Collecting
+    // split tokens into a temporary Vec before joining added an allocation
+    // proportional to the number of OCR words on every visual probe.
+    let mut normalized = Zeroizing::new(String::with_capacity(text.len()));
+    let mut pending_space = false;
+    for character in text.chars() {
+        if character.is_whitespace() {
+            pending_space = !normalized.is_empty();
+        } else {
+            if pending_space {
+                normalized.push(' ');
+                pending_space = false;
+            }
+            normalized.push(character.to_ascii_lowercase());
+        }
+    }
     if normalized.is_empty() {
         return LoginState::Unknown;
     }
