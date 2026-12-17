@@ -169,3 +169,22 @@ Validation:
 - `cargo fmt --check`: passed; `cargo test --locked -- --test-threads=1`: 115 passed, 0 failed; `cargo clippy --locked -- -D warnings`: passed. The binary file-output runner also has a timeout regression test.
 - Windows x64 release build: passed. Executable size: 8,552,276 bytes. SHA-256: `f7cc2283475a3e7479b9cdbca11dc9a6bc51d2619a46b9ed81e674e9badd48a2`; checksum manifest matches.
 - VM0 remains running/ADB-ready; VM1 remains stopped and untouched. No CI/GitHub Actions were run.
+
+
+## Idle-disconnect classifier follow-up — 2026-12-17
+
+The live MuMu VM0 session exposed Roblox's exact idle-disconnect message: "You were disconnected for being idle 20 minutes (Error Code: 278)". The OCR and UI hierarchy classifiers now recognize the explicit phrase "disconnected for being idle" as `ExperienceDisconnected`. They do not accept the numeric code alone. Regression assertions cover both the full message and the code-only negative case.
+
+Local Windows x64 validation after the change:
+- `cargo fmt --check`: passed.
+- `cargo test --locked -- --test-threads=1`: 115 passed, 0 failed.
+- `cargo clippy --locked -- -D warnings`: passed.
+- Windows x64 release build via `scripts/build-release.ps1 -WindowsOnly -OutputDirectory dist\release`: passed.
+- Production executable: 8,552,261 bytes.
+- SHA-256: `0a3663bad7b49b537736a59e5354620c492976fcb835067991a401f34ca22924`; `SHA256SUMS.txt` matches.
+- Production `login status Main Account`: Roblox foreground, likely inside an experience based on visual text evidence. This was the Blox Fruits team-selection screen, not proof of server connectivity.
+- `mumu list`: VM0 running/ADB-ready at `127.0.0.1:16384`; VM1 stopped.
+- Working tree clean and synchronized with `origin/main`.
+- No CI/GitHub Actions were run.
+
+The exact Error 278 idle-dialog was observed in a screenshot but was not replayed through the newly rebuilt production executable. Its classification is covered by unit tests; end-to-end automatic recovery from an idle timeout remains unverified.
