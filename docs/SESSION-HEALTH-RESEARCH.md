@@ -99,6 +99,20 @@ A second controlled MuMu Android 15 test validated the screenshot/OCR path and i
 
 This validates one end-to-end live recovery cycle on one Roblox game and one MuMu Android 15 instance. It does not establish that all Roblox games expose equally readable gameplay text, nor does it prove server connectivity independently of the client UI. The generic classifier must be validated on additional games before claiming broad detection accuracy.
 
+## Second-experience observation — Natural Disaster Survival (2026-12-17)
+
+A follow-up live test successfully entered Natural Disaster Survival (Place ID 189707) on MuMu Android 15 VM0. The previous apparent tap failure was a coordinate-selection error: the screenshot showed Roblox's idle-disconnect dialog (Error Code 278), not the game-details Play button. Android's input service confirmed logical display 2 was focused and had a touchscreen viewport; injecting a touch at the actual Reconnect control restored the experience. After dismissing an in-game overlay and accepting the experience's welcome prompt, a live round began and displayed a Sandstorm warning, the player's avatar, and the standard mobile movement/jump controls.
+
+Despite the visible active round, `rejoiner login status "Main Account"` returned `Unknown (no reliable experience indicator)`. The current OCR classifier's two-marker threshold did not match this game's visible HUD. This is a confirmed false-negative for one active-game screenshot. Do not solve it by adding Natural Disaster Survival-specific terms or by broadly lowering the text threshold; either would risk game-specific overfitting and false positives.
+
+### Candidate visual signal: paired mobile controls
+
+A local, temporary OpenCV Hough-circle experiment found the expected left movement-control circle and right jump-control circle together in the lobby and active-round captures. The pair was absent in the idle-disconnect dialog capture and was not jointly detected in an obstructed key-overlay capture. This suggests that paired Roblox mobile controls may provide a useful non-text positive signal when Roblox is running on an Android touchscreen emulator.
+
+This remains exploratory, not a production signal. Evidence is limited to one Roblox experience, one MuMu Android 15 image, and a handful of screenshots. Other experiences can hide, replace, move, or restyle controls; overlays can also produce circular shapes. The experiment used OpenCV on the test host, which is not a project dependency. No image classifier has been added, no raw screenshots or OCR text were committed, and the candidate must not influence automatic recovery until tested against Roblox Home, details, loading, lobby, active gameplay, disconnect, and modal states across multiple experiences and device layouts.
+
+The monitor was deliberately not started for this test: the saved account target still points to Blox Fruits (Place ID 2753915549), so recovery could have launched the wrong game. VM0 was left running and VM1 was not touched. This test establishes a successful second-experience join and a detection false-negative; it does not establish automatic rejoin compatibility for Natural Disaster Survival.
+
 ## /proc and network counter correction
 
 /proc/<pid>/net exposes network information for the process's network namespace, not counters owned by that PID. In particular, /proc/<pid>/net/dev reports interface-level statistics, so sampling it cannot attribute RakNet traffic to Roblox.
