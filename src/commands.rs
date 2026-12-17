@@ -1,6 +1,8 @@
 #[cfg(windows)]
 use crate::cli::LoginCommands;
 use crate::cli::{TargetCommands, VERSION};
+#[cfg(not(windows))]
+use crate::platform;
 #[cfg(windows)]
 use crate::{adb, login_state, mumu};
 use crate::{
@@ -123,7 +125,9 @@ pub(super) fn show_status(paths: &AppPaths, json: bool) -> Result<()> {
 }
 
 pub(super) fn test_target(paths: &AppPaths, query: &str) -> Result<()> {
-    let mut config = AppConfig::load(&paths.config_file)?;
+    let config = AppConfig::load(&paths.config_file)?;
+    #[cfg(windows)]
+    let mut config = config;
     #[cfg(windows)]
     assign_default_mumu_instances(paths, &mut config)?;
     let target_index = find_target_index(&config, query)?;
@@ -523,6 +527,7 @@ fn set_target_enabled(paths: &AppPaths, name: &str, enabled: bool) -> Result<()>
     Ok(())
 }
 
+#[cfg(windows)]
 fn set_target_device(paths: &AppPaths, name: &str, serial: Option<&str>) -> Result<()> {
     if serial.is_some_and(|value| {
         value.is_empty()
@@ -550,6 +555,7 @@ fn set_target_device(paths: &AppPaths, name: &str, serial: Option<&str>) -> Resu
     }
     Ok(())
 }
+#[cfg(windows)]
 fn set_target_mumu(paths: &AppPaths, name: &str, vm_index: Option<u32>) -> Result<()> {
     if !cfg!(windows) {
         anyhow::bail!("MuMu VM assignments are available only in the Windows build.");

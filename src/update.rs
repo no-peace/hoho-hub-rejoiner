@@ -64,6 +64,9 @@ pub enum CheckResult {
 }
 
 pub fn check_and_prompt(paths: &AppPaths, force: bool) -> Result<CheckResult> {
+    if !cfg!(any(windows, target_os = "android")) {
+        return Ok(CheckResult::Unavailable);
+    }
     if !force && !due_for_check(paths) {
         return Ok(CheckResult::Throttled);
     }
@@ -88,7 +91,6 @@ pub fn check_and_prompt(paths: &AppPaths, force: bool) -> Result<CheckResult> {
     else {
         return Ok(CheckResult::Unavailable);
     };
-    record_check(paths);
     if manifest.schema_version != 1 || manifest.channel != "stable" {
         return Ok(CheckResult::Unavailable);
     }
@@ -99,6 +101,9 @@ pub fn check_and_prompt(paths: &AppPaths, force: bool) -> Result<CheckResult> {
         Ok(value) if manifest.tag == format!("v{value}") => value,
         _ => return Ok(CheckResult::Unavailable),
     };
+    // Do not throttle future checks while the release channel is disabled.
+    // A maintainer may enable a release immediately after this check.
+    record_check(paths);
     let local = Version::parse(env!("CARGO_PKG_VERSION"))?;
     if remote <= local {
         return Ok(CheckResult::Current);
@@ -248,6 +253,7 @@ fn install_release(paths: &AppPaths, agent: &ureq::Agent, manifest: &UpdateManif
         if !reported.contains(&manifest.version) {
             bail!("Downloaded binary version does not match the update manifest.");
         }
+        #[cfg(any(windows, target_os = "android"))]
         let current =
             std::env::current_exe().context("Could not locate the installed executable")?;
         #[cfg(windows)]
@@ -279,6 +285,10 @@ fn install_release(paths: &AppPaths, agent: &ureq::Agent, manifest: &UpdateManif
                 bail!("New binary failed its post-install check; previous version restored.");
             }
             Ok(())
+        }
+        #[cfg(not(any(windows, target_os = "android")))]
+        {
+            bail!("Automatic binary updates are supported on Android/Termux and Windows.");
         }
     })();
     #[cfg(target_os = "android")]

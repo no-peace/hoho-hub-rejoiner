@@ -73,6 +73,8 @@ struct Runtime {
     #[cfg(windows)]
     session_kick_pending: bool,
     #[cfg(windows)]
+    session_kick_latched: bool,
+    #[cfg(windows)]
     terminal_failure_pending: bool,
     #[cfg(windows)]
     terminal_failure_reason: String,
@@ -164,6 +166,8 @@ pub fn run(
                 last_kick_at: None,
                 #[cfg(windows)]
                 session_kick_pending: false,
+                #[cfg(windows)]
+                session_kick_latched: false,
                 #[cfg(windows)]
                 terminal_failure_pending: false,
                 #[cfg(windows)]
@@ -277,11 +281,15 @@ pub fn run(
                             runtime.last_session_observation_at = None;
                             runtime.session_disconnect_checks = 0;
                         } else {
-                            let previous_observation = runtime.last_session_observation;
+                            let (new_kick_observation, kick_latched) =
+                                kick_screen_transition(runtime.session_kick_latched, observation);
+                            runtime.session_kick_latched = kick_latched;
                             runtime.state.experience = observation.label().to_owned();
                             if observation == crate::login_state::LoginState::ExperienceActive
-                                && (runtime.state.state == "rejoining"
-                                    || runtime.session_recovery_until.is_some())
+                                && recovery_can_be_confirmed(
+                                    &runtime.state.state,
+                                    runtime.session_recovery_until.is_some(),
+                                )
                             {
                                 runtime.state.state = "fixed".into();
                                 runtime.state.last_error.clear();
@@ -300,7 +308,7 @@ pub fn run(
                                 }
                                 crate::login_state::LoginState::ExperienceKicked => {
                                     runtime.session_disconnect_checks = 0;
-                                    if kick_is_new_observation(previous_observation) {
+                                    if new_kick_observation {
                                         runtime.session_kick_count =
                                             runtime.session_kick_count.saturating_add(1);
                                         runtime.last_kick_at = Some(now);
@@ -512,15 +520,7 @@ pub fn run(
                 let running_since = *runtime.running_since.get_or_insert(now);
                 #[cfg(windows)]
                 if healthy_session_stable(running_since, now)
-                    && !matches!(
-                        runtime.last_session_observation,
-                        Some(
-                            crate::login_state::LoginState::ExperienceDisconnected
-                                | crate::login_state::LoginState::NetworkError
-                                | crate::login_state::LoginState::ExperienceKicked
-                                | crate::login_state::LoginState::ExperienceBanned
-                        )
-                    )
+                    && healthy_session_can_reset_failures(runtime.last_session_observation)
                 {
                     runtime.state.consecutive_failures = 0;
                     runtime.state.last_error.clear();
@@ -706,6 +706,7 @@ pub fn run(
                 runtime.last_session_observation_at = None;
                 runtime.session_disconnect_checks = 0;
                 runtime.session_recovery_until = None;
+                runtime.session_kick_latched = false;
             }
             if let Some(deadline) = runtime.loading_until {
                 if now < deadline {
@@ -1024,8 +1025,15 @@ fn session_disconnect_confirmed(checks: u32) -> bool {
 }
 
 #[cfg(windows)]
-fn kick_is_new_observation(previous: Option<crate::login_state::LoginState>) -> bool {
-    previous != Some(crate::login_state::LoginState::ExperienceKicked)
+fn kick_screen_transition(
+    was_latched: bool,
+    observation: crate::login_state::LoginState,
+) -> (bool, bool) {
+    match observation {
+        crate::login_state::LoginState::ExperienceKicked => (!was_latched, true),
+        crate::login_state::LoginState::Unknown => (false, was_latched),
+        _ => (false, false),
+    }
 }
 
 #[cfg(windows)]
@@ -1109,6 +1117,17 @@ fn stop_hint() -> &'static str {
     }
 }
 
+#[cfg(windows)]
+fn healthy_session_can_reset_failures(observation: Option<crate::login_state::LoginState>) -> bool {
+    observation == Some(crate::login_state::LoginState::ExperienceActive)
+}
+
+#[cfg(windows)]
+fn recovery_can_be_confirmed(state: &str, has_recovery_deadline: bool) -> bool {
+    has_recovery_deadline || matches!(state, "rejoining" | "recovery unconfirmed")
+}
+
+#[cfg(windows)]
 fn process_alive_state(current: &str) -> &'static str {
     if current.starts_with("paused") {
         if current == "paused (VM stop failed)" {
@@ -1260,14 +1279,40 @@ fn write_snapshot(
 #[cfg(test)]
 mod tests {
     use super::{
-        counted_launch_total, healthy_session_stable, needs_attention, process_alive_state,
-        required_absence_checks, retry_delay, should_write_snapshot, MIN_HEALTHY_SESSION,
+        counted_launch_total, healthy_session_stable, needs_attention, required_absence_checks,
+        retry_delay, should_write_snapshot, MIN_HEALTHY_SESSION,
     };
     #[cfg(windows)]
-    use super::{session_probe_due, SESSION_PROBE_INTERVAL, SESSION_PROBE_TIMEOUT};
+    use super::{
+        healthy_session_can_reset_failures, kick_screen_transition, process_alive_state,
+        recovery_can_be_confirmed, session_probe_due, SESSION_PROBE_INTERVAL,
+        SESSION_PROBE_TIMEOUT,
+    };
     use crate::config::GlobalConfig;
     use std::time::{Duration, Instant};
 
+    #[cfg(windows)]
+    #[test]
+    fn only_positive_active_experience_evidence_resets_failure_history() {
+        use crate::login_state::LoginState::{ExperienceActive, Loading, Unknown};
+
+        assert!(healthy_session_can_reset_failures(Some(ExperienceActive)));
+        assert!(!healthy_session_can_reset_failures(Some(Loading)));
+        assert!(!healthy_session_can_reset_failures(Some(Unknown)));
+        assert!(!healthy_session_can_reset_failures(None));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn active_experience_can_confirm_recovery_after_the_timeout_was_reported() {
+        assert!(recovery_can_be_confirmed("rejoining", false));
+        assert!(recovery_can_be_confirmed("recovery unconfirmed", false));
+        assert!(recovery_can_be_confirmed("cooldown", true));
+        assert!(!recovery_can_be_confirmed("running", false));
+        assert!(!recovery_can_be_confirmed("fixed", false));
+    }
+
+    #[cfg(windows)]
     #[test]
     fn alive_process_preserves_terminal_recovery_states() {
         assert_eq!(
@@ -1380,14 +1425,23 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn the_same_persistent_kick_screen_is_not_counted_as_a_new_kick() {
-        assert!(!super::kick_is_new_observation(Some(
-            crate::login_state::LoginState::ExperienceKicked
-        )));
-        assert!(super::kick_is_new_observation(None));
-        assert!(super::kick_is_new_observation(Some(
-            crate::login_state::LoginState::Loading
-        )));
+    fn persistent_kick_screen_is_not_counted_again_after_unknown_observations() {
+        use crate::login_state::LoginState::{ExperienceKicked, Loading, Unknown};
+
+        assert_eq!(
+            kick_screen_transition(false, ExperienceKicked),
+            (true, true)
+        );
+        assert_eq!(kick_screen_transition(true, Unknown), (false, true));
+        assert_eq!(
+            kick_screen_transition(true, ExperienceKicked),
+            (false, true)
+        );
+        assert_eq!(kick_screen_transition(true, Loading), (false, false));
+        assert_eq!(
+            kick_screen_transition(false, ExperienceKicked),
+            (true, true)
+        );
     }
 
     #[cfg(windows)]

@@ -7,6 +7,8 @@ Hoho Rejoiner ships as two platform-specific builds from one Rust codebase:
 
 End users install prebuilt binaries. They do not need Rust, Cargo, Git, Clang, the Android NDK, or a compiler.
 
+> **Current release status (2026-12-18):** The stable channel is disabled and no matching GitHub Release is published. Both public installers intentionally refuse installation until the maintainer publishes the required assets and enables the manifest. Local source builds are available to maintainers; this is not yet a public stable download.
+
 ## Android / Termux
 
 Install the official Termux app, then run:
@@ -45,7 +47,7 @@ Open PowerShell and run:
 irm https://raw.githubusercontent.com/no-peace/hoho-hub-rejoiner/main/install-windows.ps1 | iex
 ```
 
-The installer downloads the Windows x64 release, verifies its SHA-256 checksum and version, and installs it under:
+The installer reads `updates/stable.json` first and refuses to install while `enabled` is false. When the channel is enabled, it requires a published GitHub Release matching the manifest tag, verifies the Windows x64 asset against `SHA256SUMS.txt`, checks the executable version, and installs it under:
 
 ```text
 %LOCALAPPDATA%\\Programs\\HohoRejoiner
@@ -95,8 +97,8 @@ Private-server links, access codes, and Job IDs are preserved in the account con
 
 The application checks the GitHub stable manifest no more than once per 24 hours. The maintainer controls whether a new stable version is offered by editing `updates/stable.json`:
 
-- `enabled: false`: clients do not offer the new update, and the Termux installer refuses to install from the stable channel.
-- `enabled: true`: clients compare the configured version/tag with their installed version and ask before installing.
+- `enabled: false`: clients do not offer the new update, and both the Termux and Windows installers refuse to install from the stable channel.
+- `enabled: true`: clients compare the configured version/tag with their installed version and ask before installing. The matching published release and required platform assets must already exist.
 
 The matching GitHub Release must be published with the correct platform assets and `SHA256SUMS.txt` before enabling the switch. Users can also run `rejoiner update` for a manual check.
 

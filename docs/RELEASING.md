@@ -4,16 +4,18 @@ Releases are built manually on the maintainer's Windows PC. Do not use GitHub Ac
 
 ## Build requirements
 
-- Rust toolchain installed on the maintainer PC.
-- `cargo-ndk` (`cargo install cargo-ndk --locked`).
+- Rust toolchain installed on the maintainer PC or WSL 2.
 - Android NDK installed locally.
-- The NDK path supplied through `ANDROID_NDK_HOME` or the script's `-NdkPath` parameter.
+- For the PowerShell all-in-one build: `cargo-ndk` (`cargo install cargo-ndk --locked`).
+- For the WSL build path: NDK Linux x86_64 LLVM toolchain and Rust Android targets; `scripts/build-android-wsl.sh` installs missing Rust targets when required.
 
 The Android NDK is required only on the maintainer's build machine. Rust's Android targets need the NDK's LLVM linker, Android sysroot, and target libraries. End users do not install the NDK or compile anything.
 
 To keep the NDK removable, install it in a dedicated directory such as `tools/android-ndk` inside the repository, and set `ANDROID_NDK_HOME` only for the build session. Removing that directory and clearing the environment variable removes the temporary toolchain. Do not install it globally unless you want Android development tools for other projects.
 
 ## Build all release binaries
+
+### PowerShell build
 
 From the repository root in PowerShell:
 
@@ -36,15 +38,30 @@ The script produces:
 
 Use `-AndroidOnly` to skip the Windows binary. Use `-WindowsOnly` to build the Windows binary without an NDK. The script checks that each target output exists and generates checksums from the actual artifacts.
 
+### WSL build (without cargo-ndk)
+
+When the NDK is installed inside WSL (default fallback: `$HOME/Android/android-ndk-r29`), build Windows first, then add Android assets without deleting the Windows executable:
+
+```powershell
+.\scripts\build-release.ps1 -WindowsOnly -OutputDirectory "dist\release"
+```
+
+```bash
+cd /mnt/c/Users/<user>/path/to/hoho-hub-rejoiner
+bash scripts/build-android-wsl.sh dist/release
+```
+
+The WSL script builds all four Android ABIs with the NDK's API-23 Clang wrappers, preserves existing files in the output directory, and regenerates one combined `SHA256SUMS.txt`. Set `ANDROID_NDK_HOME` or `ANDROID_API_LEVEL` to override its defaults.
+
 ## Publish a stable release
 
 1. Update the package version in `Cargo.toml` and keep the repository's version metadata consistent.
 2. Run the local quality gates:
    ```powershell
    cargo fmt --check
-   cargo check --workspace
-   cargo test --workspace
-   cargo clippy --workspace --all-targets -- -D warnings
+   cargo check --locked --all-targets
+   cargo test --locked
+   cargo clippy --locked --all-targets -- -D warnings
    ```
 3. Build the release artifacts with `scripts/build-release.ps1`.
 4. Verify each binary's version output and checksum.

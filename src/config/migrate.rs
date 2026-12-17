@@ -55,12 +55,22 @@ pub(super) fn migrate_legacy_config(raw: &str) -> Result<AppConfig> {
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or("")
                 .trim();
-            let place_id = object
-                .get("place_id")
+            let private_link = object
+                .get("private_link")
                 .and_then(serde_json::Value::as_str)
-                .filter(|value| !value.is_empty())
-                .or_else(|| games.get(game).map(String::as_str))
-                .unwrap_or("");
+                .unwrap_or("")
+                .to_owned();
+            let has_private_link = !private_link.trim().is_empty();
+            let place_id = if has_private_link {
+                ""
+            } else {
+                object
+                    .get("place_id")
+                    .and_then(serde_json::Value::as_str)
+                    .filter(|value| !value.is_empty())
+                    .or_else(|| games.get(game).map(String::as_str))
+                    .unwrap_or("")
+            };
             targets.push(TargetConfig {
                 name: if name.is_empty() {
                     format!("Account {}", index + 1)
@@ -74,21 +84,25 @@ pub(super) fn migrate_legacy_config(raw: &str) -> Result<AppConfig> {
                     .and_then(serde_json::Value::as_bool)
                     .unwrap_or(true),
                 place_id: place_id.to_owned(),
-                access_code: object
-                    .get("access_code")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or("")
-                    .to_owned(),
-                job_id: object
-                    .get("job_id")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or("")
-                    .to_owned(),
-                private_link: object
-                    .get("private_link")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or("")
-                    .to_owned(),
+                access_code: if has_private_link {
+                    String::new()
+                } else {
+                    object
+                        .get("access_code")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or("")
+                        .to_owned()
+                },
+                job_id: if has_private_link {
+                    String::new()
+                } else {
+                    object
+                        .get("job_id")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or("")
+                        .to_owned()
+                },
+                private_link,
                 adb_serial: None,
                 mumu_vm_index: None,
                 mumu_auto_start: true,

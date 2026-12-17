@@ -8,6 +8,7 @@ mod unix_impl {
             fs::{FileTypeExt, PermissionsExt},
             net::{UnixListener, UnixStream},
         },
+        path::PathBuf,
         sync::{
             atomic::{AtomicBool, Ordering},
             Arc,

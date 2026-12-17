@@ -70,8 +70,30 @@ if ($buildAndroid) {
 $version = (Select-String -Path "Cargo.toml" -Pattern '^version\s*=\s*"([^"]+)"').Matches.Groups[1].Value
 if (-not $version) { Stop-Build "Could not read package version from Cargo.toml." }
 
-$output = Join-Path $repoRoot $OutputDirectory
-if (Test-Path $output) { Remove-Item $output -Recurse -Force }
+$repoRootFull = [System.IO.Path]::GetFullPath($repoRoot).TrimEnd('\')
+$output = [System.IO.Path]::GetFullPath((Join-Path $repoRoot $OutputDirectory))
+$repoPrefix = $repoRootFull + '\'
+if (-not $output.StartsWith($repoPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+    Stop-Build "OutputDirectory must be a child directory of the repository; refusing to clean an external path."
+}
+if (Test-Path $output -PathType Leaf) {
+    Stop-Build "OutputDirectory points to a file, not a directory."
+}
+
+# Do not follow junctions/symlinks while validating a directory that will be deleted.
+$relativeOutput = $output.Substring($repoPrefix.Length)
+$cursor = $repoRootFull
+foreach ($segment in ($relativeOutput -split '[\\/]+')) {
+    if (-not $segment) { continue }
+    $cursor = Join-Path $cursor $segment
+    if (Test-Path $cursor) {
+        $item = Get-Item -LiteralPath $cursor -Force
+        if (($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+            Stop-Build "OutputDirectory contains a junction or symbolic link; refusing to remove it."
+        }
+    }
+}
+if (Test-Path $output) { Remove-Item -LiteralPath $output -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $output | Out-Null
 
 if ($buildAndroid) {

@@ -20,13 +20,34 @@ try {
     if ($manifest.schema_version -ne 1 -or $manifest.channel -ne "stable") {
         Stop-Install "The stable release manifest is invalid."
     }
+    if ($manifest.enabled -isnot [bool]) {
+        Stop-Install "The stable release manifest is missing a valid Boolean 'enabled' field."
+    }
+    if (-not $manifest.enabled) {
+        Stop-Install "The stable release channel is disabled by the maintainer. No files were installed or changed."
+    }
     if ($manifest.version -notmatch '^\d+\.\d+\.\d+([+-][A-Za-z0-9.-]+)?$' -or $manifest.tag -ne "v$($manifest.version)") {
         Stop-Install "The stable release version or tag is invalid."
     }
 
-    $release = Invoke-RestMethod -Uri "$ApiBase/releases/tags/$($manifest.tag)" -Headers @{ "User-Agent" = "Hoho-Rejoiner-Installer"; "Accept" = "application/vnd.github+json" }
+    try {
+        $release = Invoke-RestMethod -Uri "$ApiBase/releases/tags/$($manifest.tag)" -Headers @{ "User-Agent" = "Hoho-Rejoiner-Installer"; "Accept" = "application/vnd.github+json" }
+    }
+    catch {
+        $statusCode = $null
+        if ($_.Exception.Response -and $_.Exception.Response.StatusCode) {
+            $statusCode = [int]$_.Exception.Response.StatusCode
+        }
+        if ($statusCode -eq 404) {
+            Stop-Install "No published GitHub Release exists for stable tag '$($manifest.tag)'. Publish that tag with the required Windows executable and SHA256SUMS.txt, then enable the stable manifest."
+        }
+        Stop-Install "Could not retrieve GitHub Release '$($manifest.tag)': $($_.Exception.Message)"
+    }
     if ($release.tag_name -ne $manifest.tag -or $release.draft -or $release.prerelease) {
         Stop-Install "The configured tag is not a published stable release."
+    }
+    if (-not $release.assets) {
+        Stop-Install "The published release has no downloadable assets."
     }
     $asset = $release.assets | Where-Object name -eq $AssetName | Select-Object -First 1
     $sums = $release.assets | Where-Object name -eq "SHA256SUMS.txt" | Select-Object -First 1

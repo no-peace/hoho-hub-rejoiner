@@ -134,6 +134,7 @@ mod tests {
         assert!(config.validate().is_ok());
     }
 
+    #[cfg(windows)]
     #[test]
     fn rejects_adb_serials_that_look_like_options() {
         let mut config = sample();
@@ -268,6 +269,30 @@ mod tests {
     }
 
     #[test]
+    fn original_account_migration_prefers_private_link_over_place_and_access_fields() {
+        let raw = r#"{
+            "accounts": [{
+                "name":"Private",
+                "package":"com.roblox.client",
+                "game":"Blox Fruits",
+                "place_id":"2753915549",
+                "access_code":"legacy-access-code",
+                "job_id":"legacy-job-id",
+                "private_link":"https://www.roblox.com/share?code=abc",
+                "enabled":true
+            }],
+            "games":{"Blox Fruits":"2753915549"}
+        }"#;
+        let migrated = migrate_legacy_config(raw).unwrap();
+        let target = &migrated.targets[0];
+        assert_eq!(target.private_link, "https://www.roblox.com/share?code=abc");
+        assert!(target.place_id.is_empty());
+        assert!(target.access_code.is_empty());
+        assert!(target.job_id.is_empty());
+        assert!(migrated.validate().is_ok());
+    }
+
+    #[test]
     fn migration_prefers_a_private_link_without_mixing_place_parameters() {
         let raw = r#"{
             "global": {},
@@ -290,6 +315,7 @@ mod tests {
             "https://discord.com.attacker.example/api/webhooks/1/token".into();
         assert!(value.validate().is_err());
     }
+    #[cfg(windows)]
     #[test]
     fn rejects_duplicate_mumu_vm_assignments() {
         let mut value = sample();
@@ -305,6 +331,7 @@ mod tests {
             .contains("MuMu VM index 0 is assigned to more than one account"));
     }
 
+    #[cfg(windows)]
     #[test]
     fn rejects_mixed_fixed_adb_and_mumu_assignment() {
         let mut value = sample();

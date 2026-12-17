@@ -1,0 +1,95 @@
+# Hoho Rejoiner — Launch Readiness Audit
+
+**Date:** 2026-12-18
+**Branch:** `main`
+**Scope:** Rust CLI, Windows/MuMu recovery, Android/Termux runtime logic, configuration, installers, updater, build packaging, and current documentation. The separate APK was excluded from this pass, consistent with the existing project priority.
+
+## Executive result
+
+**Status: release candidate built; not ready for public stable release.** Windows and all four Android/Termux ABI binaries now build from the audited source. The stable release channel remains intentionally disabled and no matching GitHub Release/tag is published. No release was published or enabled.
+
+The Windows installer's reported 404 was caused by a real installer bug: it ignored `enabled: false` and called the GitHub Release API anyway. That behavior is fixed. The installer now exits before the API request when the channel is disabled, and provides a specific actionable message if an enabled manifest points to a missing release.
+
+## Findings fixed in this audit
+
+| Severity | Area | Finding | Resolution |
+|---|---|---|---|
+| High | Windows installer | Ignored the stable manifest's `enabled` switch and exposed a raw GitHub 404 | Validate the Boolean switch and stop before release lookup when disabled; translate 404 into a release/tag explanation |
+| High | Recovery state | A late positive active-experience observation could not change `NOT FIXED` to `FIXED` after the recovery deadline had cleared | Permit a later positive active observation to confirm a previously unconfirmed recovery |
+| High | Failure backoff | Any process-alive state other than a small list of explicit failures could clear consecutive failures, including Unknown/Loading | Windows failure history now resets only after stable process presence plus positive `ExperienceActive` evidence |
+| High | Kick policy | A persistent kick screen could be counted again if an intermediate visual probe returned Unknown | Added a kick-screen latch; Unknown observations retain it, and only known non-kick observations clear it |
+| Medium | Release build script | A caller-supplied output directory could resolve outside the repository and be recursively deleted | Canonicalize and constrain output paths to repository children; reject reparse points/junctions |
+| Medium | Legacy config migration | The original Python `accounts` format could contain both a private link and Place/access fields, causing an otherwise importable account to fail validation | Private link now takes precedence and incompatible Place/access/Job fields are cleared during migration |
+| Medium | Android cross-build | Windows-only imports/functions caused Android compilation errors and dead-code warnings | Gate platform-specific imports/functions and allow test-only Windows subprocess helpers to remain available without Android warning failures |
+
+Regression tests were added for the recovery-state, kick-latch, failure-reset, and legacy-migration cases. Windows-only ADB/MuMu assignment tests are now correctly gated so Linux builds test the supported non-Windows configuration instead of asserting Windows-only behavior.
+
+## Logic review coverage
+
+- **CLI and commands:** command dispatch, interactive picker, bulk mode, target enable/disable, default MuMu assignment, distinct-device validation, restart/stop flow, and status serialization.
+- **Configuration:** schema defaults, validation bounds, Roblox URL/Place ID checks, secret redaction, atomic persistence, and both legacy migration formats.
+- **Monitor:** primary-process checks, absence hysteresis, asynchronous visual probes, probe timeout/staleness, disconnect confirmation, recovery cooldown/backoff, cold-start counting, kick/ban handling, terminal VM-stop policy, snapshots, and dashboard state.
+- **ADB/device backend:** serial validation, package/process detection, focused display selection, screenshot/UI hierarchy capture, launch argument construction, force-stop, output sanitization, and reconnect boundaries.
+- **MuMu backend:** inventory parsing, VM-to-ADB endpoint mapping, readiness deadline, auto-start behavior, backend refresh, and VM-scoped stop.
+- **Visual classifier/OCR:** bounded XML parsing, per-node evidence, conservative disconnect/kick/ban/login classification, active-experience heuristics, OCR timeout and capture cleanup.
+- **Process/control/storage:** bounded subprocess execution, authenticated local stop channel, path discovery, atomic file replacement, and platform-specific process parsing.
+- **Notifications/updater:** Discord webhook allowlist, no-mention payloads, rate limiting/deduplication, manifest validation, release asset selection, SHA-256 verification, and staged update replacement.
+- **Install/build scripts:** Windows manifest and release checks, checksum/version verification, rollback path, PowerShell syntax, WSL Android build path, output cleanup boundaries, and release asset generation.
+
+This is a source-level logic review plus local automated verification. It is not proof of correctness on every Android/MuMu/Roblox version.
+
+## Local verification
+
+### Windows
+
+- `cargo fmt --check` — passed
+- `cargo check --locked --all-targets` — passed
+- `cargo test --locked` — 122 passed, 0 failed
+- `cargo clippy --locked --all-targets -- -D warnings` — passed
+- `cargo build --release --locked` — passed
+- `git diff --check` — passed
+- PowerShell parser validation — passed for `install-windows.ps1` and `scripts/build-release.ps1`
+- Windows installer disabled-channel test — passed; it stopped before release API lookup
+- Windows release executable — `--version` and `start --help` smoke checks passed
+
+### Linux / WSL host
+
+- `cargo fmt --check` — passed
+- `cargo check --locked --all-targets` — passed
+- `cargo test --locked` — 60 passed, 0 failed
+- `cargo clippy --locked --all-targets -- -D warnings` — passed
+- `cargo build --release --locked` — passed
+
+### Android / Termux
+
+- Android NDK r29 found in WSL; API 23 Clang wrappers used
+- `cargo check --locked --all-targets` — passed for ARM64, ARMv7, x86, and x86_64
+- `cargo clippy --locked --all-targets -- -D warnings` — passed for all four Android targets
+- `cargo test --no-run --locked` — test harness compiled for all four Android targets; tests were not executed on a physical Android device
+- Release binaries built for all four ABIs
+- ELF headers confirmed AArch64, ARM, Intel 80386, and x86_64 architectures
+- `scripts/build-android-wsl.sh` — Bash syntax passed; it built all four assets while preserving the Windows executable
+
+### Combined release candidate
+
+- Candidate directory: `dist/release-candidate-0.1.0`
+- Contains Windows x64 plus all four Android/Termux ABI binaries
+- Combined `SHA256SUMS.txt` verification passed for all five binaries
+- Final Windows x64 candidate SHA-256: `013b0cdf7b46327ba9ae5e36e147585cf908089bbeb905807051b8cb4abfe12e`
+- Final candidate was rebuilt after the final source changes; Windows `--version` and `start --help` smoke checks passed
+- Windows and WSL Android build output guards rejected external paths and preserved sentinel files
+- No CI or GitHub Actions were run
+
+## Release blockers and residual risks
+
+1. **No public stable release exists.** The stable manifest points to `v0.1.0` with `enabled: false`; GitHub has no published Release or tag. Do not enable the manifest until the matching tag, all five platform assets, and `SHA256SUMS.txt` are published.
+2. **No current live MuMu recovery test was run.** No VM was started, stopped, or restarted during this audit. A reproducible disconnect-to-active test and controlled kick/ban shutdown tests remain necessary.
+3. **Visual active detection is heuristic.** It is game-agnostic text evidence, not an authoritative Roblox session/server signal. Some games or languages may expose too little text and remain Unknown/NOT FIXED.
+4. **Account isolation is unproven.** The historical same-account multi-instance test produced a session conflict. Use distinct Roblox accounts per concurrently running VM and do not claim isolation until independently validated.
+5. **Windows binaries are unsigned.** SmartScreen reputation warnings may occur. SHA-256 protects against accidental/corrupt downloads relative to the published checksum; it does not authenticate the publisher.
+6. **Dependency vulnerability scanning was not run.** `cargo-audit` was not available in the audited environment.
+7. **APK excluded.** Its AccessibilityService and Gradle build path were not audited or rebuilt in this pass.
+
+## Release decision
+
+Keep `updates/stable.json` disabled. A complete local release candidate now exists for Windows x64 and all four Android ABIs, with verified combined checksums. Do not publish or enable it until current live MuMu recovery and controlled kick/ban tests are recorded, the remaining release-security decisions are addressed, and the matching GitHub Release/tag is published.

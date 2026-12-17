@@ -36,8 +36,6 @@ The Rust CLI follows Semantic Versioning. The 0.x series is under active develop
 - Added Windows account-to-MuMu assignment, deterministic default allocation for unassigned accounts, duplicate assignment prevention, and account management UI.
 - Added Windows startup readiness checks, ADB endpoint refresh/reconnect after transient failures, and separate device backends/monitor runtimes for assigned accounts.
 - Added Windows local monitor coordination and graceful stop support.
-- Added Windows Credential Manager commands: `credentials set`, `credentials status`, and `credentials remove`. Credential retrieval remains internal groundwork and is not connected to Roblox login automation.
-- Added zeroizing password wrappers for the internal credential retrieval path and redacted `Debug` output for credential structures.
 - Added Windows `rejoiner login status ACCOUNT` for read-only, assigned-device Roblox UI inspection with bounded temporary XML capture, conservative classification, cleanup, and zeroizing buffers.
 - Added Windows Doctor diagnostics for MuMu inventory, ADB state, configured assignments, and Roblox package presence.
 - Added a diagnostic-only PID-scoped logcat probe with bounded capture, PID-stability checking, and raw-log discard; it does not feed monitor or recovery decisions.
@@ -48,11 +46,18 @@ The Rust CLI follows Semantic Versioning. The 0.x series is under active develop
 - Reviewed third-party MuMu wrappers/MCP tooling and documented why the existing Rust MuMu CLI + ADB integration remains the selected runtime. Recorded a live Android 15 UIAutomator experiment; no additional emulator runtime was introduced.
 - Scoped the pinned `quick-xml` parser to Windows builds only. Login UI inspection remains separate from the monitor and does not use stored credentials.
 - Windows monitor recovery now distinguishes temporary device/ADB errors from Roblox process absence and applies bounded cooldown/reconnect handling.
+- The Windows recovery dashboard reports FIXED only after positive visual active-experience evidence; recovery timeouts remain NOT FIXED until a later active observation confirms recovery.
+- Windows kick-screen counting now retains a latch across Unknown or failed visual probes, preventing one persistent kick screen from being counted repeatedly.
+- Windows failure history resets only after continuous process presence and positive active-experience evidence; Unknown and Loading observations no longer clear it.
 - MuMu startup now allows up to five minutes for slow Android boots, retries transient inventory-query failures from the initial lookup through ADB readiness, and continues polling after an ambiguous launch-CLI timeout instead of treating it as a definite startup failure. Startup timeout does not issue a VM shutdown or trigger automatic cleanup.
 - Added bounded stdout/stderr capture for the MuMu launch request; PID-scoped logcat remains unimplemented.
 - Launch requests with uncertain outcomes are not automatically repeated.
 - Windows `start --all` validates distinct device assignments and monitors each assigned device independently.
-- The Termux installer now validates the stable manifest schema/channel, honors `enabled: false`, and restores the previous executable when an installation attempt exits before commit.
+- The Termux and Windows installers now honor the stable manifest's `enabled: false` rollout switch. The Windows installer reports a clear missing-release error instead of exposing a raw GitHub 404.
+- The Windows release build script refuses output paths outside the repository and refuses to clean output directories that contain junctions or symbolic links.
+- Added `scripts/build-android-wsl.sh` to reproducibly build all four Android ABIs with the WSL NDK, preserve an existing Windows asset, and regenerate one combined checksum file.
+- Fixed Android-only cfg imports and unused Windows-only helpers so all four Android targets pass warning-free Clippy and compile their test harnesses.
+- Original Python account migration now consistently gives a private-server link precedence over legacy Place ID/access-code/Job ID fields.
 - Reduced monitor status-file writes: snapshots are refreshed on visible state changes and a five-second heartbeat, while the terminal dashboard retains its one-second cadence.
 - Android package/process probe failures now propagate as device errors instead of being silently converted into `not installed` or `not running` results.
 - Unified Android `ps` parsing across Termux and ADB: only the primary package process in the process-name column counts as running; secondary-only processes and argument-only mentions are ignored.
@@ -60,27 +65,29 @@ The Rust CLI follows Semantic Versioning. The 0.x series is under active develop
 - Termux now fails closed when a missing process observation coincides with a restricted `/proc` visibility probe; `rejoiner doctor` reports the heuristic warning.
 - Reclassified the original Android/Termux rewrite specification as historical so its old command lists and pending-task labels are not mistaken for current status.
 - Documentation now distinguishes implementation, local verification, and live device evidence.
-- Expanded the maintainer documentation map, credential memory-handling notes, and decision-record process. The Rust CLI remains `0.1.0`; documentation and ordinary development commits do not independently bump the product version.
+- Expanded the maintainer documentation map and decision-record process. The Rust CLI remains `0.1.0`; documentation and ordinary development commits do not independently bump the product version.
 
 ### Security
-- Windows optional Roblox username/password storage uses the current Windows user's Credential Manager rather than plaintext configuration.
-- Credential status output reveals presence only; passwords are not printed by credential commands.
-- No cookie extraction, session-token injection, CAPTCHA bypass, or automated 2FA is implemented.
+- Roblox sign-in remains manual. The Rust CLI does not collect or store Roblox usernames/passwords, extract cookies, inject session tokens, bypass CAPTCHA, or automate 2FA.
 - Redacted private-server URLs, access codes, and Job IDs from the profile picker, `target list`, and `config show` output; added a regression test for destination-summary redaction.
 
 ### Verification
-- Latest local Windows verification after bounded subprocess capture and MuMu startup-wait hardening: `cargo fmt --check`, `cargo check --locked`, `cargo test --locked` (86 passed), `cargo clippy --locked -- -D warnings`, and `git diff --check` passed. The local branch was clean and synchronized with `origin/main` (0 0). No MuMu instance was started during this code-only verification. Both installer shell scripts also passed syntax validation in the preceding installer verification. The controlled MuMu test was then cleaned up: VM 0 and VM 1 are stopped; ADB retains an `offline` transport row for the stopped VM.
-- The Termux installer manifest parser and disabled-channel guard were reviewed against the current `enabled: false` manifest; no live release download or installation was attempted.
-- The monitor snapshot test verifies immediate writes on visible status changes and a five-second heartbeat when unchanged.
-- Previous live command smoke test on MuMu VM 0 returned `Unknown` for the observed screen and VM 0 was stopped afterward; both VMs were confirmed stopped. This did not validate a known Roblox login screen.
-- Credential Manager round-trip test passed using a temporary test-only credential with cleanup.
+- Local Windows quality gates passed on the audited working tree: `cargo fmt --check`, `cargo check --locked --all-targets`, `cargo test --locked` (122 passed), `cargo clippy --locked --all-targets -- -D warnings`, `cargo build --release --locked`, and `git diff --check`.
+- Local Linux/WSL quality gates passed: `cargo fmt --check`, `cargo check --locked --all-targets`, `cargo test --locked` (60 passed), `cargo clippy --locked --all-targets -- -D warnings`, and `cargo build --release --locked`.
+- PowerShell parser validation passed for `install-windows.ps1` and `scripts/build-release.ps1`. The Windows installer was exercised against the live disabled manifest and exited with the expected disabled-channel message before requesting a GitHub Release.
+- The Windows-only release build completed and its executable passed `--version` and `start --help` smoke checks. The output-path guard rejected an external path and preserved a sentinel file.
+- No MuMu instance was started, stopped, or restarted during this audit. No live Roblox recovery, kick, or ban test was performed.
+- No GitHub Release or tag is currently published. The stable manifest remains disabled. Android NDK r29 was used through WSL to rebuild all four Android ABI release binaries.
+- Android/Termux cross-target `cargo check`, Clippy with `-D warnings`, and `cargo test --no-run` passed for ARM64, ARMv7, x86, and x86_64; release binaries were built for all four targets.
+- A combined local candidate contains Windows x64 and all four Android binaries; all five entries passed `sha256sum -c SHA256SUMS.txt`. No Android tests were executed on physical devices.
+- The WSL Android output-path guard rejected an external path and preserved its sentinel file.
 - No CI or GitHub Actions were run.
 
 ### Limitations
-- The Rust monitor observes Android process state; it does not prove Roblox server-session health or detect every in-app disconnect/kick screen.
+- The Rust monitor combines Android process observations with conservative visual classification of known disconnect, kick, ban, and likely-active screens. It does not prove Roblox server-session health or detect every possible in-app state.
 - The APK AccessibilityService remains a separate best-effort component and has no state bridge to the Rust CLI.
 - Windows MuMu startup, ADB readiness, reconnect, assignment, and multi-instance orchestration are implemented, but full separate-account Roblox isolation has not been established. A previous test used the same Roblox account in two VMs and produced a Roblox session conflict; do not interpret it as proof of independent-account behavior.
-- The Windows Credential Manager retrieval function is not yet used. Automatic Roblox login, password entry, CAPTCHA handling, and 2FA automation are not implemented.
+- Roblox authentication remains manual. Automatic login, password entry, CAPTCHA handling, and 2FA automation are not implemented.
 - Real-device behavior remains dependent on the device, Android version, MuMu version, network, and Roblox client.
 - No CI workflows are used or triggered.
 
