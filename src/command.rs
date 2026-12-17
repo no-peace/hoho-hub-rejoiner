@@ -316,13 +316,8 @@ mod tests {
             "sleep 1"
         });
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
-        let result = super::run_stdout_to_file(
-            &program,
-            &args,
-            Duration::from_millis(50),
-            &path,
-        )
-        .unwrap();
+        let result =
+            super::run_stdout_to_file(&program, &args, Duration::from_millis(50), &path).unwrap();
 
         assert!(result.timed_out);
         assert!(!result.success());
