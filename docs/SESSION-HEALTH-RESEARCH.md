@@ -197,3 +197,11 @@ The optional Android APK bridge remains outside the current implementation scope
 - [OWASP MASTG: Inspecting the UI Hierarchy](https://mas.owasp.org/MASTG-TECH-0177/)
 - [Linux kernel procfs documentation](https://docs.kernel.org/filesystems/proc.html)
 - [AOSP logcat implementation and option help](https://android.googlesource.com/platform/system/logging/+/refs/heads/main/logcat/logcat.cpp)
+
+## Classifier complexity and allocation optimization — 2026-12-17
+
+The XML classifier previously re-scanned the complete node list for each challenge label and candidate login button. With the 20,000-node input ceiling, adversarial or unusually large hierarchies could cause quadratic work. It now builds a per-parent sibling summary in one pass, then performs constant-time lookups for challenge controls and login fields. A regression fixture with 8,000 sibling nodes exercises the large-flat-hierarchy path.
+
+The OCR classifier previously allocated a `HashSet` containing every distinct non-generic content word on every probe. The existing acceptance rule only needs two distinct gameplay markers and five distinct content words. It now tracks those bounded thresholds directly and exits the token scan once both are satisfied. Existing classification fixtures continue to pass; the evidence threshold and fail-closed behavior were not relaxed.
+
+This is a CPU/allocation optimization only. It does not improve Natural Disaster Survival recognition, add a new visual detector, or establish live server connectivity. The detector research conclusions remain unchanged: naive Hough circles are unsafe, and the sampled template matching is not production-ready.
