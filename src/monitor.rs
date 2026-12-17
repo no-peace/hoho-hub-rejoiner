@@ -393,13 +393,12 @@ pub fn run(
                             match runtime.backend.launch(&runtime.target) {
                                 Ok(()) => {
                                     runtime.session_disconnect_checks = 0;
-                                    runtime.session_recovery_until = Some(
-                                        session_recovery_deadline(
+                                    runtime.session_recovery_until =
+                                        Some(session_recovery_deadline(
                                             now,
                                             &config.global,
                                             runtime.state.consecutive_failures,
-                                        ),
-                                    );
+                                        ));
                                     runtime.last_session_probe = Some(now);
                                     runtime.state.state = "rejoining".into();
                                     runtime.state.last_error =
