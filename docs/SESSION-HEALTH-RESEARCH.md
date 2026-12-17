@@ -213,3 +213,9 @@ The UI hierarchy parser now aggregates direct-child facts into the parent node w
 OCR normalization now writes directly into a pre-sized zeroizing string while collapsing whitespace and applying ASCII lowercase conversion. The previous implementation built a temporary vector of word slices and then joined them into a second string. Mixed tabs/newlines/repeated whitespace are covered by a regression test. No OCR markers, thresholds, or recovery rules changed.
 
 These changes target per-probe CPU and allocation overhead. No benchmark suite has yet quantified the speedup, so no percentage improvement is claimed.
+
+## Screenshot transport optimization — 2026-12-17
+
+The screenshot path previously issued a remote `screencap` to `/data/local/tmp`, a separate `adb pull`, and a remote `rm`. It now uses ADB's `exec-out` transport to stream the PNG bytes directly to a host-side temporary file. The command runner directs stdout to a file rather than decoding PNG bytes as UTF-8 or buffering the complete image in a Rust `String`. Stderr remains drained, process execution remains timeout-bounded, and the existing 8 MiB file-size check still runs before OCR. The host temporary file is removed after OCR or on capture failure.
+
+A MuMu Android 15 VM0 probe confirmed that `exec-out screencap -d <physical-display> -p` produced a valid PNG (704,586 bytes). The production release subsequently completed `login status` through the new path and still returned `Unknown` for the current screen. This validates transport compatibility, not improved game-state detection. One command timing sample was about 4.3 seconds; a previous sample was about 4.7 seconds, but the measurements are not controlled and should not be treated as a measured performance gain.
