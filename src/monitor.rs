@@ -1261,7 +1261,10 @@ mod tests {
             Some(now),
             now + Duration::from_secs(600)
         ));
-        assert!(!super::kick_window_expired(None, now + Duration::from_secs(900)));
+        assert!(!super::kick_window_expired(
+            None,
+            now + Duration::from_secs(900)
+        ));
     }
 
     #[cfg(windows)]
