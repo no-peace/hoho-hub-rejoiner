@@ -3,8 +3,8 @@
 //! Raw hierarchy XML is parsed in memory and must never be logged or persisted.
 
 use anyhow::{bail, Result};
-use std::collections::HashMap;
 use quick_xml::{events::Event, Reader};
+use std::collections::HashMap;
 use zeroize::Zeroizing;
 
 const MAX_XML_BYTES: usize = 1_048_576;
@@ -214,9 +214,9 @@ pub fn classify(xml: &str) -> Result<LoginState> {
         }
         let is_challenge_surface =
             node.class.contains("webview") || node.class.contains("textview");
-        let has_related_control = siblings.get(&node.parent).is_some_and(|summary| {
-            summary.edit_text_count > 0 || summary.has_button
-        });
+        let has_related_control = siblings
+            .get(&node.parent)
+            .is_some_and(|summary| summary.edit_text_count > 0 || summary.has_button);
         is_challenge_surface && (has_related_control || index == 0)
     });
     if challenge {
@@ -270,9 +270,9 @@ pub fn classify(xml: &str) -> Result<LoginState> {
             return false;
         }
 
-        siblings.get(&button.parent).is_some_and(|summary| {
-            summary.edit_text_count >= 2 && summary.has_password
-        })
+        siblings
+            .get(&button.parent)
+            .is_some_and(|summary| summary.edit_text_count >= 2 && summary.has_password)
     });
     if login_form {
         return Ok(LoginState::LoggedOut);
