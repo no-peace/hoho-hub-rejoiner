@@ -1,0 +1,94 @@
+# Windows + MuMu Recovery First — Release Plan
+
+**Status:** Active implementation plan  
+**Priority:** Windows 10/11 x64 + MuMuPlayer  
+**Repository:** `no-peace/hoho-hub-rejoiner`
+
+## Product objective
+
+Hoho Rejoiner exists to restore a configured Roblox experience after Roblox crashes, disconnects, kicks, or other recoverable failures. Account management, diagnostics, notifications, setup, and profile management support that primary objective; they are not the product's core.
+
+A successful Android launch request is sufficient to finish a recovery action. Rejoiner does not need to prove that Roblox joined a particular game server. It must instead watch for explicit failure UI and process crashes, then decide whether to relaunch, pause, or stop the assigned emulator.
+
+## Recovery policy
+
+| Observed condition | Required action |
+|---|---|
+| Roblox process crashes or disappears unexpectedly | Relaunch the configured experience after bounded absence checks |
+| Explicit network / experience disconnect screen | Relaunch the configured experience |
+| Explicit experience kick | Record a kick and apply a bounded retry policy |
+| Repeated kicks in one recovery session | Stop only that account's assigned MuMu VM and notify |
+| Explicit experience ban | Stop only that account's assigned MuMu VM immediately and notify |
+| Roblox login screen | Attempt normal sign-in only when credentials were explicitly saved and the login form is positively identified |
+| CAPTCHA, 2FA, passkey, security challenge, ambiguous login UI | Do not bypass or guess; pause automation and notify |
+| Loading, Home, unknown UI, ADB errors, stale observations | Do not classify as kick/ban or trigger VM shutdown |
+
+### Ban and kick classification
+
+Classification must use strong, specific evidence, not generic words such as "error", "removed", or "disconnected".
+
+Initial documented Roblox signals:
+- Error 267: Roblox Support describes this as an experience ban issued by the experience creator.
+- Error 600: Roblox Support also describes this as an experience ban.
+- Error 268: Roblox Support lists this as a kick due to unexpected client behavior.
+- Error 277: lost connection to the game server; recover by relaunching.
+- Other game-specific custom ban messages vary by experience. Recognize them only when the UI contains an explicit ban statement and keep the matched text out of logs.
+
+A generic developer kick can include custom wording and may not always use the same UI. Ambiguous cases must not be treated as bans. Keep sanitized fixtures and per-class false-positive tests.
+
+## Automatic sign-in
+
+Windows + MuMu should support optional normal Roblox app sign-in using credentials stored in the current Windows user's Credential Manager.
+
+Requirements:
+- Credentials are opt-in and associated with the named Rejoiner account/profile.
+- Read credentials only when Roblox is positively identified in a supported login form.
+- Confirm the foreground package, login form, username field, password field, and submit control before interacting.
+- Do not type into an unknown foreground window or a game UI.
+- Never put a password in command-line arguments, logs, status output, screenshots, or diagnostics.
+- Prefer a transport that sends secret input over standard input or another non-command-line channel; validate the exact Android input behavior before implementation.
+- Do not bypass CAPTCHA, 2FA, passkeys, device approval, or account-security prompts. Pause and notify when encountered.
+- After sign-in is submitted, return to normal monitoring; do not claim a server join.
+
+Roblox's documented Android login flow uses the app's Login screen with username and password. Official Quick Login is an alternative that requires a one-time code and approval from an already logged-in device; it is not a silent passwordless bypass.
+
+## Windows + MuMu implementation requirements
+
+- One independent account/profile runtime per distinct VM.
+- A crash/disconnect retry must target only that profile's assigned VM.
+- Ban/repeated-kick shutdown must stop only that exact VM; never stop all MuMu instances.
+- Verify MuMu inventory before shutdown and verify the selected VM index still maps to the same instance.
+- Notify after a confirmed stop; report a stop failure without silently continuing launch attempts.
+- A stopped-for-ban VM must remain stopped until the user explicitly resumes it.
+- Do not shut down a VM for ADB transport loss, Unknown UI, loading, login challenges, or generic error text.
+- Keep VM1 and other unassigned instances untouched during tests.
+- No CI or GitHub Actions.
+
+## Release tracks
+
+The project will be delivered in three core release tracks:
+
+1. **Windows + MuMuPlayer** — first priority. Complete recovery policy, explicit kick/ban handling, VM-scoped shutdown, notifications, optional secure automatic sign-in, installer, and live tests.
+2. **Android / Termux root** — root-specific process control where available, plus the same recovery policy within Android's actual UI and background restrictions.
+3. **Android / Termux non-root** — process/crash recovery and supported detection, with clear limits where Android prevents reading Roblox UI while the process remains alive.
+
+The existing Android APK remains a separate optional product/add-on. It is not a dependency of these three CLI releases and must not run alongside the CLI monitor against the same Roblox package.
+
+## Windows + MuMu acceptance tests
+
+- [ ] Roblox process crash → one bounded relaunch request; no duplicate launch storm.
+- [ ] Explicit Error 277 / network disconnect → relaunch.
+- [ ] Explicit Error 267 / Error 600 ban → only assigned VM stops; one notification; no automatic restart.
+- [ ] Explicit Error 268 kick → counted; repeated kicks hit threshold and stop only assigned VM.
+- [ ] Generic disconnect / unrelated Android alert / Unknown UI → no ban or kick action.
+- [ ] ADB loss or MuMu inventory failure → device-unavailable state; no VM shutdown.
+- [ ] Two profiles on two VMs → an event on one VM never issues commands to the other.
+- [ ] Login form with saved credentials → normal sign-in flow only after positive UI identification.
+- [ ] CAPTCHA / 2FA / passkey → automation pauses and notifies without bypass.
+- [ ] Credential never appears in process arguments, logs, status, or reports.
+- [ ] Live test on VM0 only; VM1 remains untouched.
+- [ ] Local fmt, check, test, Clippy, release build, and manual live tests pass. No CI.
+
+## Current live baseline
+
+On 2026-12-17, Windows VM0 was already running and ADB-connected. The current release binary detected an explicit Roblox experience-disconnect screen while the Roblox process remained alive. Starting the existing monitor caused two consecutive visual disconnect observations and one rejoin request; the screen then transitioned to Loading and later to likely-inside-experience text. The monitor was stopped cleanly. VM0 remained running, VM1 remained stopped. This verifies the existing disconnect-recovery path only; it does not test kick/ban handling or automatic sign-in.
