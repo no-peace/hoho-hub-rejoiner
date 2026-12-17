@@ -6,7 +6,7 @@
 
 ## Context
 
-The credential vault is optional groundwork, but the project needs to distinguish a signed-out Roblox client from a challenge, loading screen, network error, or an ambiguous screen before any future recovery workflow can be considered. The prior MuMu Android 15 experiment showed that UIAutomator can return a non-zero exit code while still producing readable XML. It did not establish reliable login-screen markers.
+Roblox sign-in remains user-controlled. The project needs to distinguish a signed-out Roblox client from a challenge, loading screen, network error, or an ambiguous screen for read-only diagnostics. The prior MuMu Android 15 experiment showed that UIAutomator can return a non-zero exit code while still producing readable XML. It did not establish reliable login-screen markers.
 
 ## Decision
 
@@ -35,7 +35,7 @@ Implement a read-only command, `rejoiner login status ACCOUNT`, that inspects on
 - Adds the pinned `quick-xml` parser only to Windows builds.
 - Adds synthetic tests for strong markers, wrong package, generic Play labels, malformed XML, and size limits.
 - The first live command smoke test returned `Unknown`; known logged-in, logged-out, challenge, loading, and network-error screens still need separate validation.
-- The feature is diagnostic only. It does not resume monitoring or use the credential vault.
+- The feature is diagnostic only. It does not resume monitoring or use credential storage.
 - Remote cleanup is best-effort: if the device disconnects or the host process crashes, a temporary device-side file may remain until manually removed or the device is cleaned up.
 
 ## Revisit when
