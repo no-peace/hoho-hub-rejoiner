@@ -239,36 +239,49 @@ pub fn classify(xml: &str) -> Result<LoginState> {
     // a kick. Keep these separate so recovery can stop a banned/repeatedly
     // kicked MuMu VM instead of retrying indefinitely.
     let ban_phrases = [
-        "error code: 267",
-        "error code 267",
-        "error code: 600",
-        "error code 600",
         "banned from this experience",
-        "you have been banned from this experience",
-        "you are banned from this experience",
-        "permanently banned from this experience",
-        "temporarily banned from this experience",
+        "you have been banned",
+        "you are banned",
+        "permanently banned",
+        "temporarily banned",
     ];
-    let experience_banned = nodes.iter().any(|node| {
+    let ban_code_markers = ["error code: 267", "error code 267", "error code: 600", "error code 600"];
+    let has_ban_phrase = nodes.iter().any(|node| {
         (node.class.contains("textview") || node.class.contains("webview"))
             && node.has_label(&ban_phrases)
     });
+    let has_ban_code_with_context = nodes.iter().any(|node| {
+        (node.class.contains("textview") || node.class.contains("webview"))
+            && node.has_label(&ban_code_markers)
+    }) && nodes.iter().any(|node| {
+        (node.class.contains("textview") || node.class.contains("webview"))
+            && node.has_label(&["banned", "disconnected from this experience"])
+    });
+    let experience_banned = has_ban_phrase || has_ban_code_with_context;
     if experience_banned {
         return Ok(LoginState::ExperienceBanned);
     }
 
     let kick_phrases = [
-        "error code: 268",
-        "error code 268",
         "you were kicked from this experience",
         "you have been kicked from this experience",
         "kicked by the experience",
         "kicked from this experience",
+        "unexpected client behavior",
     ];
-    let experience_kicked = nodes.iter().any(|node| {
+    let kick_code_markers = ["error code: 268", "error code 268"];
+    let has_kick_phrase = nodes.iter().any(|node| {
         (node.class.contains("textview") || node.class.contains("webview"))
             && node.has_label(&kick_phrases)
     });
+    let has_kick_code_with_context = nodes.iter().any(|node| {
+        (node.class.contains("textview") || node.class.contains("webview"))
+            && node.has_label(&kick_code_markers)
+    }) && nodes.iter().any(|node| {
+        (node.class.contains("textview") || node.class.contains("webview"))
+            && node.has_label(&["kicked", "unexpected client behavior"])
+    });
+    let experience_kicked = has_kick_phrase || has_kick_code_with_context;
     if experience_kicked {
         return Ok(LoginState::ExperienceKicked);
     }
@@ -402,29 +415,33 @@ pub fn classify_ocr(text: &str) -> LoginState {
     }
 
     let ban_markers = [
-        "error code: 267",
-        "error code 267",
-        "error code: 600",
-        "error code 600",
         "banned from this experience",
-        "you have been banned from this experience",
-        "you are banned from this experience",
-        "permanently banned from this experience",
-        "temporarily banned from this experience",
+        "you have been banned",
+        "you are banned",
+        "permanently banned",
+        "temporarily banned",
     ];
-    if contains_any(&normalized, &ban_markers) {
+    let ban_code_markers = ["error code: 267", "error code 267", "error code: 600", "error code 600"];
+    let has_ban_code = contains_any(&normalized, &ban_code_markers);
+    if contains_any(&normalized, &ban_markers)
+        || (has_ban_code
+            && (normalized.contains("banned") || normalized.contains("disconnected")))
+    {
         return LoginState::ExperienceBanned;
     }
 
     let kick_markers = [
-        "error code: 268",
-        "error code 268",
         "you were kicked from this experience",
         "you have been kicked from this experience",
         "kicked by the experience",
         "kicked from this experience",
+        "unexpected client behavior",
     ];
-    if contains_any(&normalized, &kick_markers) {
+    let kick_code_markers = ["error code: 268", "error code 268"];
+    if contains_any(&normalized, &kick_markers)
+        || (contains_any(&normalized, &kick_code_markers)
+            && (normalized.contains("kicked") || normalized.contains("unexpected client behavior")))
+    {
         return LoginState::ExperienceKicked;
     }
 
@@ -702,9 +719,9 @@ mod tests {
     #[test]
     fn recognizes_official_experience_ban_codes_and_explicit_ban_text() {
         for text in [
-            "Error Code: 267",
-            "Error Code: 600",
+            "Banned from this experience (Error Code: 267)",
             "You have been banned from this experience",
+            "You were disconnected from this experience. Error Code: 600",
         ] {
             assert_eq!(
                 classify_ocr(text),
@@ -712,23 +729,30 @@ mod tests {
                 "ban fixture: {text}"
             );
         }
-        let xml = hierarchy(r#"<node class="android.widget.TextView" text="Error Code: 267"/>"#);
+        let xml = hierarchy(
+            r#"<node class="android.widget.TextView" text="Banned from this experience (Error Code: 267)"/>"#,
+        );
         assert_eq!(classify(&xml).unwrap(), LoginState::ExperienceBanned);
+        let code_only = hierarchy(
+            r#"<node class="android.widget.TextView" text="Error Code: 267"/>"#,
+        );
+        assert_eq!(classify(&code_only).unwrap(), LoginState::Unknown);
     }
 
     #[test]
     fn recognizes_kick_code_and_explicit_kick_text_separately_from_bans() {
-        for text in ["Error Code: 268", "You were kicked from this experience"] {
+        for text in [
+            "You have been kicked from this experience (Error Code: 268)",
+            "You were kicked from this experience",
+        ] {
             assert_eq!(
                 classify_ocr(text),
                 LoginState::ExperienceKicked,
                 "kick fixture: {text}"
             );
         }
-        assert_eq!(
-            classify_ocr("Error Code: 267"),
-            LoginState::ExperienceBanned
-        );
+        assert_eq!(classify_ocr("Error Code: 267"), LoginState::Unknown);
+        assert_eq!(classify_ocr("Error Code: 268"), LoginState::Unknown);
     }
 
     #[test]
