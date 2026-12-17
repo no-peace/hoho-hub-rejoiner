@@ -74,23 +74,13 @@ Each account has a separate backend and monitor runtime. `rejoiner start --all` 
 
 Stopping Rejoiner does not automatically shut down MuMu. Use `rejoiner mumu stop VM_INDEX` only when you explicitly want to stop that VM.
 
-## Roblox login and credentials
+## Roblox sign-in
 
-Sign into Roblox manually in each MuMu instance, or use Roblox's official Quick Login. A cloned VM may inherit the source instance's login state; inspect the account shown in Roblox before assigning it.
-
-Windows-only credential commands are available:
-
-```powershell
-rejoiner credentials set "Account name"
-rejoiner credentials status "Account name"
-rejoiner credentials remove "Account name"
-```
-
-They store optional username/password data in the current Windows user's Credential Manager. The retrieval function is not yet consumed by a login workflow. These commands do **not** perform automatic sign-in. The retrieved password wrapper uses zeroizing application-owned buffers and redacted debug formatting, but this is not a guarantee that every operating-system or runtime copy is erased. The login-state detector is not implemented yet. Do not use cookies, session-token injection, password typing into an uncertain foreground window, CAPTCHA bypass, or automated 2FA.
+Roblox sign-in remains manual. Rejoiner does not request, collect, or store usernames or passwords. The read-only `rejoiner login status ACCOUNT` command inspects the assigned device without entering credentials or starting MuMu. CAPTCHA, 2FA, passkeys, and device approval must be completed manually.
 
 ## Verification boundary
 
-Local Windows checks have passed for formatting, compilation, the unit suite, and Clippy. The credential-vault round-trip test used a temporary test credential and removed it afterward.
+Local Windows checks have passed for formatting, compilation, the unit suite, and Clippy. The former credential-vault implementation has been removed; this historical test record is retained only as a record of earlier verification.
 
 Live device testing has confirmed that MuMu inventory and ADB endpoints can be discovered on the user's Windows machine. A prior same-account/two-instance experiment caused a Roblox session conflict, so it does not prove independent account isolation. A dedicated different-account test is still required before claiming that Roblox sessions are isolated across VMs.
 
