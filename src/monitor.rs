@@ -13,7 +13,7 @@ use serde::Serialize;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::{
     fs,
-    io::{self, Write},
+    io::{self, IsTerminal, Write},
     path::Path,
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -279,6 +279,14 @@ pub fn run(
                         } else {
                             let previous_observation = runtime.last_session_observation;
                             runtime.state.experience = observation.label().to_owned();
+                            if observation == crate::login_state::LoginState::ExperienceActive
+                                && (runtime.state.state == "rejoining"
+                                    || runtime.session_recovery_until.is_some())
+                            {
+                                runtime.state.state = "fixed".into();
+                                runtime.state.last_error.clear();
+                                runtime.session_recovery_until = None;
+                            }
                             runtime.last_session_observation = Some(observation);
                             runtime.last_session_observation_at = Some(now);
                             match observation {
@@ -559,6 +567,8 @@ pub fn run(
                 {
                     runtime.state.state = if session_recovery_paused {
                         "paused".into()
+                    } else if runtime.state.state == "fixed" {
+                        "fixed".into()
                     } else {
                         "running".into()
                     };
@@ -583,7 +593,11 @@ pub fn run(
                         } else {
                             runtime.state.consecutive_failures =
                                 runtime.state.consecutive_failures.saturating_add(1);
-                            match runtime.backend.launch(&runtime.target) {
+                            let recovery = runtime
+                                .backend
+                                .force_stop(&runtime.target.package)
+                                .and_then(|_| runtime.backend.launch(&runtime.target));
+                            match recovery {
                                 Ok(()) => {
                                     runtime.session_disconnect_checks = 0;
                                     runtime.session_recovery_until =
@@ -592,26 +606,21 @@ pub fn run(
                                             &config.global,
                                             runtime.state.consecutive_failures,
                                         ));
+                                    runtime.loading_until = Some(
+                                        now + Duration::from_secs(
+                                            config.global.loading_timeout_seconds,
+                                        ),
+                                    );
                                     runtime.last_session_probe = Some(now);
                                     runtime.state.state = "rejoining".into();
-                                    runtime.state.last_error =
-                                        "A confirmed Roblox disconnect was detected; rejoin requested".into();
-                                    let detail = format!(
-                                        "{} ({}) reported a disconnect UI on consecutive visual checks. Android accepted a rejoin request; a new active-session observation is still required.",
-                                        runtime.target.name, runtime.target.package
-                                    );
+                                    runtime.state.last_error = "Disconnect detected. Roblox restarted; verifying experience reconnect...".into();
+                                    let detail = format!("{} ({}) was restarted after a confirmed disconnect. Waiting for visual confirmation that the experience is active.", runtime.target.name, runtime.target.package);
                                     let _ = webhook.notify(
-                                        "Roblox session rejoin requested",
+                                        "Roblox recovery started",
                                         &detail,
                                         &format!("session-rejoin:{}", runtime.target.package),
                                     );
-                                    let _ = append_event(
-                                        paths,
-                                        &format!(
-                                            "{}: disconnect UI confirmed; rejoin requested",
-                                            runtime.target.name
-                                        ),
-                                    );
+                                    let _ = append_event(paths, &format!("{}: Roblox restarted after disconnect; awaiting experience verification", runtime.target.name));
                                 }
                                 Err(error) => {
                                     runtime.session_recovery_until = Some(
@@ -642,7 +651,12 @@ pub fn run(
                             runtime.state.state = "rejoining".into();
                         } else if runtime.session_recovery_until.is_some() {
                             runtime.session_recovery_until = None;
-                            runtime.state.state = "running".into();
+                            if runtime.last_session_observation
+                                != Some(crate::login_state::LoginState::ExperienceActive)
+                            {
+                                runtime.state.state = "recovery unconfirmed".into();
+                                runtime.state.last_error = "Roblox restarted, but an active experience was not visually confirmed before the recovery timeout.".into();
+                            }
                         }
                     }
                     if runtime
@@ -1109,13 +1123,31 @@ fn status_text(targets: &[Runtime]) -> String {
     lines.push("────────────────────────────────────────────────────".into());
     for runtime in targets {
         let state = &runtime.state;
+        let display_state = match state.state.as_str() {
+            "fixed" => "FIXED",
+            "recovery unconfirmed" => "NOT FIXED",
+            "rejoining" => "RECOVERING",
+            other => other,
+        };
         lines.push(format!(
-            "  {:<18} {:<12} launches: {}",
-            state.name, state.state, state.launches_started
+            "  {:<18} {:<14} launches: {}",
+            state.name, display_state, state.launches_started
         ));
-        lines.push(format!("    Experience: {}", state.experience));
-        if !state.last_error.is_empty() {
-            lines.push(format!("    ! {}", state.last_error));
+        if state.state == "fixed" {
+            lines.push("    Roblox is back inside the experience.".into());
+        } else if state.state == "rejoining" {
+            lines.push(
+                "    Disconnect detected. Restarted Roblox; checking the experience...".into(),
+            );
+        } else if state.state == "recovery unconfirmed" {
+            lines.push(
+                "    Roblox restarted, but the experience reconnect was not confirmed.".into(),
+            );
+        } else if !state.experience.is_empty() {
+            lines.push(format!("    {}", state.experience));
+        }
+        if !state.last_error.is_empty() && state.state != "rejoining" {
+            lines.push(format!("    {}", state.last_error));
         }
     }
     lines.push("────────────────────────────────────────────────────".into());
@@ -1123,8 +1155,13 @@ fn status_text(targets: &[Runtime]) -> String {
     lines.join("\n")
 }
 fn render_status(dashboard: &str) {
-    println!("{dashboard}");
-    let _ = io::stdout().flush();
+    let mut stdout = io::stdout();
+    if stdout.is_terminal() && std::env::var_os("NO_COLOR").is_none() {
+        let _ = write!(stdout, "\x1b[2J\x1b[H{dashboard}");
+    } else {
+        let _ = writeln!(stdout, "{dashboard}");
+    }
+    let _ = stdout.flush();
 }
 fn write_snapshot(
     path: &Path,
