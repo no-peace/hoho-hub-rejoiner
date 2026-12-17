@@ -300,11 +300,14 @@ mod tests {
         assert!(result.success());
         assert!(result.stdout_bytes > 0);
         assert!(!result.stderr_truncated);
-        assert_eq!(std::fs::read(&path).unwrap(), if cfg!(windows) {
-            b"binary-output\r\n".to_vec()
-        } else {
-            b"binary-output".to_vec()
-        });
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            if cfg!(windows) {
+                b"binary-output\\r\\n".to_vec()
+            } else {
+                b"binary-output".to_vec()
+            }
+        );
         let _ = std::fs::remove_file(path);
     }
 
