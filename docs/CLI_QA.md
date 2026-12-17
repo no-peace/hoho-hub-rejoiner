@@ -126,3 +126,20 @@ After the Natural Disaster Survival test and the wording correction for an Unkno
 - The Blox Fruits team-selection screen was not advanced to a team choice. No monitor or automatic recovery was started.
 - VM0 was started after it was found stopped at the beginning of this follow-up; it remains running. VM1 remained stopped and untouched. No VM shutdown/restart was issued.
 - Temporary screenshots from the validation were deleted from the desktop and emulator. No screenshots or OCR text were committed.
+
+## Classifier performance optimization — 2026-12-17
+
+The Roblox UI hierarchy classifier was optimized without changing its evidence thresholds:
+- Sibling relationships are summarized in one pass, replacing repeated full-node scans for challenge controls and login-form fields. This changes the relevant hierarchy work from quadratic to linear in the number of parsed nodes.
+- A regression test builds an 8,000-node flat hierarchy and confirms it remains safely classifiable as Unknown.
+- OCR gameplay/content classification now tracks only the two distinct gameplay markers and five distinct content words needed by the existing rule. It no longer allocates a HashSet for every probe and stops scanning once the threshold is met.
+
+Validation on the local Windows x64 checkout:
+- `cargo fmt --check`: passed.
+- `cargo test --locked -- --test-threads=1`: 112 passed, 0 failed.
+- `cargo clippy --locked -- -D warnings`: passed.
+- `git diff --check`: passed; working tree clean after synchronization.
+- `scripts/build-release.ps1 -WindowsOnly -OutputDirectory dist\release`: passed.
+- Release executable: 8,546,902 bytes; SHA-256 `756580aa21f9ef9496cd449e74f89b83e601d37029d2c3191a65db0dc249e662`; checksum manifest matches.
+- Production `login status Main Account` completed in approximately 4.7 seconds on MuMu VM0. It reported the Roblox process running and foreground, but session state `Unknown`. This is a single-screen timing sample, not a benchmark or evidence of active server connectivity.
+- No CI/GitHub Actions were run. No VM was stopped or restarted.
