@@ -562,16 +562,10 @@ pub fn run(
                 runtime.loading_until = None;
                 runtime.cooldown_until = None;
                 #[cfg(windows)]
-                let session_recovery_paused = runtime.state.state == "paused";
+                let session_recovery_paused = runtime.state.state.starts_with("paused");
                 #[cfg(windows)]
                 {
-                    runtime.state.state = if session_recovery_paused {
-                        "paused".into()
-                    } else if runtime.state.state == "fixed" {
-                        "fixed".into()
-                    } else {
-                        "running".into()
-                    };
+                    runtime.state.state = process_alive_state(&runtime.state.state).to_owned();
                     if !session_recovery_paused
                         && session_disconnect_confirmed(runtime.session_disconnect_checks)
                         && runtime
@@ -1115,6 +1109,36 @@ fn stop_hint() -> &'static str {
     }
 }
 
+fn process_alive_state(current: &str) -> &'static str {
+    if current.starts_with("paused") {
+        if current == "paused (VM stop failed)" {
+            "paused (VM stop failed)"
+        } else {
+            "paused"
+        }
+    } else if current == "fixed" {
+        "fixed"
+    } else if current == "recovery unconfirmed" {
+        "recovery unconfirmed"
+    } else {
+        "running"
+    }
+}
+
+fn needs_attention(state: &str) -> bool {
+    matches!(
+        state,
+        "recovery unconfirmed"
+            | "cooldown"
+            | "banned"
+            | "unavailable"
+            | "device unavailable"
+            | "paused"
+            | "paused (VM stop failed)"
+            | "stopped (experience restriction)"
+    )
+}
+
 fn status_text(targets: &[Runtime]) -> String {
     let total = targets
         .iter()
@@ -1130,11 +1154,7 @@ fn status_text(targets: &[Runtime]) -> String {
         .count();
     let failed = targets
         .iter()
-        .filter(|runtime| {
-            runtime.state.state == "recovery unconfirmed"
-                || runtime.state.state == "cooldown"
-                || runtime.state.state == "banned"
-        })
+        .filter(|runtime| needs_attention(&runtime.state.state))
         .count();
     let mut lines = vec![format!(
         "HOHO REJOINER v{}  |  BULK MONITOR",
@@ -1240,13 +1260,46 @@ fn write_snapshot(
 #[cfg(test)]
 mod tests {
     use super::{
-        counted_launch_total, healthy_session_stable, required_absence_checks, retry_delay,
-        should_write_snapshot, MIN_HEALTHY_SESSION,
+        counted_launch_total, healthy_session_stable, needs_attention, process_alive_state,
+        required_absence_checks, retry_delay, should_write_snapshot, MIN_HEALTHY_SESSION,
     };
     #[cfg(windows)]
     use super::{session_probe_due, SESSION_PROBE_INTERVAL, SESSION_PROBE_TIMEOUT};
     use crate::config::GlobalConfig;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn alive_process_preserves_terminal_recovery_states() {
+        assert_eq!(
+            process_alive_state("recovery unconfirmed"),
+            "recovery unconfirmed"
+        );
+        assert_eq!(process_alive_state("fixed"), "fixed");
+        assert_eq!(process_alive_state("paused"), "paused");
+        assert_eq!(
+            process_alive_state("paused (VM stop failed)"),
+            "paused (VM stop failed)"
+        );
+        assert_eq!(process_alive_state("rejoining"), "running");
+    }
+
+    #[test]
+    fn bulk_attention_count_covers_unavailable_and_paused_profiles() {
+        for state in [
+            "recovery unconfirmed",
+            "cooldown",
+            "unavailable",
+            "device unavailable",
+            "paused",
+            "paused (VM stop failed)",
+            "stopped (experience restriction)",
+        ] {
+            assert!(needs_attention(state), "{state} should need attention");
+        }
+        assert!(!needs_attention("running"));
+        assert!(!needs_attention("fixed"));
+        assert!(!needs_attention("rejoining"));
+    }
 
     #[test]
     fn accepted_cold_launch_increments_counter() {
