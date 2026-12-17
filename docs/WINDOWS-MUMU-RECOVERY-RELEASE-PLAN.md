@@ -79,7 +79,7 @@ The existing Android APK remains a separate optional product/add-on. It is not a
 - [ ] Roblox process crash → one bounded relaunch request; no duplicate launch storm.
 - [ ] Explicit Error 277 / network disconnect → relaunch.
 - [ ] Explicit Error 267 / Error 600 ban → only assigned VM stops; one notification; no automatic restart.
-- [ ] Explicit Error 268 kick → counted; repeated kicks hit threshold and stop only assigned VM.
+- [ ] Explicit Error 268 kick → ADB shell force-stops only the Roblox package, then requests a relaunch (no Android root required for host ADB); repeated kicks hit threshold and stop only the assigned VM.
 - [ ] Generic disconnect / unrelated Android alert / Unknown UI → no ban or kick action.
 - [ ] ADB loss or MuMu inventory failure → device-unavailable state; no VM shutdown.
 - [ ] Two profiles on two VMs → an event on one VM never issues commands to the other.
