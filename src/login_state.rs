@@ -663,6 +663,12 @@ mod tests {
     }
 
     #[test]
+    fn ocr_normalization_collapses_mixed_whitespace() {
+        let text = "Level 42\tHealth 100\nTeam Blue\r\nDefeat enemies and earn coins Score 120";
+        assert_eq!(classify_ocr(text), LoginState::ExperienceActive);
+    }
+
+    #[test]
     fn ocr_detects_gameplay_content_without_relying_on_a_specific_game_name() {
         let text = "Level 42 Health 100 Team Blue Defeat enemies and earn coins Score 120";
         assert_eq!(classify_ocr(text), LoginState::ExperienceActive);
