@@ -9,7 +9,7 @@
 
 After session-recovery backoff and device-loss probe invalidation:
 - `cargo fmt --check` passed.
-- `cargo test --locked -- --test-threads=1` passed — 106 passed, 0 failed.
+- `cargo test --locked -- --test-threads=1` passed — 107 passed, 0 failed.
 - `cargo check --locked` passed.
 - `cargo clippy --locked -- -D warnings` passed.
 - `cargo build --release --locked` passed.
