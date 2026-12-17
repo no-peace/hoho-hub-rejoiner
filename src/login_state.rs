@@ -4,7 +4,6 @@
 
 use anyhow::{bail, Result};
 use quick_xml::{events::Event, Reader};
-use std::collections::HashMap;
 use zeroize::Zeroizing;
 
 const MAX_XML_BYTES: usize = 1_048_576;
@@ -49,6 +48,7 @@ struct UiNode {
     class: Zeroizing<String>,
     password: bool,
     clickable: bool,
+    children: SiblingSummary,
 }
 
 impl UiNode {
@@ -96,6 +96,16 @@ struct SiblingSummary {
     has_button: bool,
 }
 
+impl SiblingSummary {
+    fn include(&mut self, node: &UiNode) {
+        if node.is_edit_text() {
+            self.edit_text_count = self.edit_text_count.saturating_add(1);
+            self.has_password |= node.has_password_evidence();
+        }
+        self.has_button |= node.is_button();
+    }
+}
+
 /// Classify strong, package-scoped UI evidence while retaining node boundaries.
 /// Conflicting or incomplete evidence deliberately returns Unknown. This is
 /// not proof of a live Roblox server session.
@@ -111,6 +121,9 @@ pub fn classify(xml: &str) -> Result<LoginState> {
     let mut nodes: Vec<UiNode> = Vec::new();
     let mut package_checked = false;
     let mut package_is_roblox = false;
+    // Child-control summaries live on each parent node. This avoids a separate
+    // HashMap allocation and a second pass over every node after XML parsing.
+    let mut root_siblings = SiblingSummary::default();
 
     macro_rules! collect_node {
         ($element:expr, $parent:expr) => {{
@@ -133,6 +146,11 @@ pub fn classify(xml: &str) -> Result<LoginState> {
             if !package_checked && node.package_present {
                 package_is_roblox = node.package_is_roblox;
                 package_checked = true;
+            }
+            if let Some(parent_index) = node.parent {
+                nodes[parent_index].children.include(&node);
+            } else {
+                root_siblings.include(&node);
             }
             nodes.push(node);
             nodes.len() - 1
@@ -193,18 +211,6 @@ pub fn classify(xml: &str) -> Result<LoginState> {
         "verify it's you",
         "verify your identity",
     ];
-    // Precompute sibling facts once. Re-scanning every node for each challenge
-    // label or login button made classification quadratic for large hierarchies.
-    let mut siblings: HashMap<Option<usize>, SiblingSummary> = HashMap::new();
-    for node in &nodes {
-        let summary = siblings.entry(node.parent).or_default();
-        if node.is_edit_text() {
-            summary.edit_text_count = summary.edit_text_count.saturating_add(1);
-            summary.has_password |= node.has_password_evidence();
-        }
-        summary.has_button |= node.is_button();
-    }
-
     let challenge = nodes.iter().enumerate().any(|(index, node)| {
         if contains_any(&node.resource_id, &challenge_markers) {
             return true;
@@ -214,9 +220,12 @@ pub fn classify(xml: &str) -> Result<LoginState> {
         }
         let is_challenge_surface =
             node.class.contains("webview") || node.class.contains("textview");
-        let has_related_control = siblings
-            .get(&node.parent)
-            .is_some_and(|summary| summary.edit_text_count > 0 || summary.has_button);
+        let summary = node
+            .parent
+            .map(|parent| &nodes[parent].children)
+            .unwrap_or(&root_siblings);
+        let has_related_control =
+            summary.edit_text_count > 0 || summary.has_button;
         is_challenge_surface && (has_related_control || index == 0)
     });
     if challenge {
@@ -270,9 +279,11 @@ pub fn classify(xml: &str) -> Result<LoginState> {
             return false;
         }
 
-        siblings
-            .get(&button.parent)
-            .is_some_and(|summary| summary.edit_text_count >= 2 && summary.has_password)
+        let summary = button
+            .parent
+            .map(|parent| &nodes[parent].children)
+            .unwrap_or(&root_siblings);
+        summary.edit_text_count >= 2 && summary.has_password
     });
     if login_form {
         return Ok(LoginState::LoggedOut);
