@@ -292,13 +292,11 @@ pub fn run(
                                 }
                                 crate::login_state::LoginState::ExperienceKicked => {
                                     runtime.session_disconnect_checks = 0;
-                                    if previous_observation
-                                        != Some(crate::login_state::LoginState::ExperienceKicked)
-                                    {
+                                    if kick_is_new_observation(previous_observation) {
                                         runtime.session_kick_count =
                                             runtime.session_kick_count.saturating_add(1);
                                         runtime.last_kick_at = Some(now);
-                                        if runtime.session_kick_count >= SESSION_KICK_LIMIT {
+                                        if kick_limit_reached(runtime.session_kick_count) {
                                             runtime.terminal_failure_pending = true;
                                             runtime.terminal_failure_reason = format!(
                                                 "Repeated experience kicks detected ({}/{})",
@@ -363,9 +361,7 @@ pub fn run(
             }
             #[cfg(windows)]
             {
-                if runtime.last_kick_at.is_some_and(|last| {
-                    now.saturating_duration_since(last) >= SESSION_KICK_RESET_WINDOW
-                }) {
+                if kick_window_expired(runtime.last_kick_at, now) {
                     runtime.session_kick_count = 0;
                     runtime.last_kick_at = None;
                 }
@@ -1009,6 +1005,21 @@ fn session_disconnect_confirmed(checks: u32) -> bool {
 }
 
 #[cfg(windows)]
+fn kick_is_new_observation(previous: Option<crate::login_state::LoginState>) -> bool {
+    previous != Some(crate::login_state::LoginState::ExperienceKicked)
+}
+
+#[cfg(windows)]
+fn kick_limit_reached(count: u32) -> bool {
+    count >= SESSION_KICK_LIMIT
+}
+
+#[cfg(windows)]
+fn kick_window_expired(last: Option<Instant>, now: Instant) -> bool {
+    last.is_some_and(|last| now.saturating_duration_since(last) >= SESSION_KICK_RESET_WINDOW)
+}
+
+#[cfg(windows)]
 fn session_probe_due(last_probe: Option<Instant>, now: Instant) -> bool {
     last_probe.map_or(true, |last| {
         now.saturating_duration_since(last) >= SESSION_PROBE_INTERVAL
@@ -1214,6 +1225,43 @@ mod tests {
         assert!(!super::session_disconnect_confirmed(0));
         assert!(!super::session_disconnect_confirmed(1));
         assert!(super::session_disconnect_confirmed(2));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn one_or_two_kicks_do_not_stop_the_vm_but_the_third_does() {
+        assert!(!super::kick_limit_reached(0));
+        assert!(!super::kick_limit_reached(1));
+        assert!(!super::kick_limit_reached(2));
+        assert!(super::kick_limit_reached(3));
+        assert!(super::kick_limit_reached(4));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_same_persistent_kick_screen_is_not_counted_as_a_new_kick() {
+        assert!(!super::kick_is_new_observation(Some(
+            crate::login_state::LoginState::ExperienceKicked
+        )));
+        assert!(super::kick_is_new_observation(None));
+        assert!(super::kick_is_new_observation(Some(
+            crate::login_state::LoginState::Loading
+        )));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn kick_counter_window_expires_after_ten_minutes() {
+        let now = Instant::now();
+        assert!(!super::kick_window_expired(
+            Some(now),
+            now + Duration::from_secs(599)
+        ));
+        assert!(super::kick_window_expired(
+            Some(now),
+            now + Duration::from_secs(600)
+        ));
+        assert!(!super::kick_window_expired(None, now + Duration::from_secs(900)));
     }
 
     #[cfg(windows)]
