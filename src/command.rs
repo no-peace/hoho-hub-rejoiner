@@ -9,6 +9,7 @@ use std::{
 pub struct CommandOutput {
     pub status: ExitStatus,
     pub stdout: String,
+    pub stderr: String,
     pub timed_out: bool,
 }
 impl CommandOutput {
@@ -29,7 +30,6 @@ pub struct BoundedCommandOutput {
 /// Result of a command whose binary stdout is streamed directly to a file.
 pub struct FileCommandOutput {
     pub status: ExitStatus,
-    pub stderr: String,
     pub stderr_truncated: bool,
     pub timed_out: bool,
     pub stdout_bytes: u64,
