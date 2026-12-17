@@ -5,6 +5,19 @@
 **Product map:** [README](../README.md) · [Architecture](ARCHITECTURE.md) · [Runtime modes](MODES.md)
 **Working rule:** Verify source and tests before changing status.
 
+## Latest verification — 2026-12-17
+
+After session-recovery backoff and device-loss probe invalidation:
+- `cargo fmt --check` passed.
+- `cargo test --locked -- --test-threads=1` passed — 106 passed, 0 failed.
+- `cargo check --locked` passed.
+- `cargo clippy --locked -- -D warnings` passed.
+- `cargo build --release --locked` passed.
+- `git diff --check` passed.
+- Local `main` is clean and synchronized with `origin/main` (ahead/behind: 0/0).
+- No CI or GitHub Actions were run.
+- No emulator or VM runtime test was performed during this code-only continuation.
+
 ## Product scope and constraints
 
 - Support any Roblox experience; do not hard-code one game.
@@ -64,6 +77,7 @@
 - [x] Add a structured visual observation to monitor status, keeping process state separate from likely active, loading, network-error, explicit disconnect, and Unknown UI evidence.
 - [x] Run visual probes asynchronously every 15 seconds, independently of the fast process poll; expire stalled probes and observations to Unknown after 45 seconds.
 - [x] Bound visual probe concurrency to one in-flight worker per target; retain timed-out workers until they finish and discard late results instead of spawning replacements.
+- [x] Invalidate in-flight visual observations when a device/ADB error interrupts monitoring; discard the eventual result and require a fresh probe after device recovery.
 - [x] Apply the configured exponential retry backoff after the loading grace period when an accepted session rejoin does not restore the experience; only clear the session retry deadline after a stable active observation.
 - [x] Add two-observation disconnect hysteresis; loading, backgrounding, Unknown, stale results, and device/ADB errors do not trigger session recovery.
 - [x] Live-test repeated transitions on MuMu Android 15 with Blox Fruits: likely active → Error 1026 network-disconnect UI → automatic monitor rejoin request → loading → likely active. The process remained alive, so this did not increment the cold-start counter.
