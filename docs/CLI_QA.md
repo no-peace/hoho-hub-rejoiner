@@ -87,3 +87,16 @@ Used the public Roblox experience Natural Disaster Survival (Place ID `189707`) 
 The app's UIAutomator hierarchy exposed only the Roblox SurfaceView, and `rejoiner login status` correctly returned `Unknown (no reliable experience indicator)`. The Play control was not successfully activated, so this test does **not** establish that the experience server was joined or that gameplay-state detection works in Natural Disaster Survival. It does establish that the detector did not mistake a game-details page for an active experience.
 
 At the end of this test VM0 remained running and VM1 remained stopped. No VM was shut down. Temporary screenshot files were removed. The second-experience runtime test remains incomplete; the prior Blox Fruits runtime test is still the only confirmed end-to-end automatic rejoin cycle.
+
+
+### Follow-up second-experience runtime test — Natural Disaster Survival
+
+Date: 2026-12-17
+
+The second-experience test was resumed on the existing MuMu VM0 session. Android reported Roblox on logical display 2, with a dedicated touchscreen viewport for that display. The earlier taps had targeted the wrong screen coordinates: the captured screen was an idle-disconnect dialog (Error Code 278), not the experience details page. Tapping the visible Reconnect control on display 2 returned to Natural Disaster Survival. After dismissing the in-game key overlay and selecting the game's "I'm ready" prompt, the player entered a live round; a later screenshot showed the Sandstorm disaster warning, player avatar, and mobile movement/jump controls.
+
+The production command `rejoiner login status "Main Account"` still returned `Unknown (no reliable experience indicator)`. The current OCR classifier requires multiple generic gameplay/HUD terms, which this game's visible screen did not supply. The test therefore confirms a false-negative for this active Natural Disaster Survival screen; it does not justify weakening the OCR threshold with game-specific keywords.
+
+A temporary OpenCV Hough-circle experiment on the local screenshots detected both expected corner control circles in the post-overlay lobby and active-round captures. It did not detect the pair in the idle-disconnect dialog or in an obstructed key-overlay capture. This is a promising additional visual signal, not yet a validated detector: the sample is one game, one emulator image, and a small number of screenshots. OpenCV is not a project dependency and no image-processing code was added. Screenshots were kept local for the experiment and are not committed.
+
+No monitor or automatic recovery was started for this second-game test. The real account profile still targets Blox Fruits (Place ID 2753915549), so starting recovery could have launched the wrong experience. VM0 remains running; VM1 was not touched. This confirms that the app can join and render a second experience, but not that automatic rejoin or general active-session detection works for it.
