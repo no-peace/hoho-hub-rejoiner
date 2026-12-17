@@ -693,8 +693,7 @@ mod tests {
     #[test]
     fn ocr_detects_explicit_roblox_disconnect_messages() {
         let text = "Lost connection to the game server. Please reconnect (Error Code: 277)";
-        let idle_timeout =
-            "You were disconnected for being idle 20 minutes (Error Code: 278)";
+        let idle_timeout = "You were disconnected for being idle 20 minutes (Error Code: 278)";
         assert_eq!(classify_ocr(text), LoginState::ExperienceDisconnected);
         assert_eq!(
             classify_ocr(idle_timeout),
