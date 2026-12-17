@@ -12,6 +12,7 @@ use crate::{
     ui,
 };
 use anyhow::Result;
+use std::io::IsTerminal;
 
 pub(super) fn show_status(paths: &AppPaths, json: bool) -> Result<()> {
     let config = AppConfig::load(&paths.config_file).ok();
@@ -838,10 +839,28 @@ fn select_profile(config: &AppConfig) -> Result<Option<crate::config::TargetConf
     }
 }
 
+fn restart_has_interactive_terminal() -> bool {
+    restart_has_interactive_terminal_for(
+        std::io::stdin().is_terminal(),
+        std::io::stdout().is_terminal(),
+    )
+}
+
+fn restart_has_interactive_terminal_for(stdin_is_terminal: bool, stdout_is_terminal: bool) -> bool {
+    stdin_is_terminal && stdout_is_terminal
+}
+
 pub(super) fn restart_monitor(paths: &AppPaths) -> Result<()> {
     #[cfg(not(windows))]
     if !platform::is_termux() {
         anyhow::bail!("Hoho Rejoiner must be restarted inside Termux on Android.");
+    }
+    // Do not stop a healthy monitor until we know the replacement can be
+    // selected. In a non-interactive shell the profile picker cannot run.
+    if !restart_has_interactive_terminal() {
+        anyhow::bail!(
+            "Restart needs an interactive terminal for the account picker. The existing monitor was left running. Use 'rejoiner stop' and then 'rejoiner start --target NAME' or 'rejoiner start --all' from a non-interactive shell."
+        );
     }
     if control::is_monitor_active(paths) {
         control::request_stop(paths)?;
@@ -888,6 +907,14 @@ mod tests {
             ],
             ..AppConfig::default()
         }
+    }
+
+    #[test]
+    fn restart_requires_both_interactive_input_and_output() {
+        assert!(restart_has_interactive_terminal_for(true, true));
+        assert!(!restart_has_interactive_terminal_for(true, false));
+        assert!(!restart_has_interactive_terminal_for(false, true));
+        assert!(!restart_has_interactive_terminal_for(false, false));
     }
 
     #[test]
