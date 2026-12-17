@@ -237,6 +237,7 @@ pub fn classify(xml: &str) -> Result<LoginState> {
     let disconnect_phrases = [
         "lost connection to the game server",
         "lost connection to game server",
+        "disconnected for being idle",
         "error code: 277",
         "error code 277",
         "error 277",
@@ -361,6 +362,7 @@ pub fn classify_ocr(text: &str) -> LoginState {
     let disconnect_markers = [
         "lost connection to the game server",
         "lost connection to game server",
+        "disconnected for being idle",
         "error code: 277",
         "error code 277",
         "error 277",
@@ -608,12 +610,19 @@ mod tests {
         );
         let error_code =
             hierarchy(r#"<node class="android.widget.TextView" text="Error Code: 277"/>"#);
+        let idle_timeout = hierarchy(
+            r#"<node class="android.widget.TextView" text="You were disconnected for being idle 20 minutes (Error Code: 278)"/>"#,
+        );
         assert_eq!(
             classify(&old_message).unwrap(),
             LoginState::ExperienceDisconnected
         );
         assert_eq!(
             classify(&error_code).unwrap(),
+            LoginState::ExperienceDisconnected
+        );
+        assert_eq!(
+            classify(&idle_timeout).unwrap(),
             LoginState::ExperienceDisconnected
         );
     }
@@ -684,7 +693,13 @@ mod tests {
     #[test]
     fn ocr_detects_explicit_roblox_disconnect_messages() {
         let text = "Lost connection to the game server. Please reconnect (Error Code: 277)";
+        let idle_timeout =
+            "You were disconnected for being idle 20 minutes (Error Code: 278)";
         assert_eq!(classify_ocr(text), LoginState::ExperienceDisconnected);
+        assert_eq!(
+            classify_ocr(idle_timeout),
+            LoginState::ExperienceDisconnected
+        );
     }
 
     #[test]
