@@ -712,18 +712,13 @@ mod tests {
                 "ban fixture: {text}"
             );
         }
-        let xml = hierarchy(
-            r#"<node class="android.widget.TextView" text="Error Code: 267"/>"#,
-        );
+        let xml = hierarchy(r#"<node class="android.widget.TextView" text="Error Code: 267"/>"#);
         assert_eq!(classify(&xml).unwrap(), LoginState::ExperienceBanned);
     }
 
     #[test]
     fn recognizes_kick_code_and_explicit_kick_text_separately_from_bans() {
-        for text in [
-            "Error Code: 268",
-            "You were kicked from this experience",
-        ] {
+        for text in ["Error Code: 268", "You were kicked from this experience"] {
             assert_eq!(
                 classify_ocr(text),
                 LoginState::ExperienceKicked,
@@ -738,8 +733,14 @@ mod tests {
 
     #[test]
     fn generic_ban_or_kick_wording_without_explicit_context_is_not_classified() {
-        assert_eq!(classify_ocr("The ban list was updated"), LoginState::Unknown);
-        assert_eq!(classify_ocr("A player kicked the ball"), LoginState::Unknown);
+        assert_eq!(
+            classify_ocr("The ban list was updated"),
+            LoginState::Unknown
+        );
+        assert_eq!(
+            classify_ocr("A player kicked the ball"),
+            LoginState::Unknown
+        );
     }
 
     #[test]
