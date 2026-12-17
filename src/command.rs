@@ -87,8 +87,12 @@ pub fn run_stdout_to_file(
     timeout: Duration,
     output_path: &std::path::Path,
 ) -> Result<FileCommandOutput> {
-    let output_file = std::fs::File::create(output_path)
-        .with_context(|| format!("Could not create command output file: {}", output_path.display()))?;
+    let output_file = std::fs::File::create(output_path).with_context(|| {
+        format!(
+            "Could not create command output file: {}",
+            output_path.display()
+        )
+    })?;
     let mut child = Command::new(program)
         .args(args)
         .stdout(Stdio::from(output_file))
@@ -282,23 +286,16 @@ mod tests {
 
     #[test]
     fn streams_command_stdout_to_a_file_without_text_conversion() {
-        let path = std::env::temp_dir().join(format!(
-            "hoho-command-output-{}.bin",
-            std::process::id()
-        ));
+        let path =
+            std::env::temp_dir().join(format!("hoho-command-output-{}.bin", std::process::id()));
         let (program, args) = command_args(if cfg!(windows) {
             "echo binary-output"
         } else {
             "printf 'binary-output'"
         });
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
-        let result = super::run_stdout_to_file(
-            &program,
-            &args,
-            Duration::from_secs(2),
-            &path,
-        )
-        .unwrap();
+        let result =
+            super::run_stdout_to_file(&program, &args, Duration::from_secs(2), &path).unwrap();
 
         assert!(result.success());
         assert!(result.stdout_bytes > 0);
