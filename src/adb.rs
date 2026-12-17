@@ -14,7 +14,7 @@ const ROOT_TIMEOUT: Duration = Duration::from_secs(5);
 const UI_DUMP_TIMEOUT: Duration = Duration::from_secs(20);
 const MAX_UI_DUMP_BYTES: usize = 1_048_576;
 const MAX_SCREENSHOT_BYTES: u64 = 8 * 1024 * 1024;
-const SCREENSHOT_PULL_TIMEOUT: Duration = Duration::from_secs(15);
+const SCREENSHOT_CAPTURE_TIMEOUT: Duration = Duration::from_secs(15);
 static SCREENSHOT_SEQUENCE: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,6 +63,24 @@ impl AdbBackend {
         command_args.push("shell");
         command_args.extend_from_slice(args);
         self.run(&command_args, ADB_TIMEOUT)
+    }
+
+    fn run_stdout_to_file(
+        &self,
+        args: &[&str],
+        timeout: Duration,
+        output_path: &std::path::Path,
+    ) -> Result<command::FileCommandOutput> {
+        let mut scoped = Vec::with_capacity(args.len() + 2);
+        scoped.push("-s");
+        scoped.push(&self.serial);
+        scoped.extend_from_slice(args);
+        command::run_stdout_to_file(
+            &self.adb_path.to_string_lossy(),
+            &scoped,
+            timeout,
+            output_path,
+        )
     }
 
     /// Probe PID-scoped logcat support without exposing or retaining log messages.
@@ -244,49 +262,32 @@ impl AdbBackend {
             .context("Could not map the Roblox window to a physical display.")?;
 
         let sequence = SCREENSHOT_SEQUENCE.fetch_add(1, Ordering::Relaxed);
-        let remote_path = format!(
-            "/data/local/tmp/hoho-rejoiner-screen-{}-{sequence}.png",
-            std::process::id()
-        );
         let local_path = std::env::temp_dir().join(format!(
             "hoho-rejoiner-screen-{}-{sequence}.png",
             std::process::id()
         ));
 
+        // ADB exec-out streams the PNG directly to the host. This avoids a
+        // remote temporary file, a separate adb pull, and a remote rm call.
         let capture = (|| -> Result<()> {
-            let output = self.shell(&["screencap", "-d", &physical_display, "-p", &remote_path])?;
+            let output = self.run_stdout_to_file(
+                &["exec-out", "screencap", "-d", &physical_display, "-p"],
+                SCREENSHOT_CAPTURE_TIMEOUT,
+                &local_path,
+            )?;
             if output.timed_out || !output.success() {
                 bail!("Android could not capture the Roblox display.");
             }
 
-            let local = local_path
-                .to_str()
-                .context("Temporary screenshot path is not valid UTF-8.")?;
-            let pull = self.run(&["pull", &remote_path, local], SCREENSHOT_PULL_TIMEOUT)?;
-            if pull.timed_out || !pull.success() {
-                bail!("Could not retrieve the temporary Roblox screenshot.");
-            }
-
-            let metadata = fs::metadata(&local_path)
-                .context("Android returned no readable screenshot file.")?;
-            if metadata.len() == 0 || metadata.len() > MAX_SCREENSHOT_BYTES {
+            if output.stdout_bytes == 0 || output.stdout_bytes > MAX_SCREENSHOT_BYTES {
                 bail!("Screenshot is empty or exceeds the safe size limit.");
             }
             Ok(())
         })();
 
-        let cleanup = self.shell(&["rm", "-f", &remote_path]);
         if let Err(error) = capture {
-            let _ = cleanup;
             let _ = fs::remove_file(&local_path);
             return Err(error);
-        }
-        match cleanup {
-            Ok(output) if output.success() => {}
-            _ => {
-                let _ = fs::remove_file(&local_path);
-                bail!("Could not remove the temporary Android screenshot.");
-            }
         }
 
         let recognized = crate::ocr::recognize_png(&local_path);
