@@ -78,9 +78,9 @@ Keep these states distinct:
 4. Roblox package installed.
 5. Roblox process observed.
 6. Android accepted a launch request.
-7. Roblox joined the intended server.
+7. Explicit Roblox failure UI observed (disconnect, kick, ban, login/challenge).
 
-The CLI can observe the first six only to the extent exposed by the platform/backend. It does not positively verify item 7. Never report a successful server join based only on process presence.
+The recovery workflow does not need to positively verify that Roblox joined the intended server. It reports that Android accepted a launch request, then monitors the process and supported failure screens. Do not label launch acceptance as independently verified server connectivity.
 
 ## Background operation
 
