@@ -307,6 +307,29 @@ mod tests {
     }
 
     #[test]
+    fn file_output_runner_terminates_commands_that_exceed_the_timeout() {
+        let path =
+            std::env::temp_dir().join(format!("hoho-command-timeout-{}.bin", std::process::id()));
+        let (program, args) = command_args(if cfg!(windows) {
+            "powershell.exe -NoProfile -NonInteractive -Command Start-Sleep -Seconds 1"
+        } else {
+            "sleep 1"
+        });
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let result = super::run_stdout_to_file(
+            &program,
+            &args,
+            Duration::from_millis(50),
+            &path,
+        )
+        .unwrap();
+
+        assert!(result.timed_out);
+        assert!(!result.success());
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
     fn bounded_runner_reports_untruncated_streams() {
         let (program, args) = command_args(if cfg!(windows) {
             "echo small"
