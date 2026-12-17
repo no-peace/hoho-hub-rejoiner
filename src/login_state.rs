@@ -16,6 +16,8 @@ pub enum LoginState {
     LoggedOut,
     ChallengeRequired,
     ExperienceDisconnected,
+    ExperienceKicked,
+    ExperienceBanned,
     ExperienceActive,
     NetworkError,
     Loading,
@@ -29,6 +31,8 @@ impl LoginState {
             Self::LoggedOut => "Logged out",
             Self::ChallengeRequired => "Additional verification required",
             Self::ExperienceDisconnected => "Disconnected from Roblox experience",
+            Self::ExperienceKicked => "Kicked from Roblox experience",
+            Self::ExperienceBanned => "Banned from Roblox experience",
             Self::ExperienceActive => "Likely inside a Roblox experience (visual text evidence)",
             Self::NetworkError => "Network or connection error",
             Self::Loading => "Loading",
@@ -231,6 +235,44 @@ pub fn classify(xml: &str) -> Result<LoginState> {
         return Ok(LoginState::ChallengeRequired);
     }
 
+    // Roblox documents Error 267 and 600 as experience bans. Error 268 is
+    // a kick. Keep these separate so recovery can stop a banned/repeatedly
+    // kicked MuMu VM instead of retrying indefinitely.
+    let ban_phrases = [
+        "error code: 267",
+        "error code 267",
+        "error code: 600",
+        "error code 600",
+        "banned from this experience",
+        "you have been banned from this experience",
+        "you are banned from this experience",
+        "permanently banned from this experience",
+        "temporarily banned from this experience",
+    ];
+    let experience_banned = nodes.iter().any(|node| {
+        (node.class.contains("textview") || node.class.contains("webview"))
+            && node.has_label(&ban_phrases)
+    });
+    if experience_banned {
+        return Ok(LoginState::ExperienceBanned);
+    }
+
+    let kick_phrases = [
+        "error code: 268",
+        "error code 268",
+        "you were kicked from this experience",
+        "you have been kicked from this experience",
+        "kicked by the experience",
+        "kicked from this experience",
+    ];
+    let experience_kicked = nodes.iter().any(|node| {
+        (node.class.contains("textview") || node.class.contains("webview"))
+            && node.has_label(&kick_phrases)
+    });
+    if experience_kicked {
+        return Ok(LoginState::ExperienceKicked);
+    }
+
     // Explicit Roblox experience-disconnect evidence is stronger than a
     // generic network warning. Keep this separate so the monitor can later
     // distinguish a lost game session from an app/process failure.
@@ -357,6 +399,33 @@ pub fn classify_ocr(text: &str) -> LoginState {
     ];
     if contains_any(&normalized, &challenge_markers) {
         return LoginState::ChallengeRequired;
+    }
+
+    let ban_markers = [
+        "error code: 267",
+        "error code 267",
+        "error code: 600",
+        "error code 600",
+        "banned from this experience",
+        "you have been banned from this experience",
+        "you are banned from this experience",
+        "permanently banned from this experience",
+        "temporarily banned from this experience",
+    ];
+    if contains_any(&normalized, &ban_markers) {
+        return LoginState::ExperienceBanned;
+    }
+
+    let kick_markers = [
+        "error code: 268",
+        "error code 268",
+        "you were kicked from this experience",
+        "you have been kicked from this experience",
+        "kicked by the experience",
+        "kicked from this experience",
+    ];
+    if contains_any(&normalized, &kick_markers) {
+        return LoginState::ExperienceKicked;
     }
 
     let disconnect_markers = [
@@ -628,6 +697,49 @@ mod tests {
             LoginState::ExperienceDisconnected
         );
         assert_eq!(classify(&idle_code_only).unwrap(), LoginState::Unknown);
+    }
+
+    #[test]
+    fn recognizes_official_experience_ban_codes_and_explicit_ban_text() {
+        for text in [
+            "Error Code: 267",
+            "Error Code: 600",
+            "You have been banned from this experience",
+        ] {
+            assert_eq!(
+                classify_ocr(text),
+                LoginState::ExperienceBanned,
+                "ban fixture: {text}"
+            );
+        }
+        let xml = hierarchy(
+            r#"<node class="android.widget.TextView" text="Error Code: 267"/>"#,
+        );
+        assert_eq!(classify(&xml).unwrap(), LoginState::ExperienceBanned);
+    }
+
+    #[test]
+    fn recognizes_kick_code_and_explicit_kick_text_separately_from_bans() {
+        for text in [
+            "Error Code: 268",
+            "You were kicked from this experience",
+        ] {
+            assert_eq!(
+                classify_ocr(text),
+                LoginState::ExperienceKicked,
+                "kick fixture: {text}"
+            );
+        }
+        assert_eq!(
+            classify_ocr("Error Code: 267"),
+            LoginState::ExperienceBanned
+        );
+    }
+
+    #[test]
+    fn generic_ban_or_kick_wording_without_explicit_context_is_not_classified() {
+        assert_eq!(classify_ocr("The ban list was updated"), LoginState::Unknown);
+        assert_eq!(classify_ocr("A player kicked the ball"), LoginState::Unknown);
     }
 
     #[test]
