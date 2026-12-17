@@ -41,6 +41,11 @@ Windows is a host-side controller. It does not use Termux paths or execute Andro
 - Each account runtime has an independent backend and monitor state.
 - Windows has an authenticated local control channel for single-instance coordination and stop requests.
 - Stopping the monitor does not automatically shut down MuMu.
+- Visual error-screen checks run asynchronously every 15 seconds; the monitor does not require a positive active-gameplay classification to complete a rejoin action.
+- Two consecutive disconnect/network-error observations trigger a rejoin request.
+- Error 267/600 or explicit experience-ban text triggers shutdown of only the assigned MuMu VM and a notification.
+- Error 268 or explicit kick text triggers a rejoin. Three distinct kick events within ten minutes stop only the assigned VM and notify.
+- Unknown UI, loading, Home, ADB loss, and stale observations never trigger a ban shutdown.
 
 For a generic ADB device, an explicit serial can be assigned to a profile. Use the MuMu assignment path for MuMu instances so the controller can resolve the current endpoint after restarts.
 
