@@ -36,7 +36,6 @@ The project does not use CI/GitHub Actions. Verification is performed locally an
 - On Windows, discovers MuMu instances and their current ADB endpoints from MuMu inventory rather than guessing ports.
 - Assigns each Windows account to a distinct MuMu VM and monitors separate devices independently.
 - Reconnects to a refreshed MuMu ADB endpoint after recoverable transport failures.
-- Stores optional Windows Roblox username/password entries in Windows Credential Manager. This is groundwork only; automatic Roblox login is not implemented.
 - On Windows, `rejoiner login status ACCOUNT` performs read-only inspection of the assigned device's Roblox UI. It never starts MuMu or enters credentials, and reports `Unknown` when evidence is insufficient.
 
 ## Detection and recovery limits
@@ -117,12 +116,9 @@ rejoiner adb list
 rejoiner adb connect HOST:PORT
 rejoiner target mumu "Account name" VM_INDEX
 rejoiner target device "Profile name" SERIAL
-rejoiner credentials set "Account name"
-rejoiner credentials status "Account name"
-rejoiner credentials remove "Account name"
 ```
 
-Credential commands operate only on the Windows Credential Manager vault. `login status` requires the assigned device to already be running and performs no input. Its likely-logged-in label is a UI indication, not proof of a server session. Neither command automates Roblox sign-in. Do not send passwords, cookies, recovery codes, or 2FA codes to anyone.
+`rejoiner login status ACCOUNT` requires the assigned device to already be running and performs read-only inspection with no input. Its likely-logged-in label is a UI indication, not proof of a server session. Roblox sign-in is manual; Rejoiner does not request, collect, or store Roblox usernames or passwords. Do not send passwords, cookies, recovery codes, or 2FA codes to anyone.
 
 ## Data and privacy
 
@@ -132,7 +128,6 @@ Use `rejoiner paths` to inspect the exact resolved paths. Defaults:
 - Termux logs/reports: `$HOME/.local/state/hoho-rejoiner/`
 - Windows configuration: `%APPDATA%\hoho-rejoiner\config.json`
 - Windows logs/reports: `%LOCALAPPDATA%\HohoRejoiner\State\hoho-rejoiner\`
-- Windows saved login credentials: current user's Windows Credential Manager, not the JSON config.
 
 The JSON configuration may contain private-server URLs/access codes and a Discord webhook URL. Treat it as sensitive. See [Storage map](docs/STORAGE.md) and [Security model](docs/SECURITY.md).
 
@@ -141,7 +136,7 @@ The JSON configuration may contain private-server URLs/access codes and a Discor
 Start at the [documentation index](docs/README.md).
 
 - [Architecture](docs/ARCHITECTURE.md) — modules, platform boundaries, and runtime flow.
-- [Storage map](docs/STORAGE.md) — where configuration, logs, reports, runtime files, and credentials live.
+- [Storage map](docs/STORAGE.md) — where configuration, logs, reports, and runtime files live.
 - [Security](docs/SECURITY.md) — secret handling and prohibited automation.
 - [Architecture decisions](docs/decisions/README.md) — why major implementation and security choices were made.
 - [Installation](docs/INSTALLATION.md) and [configuration](docs/CONFIGURATION.md).

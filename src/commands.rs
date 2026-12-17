@@ -1,8 +1,8 @@
 #[cfg(windows)]
-use crate::cli::{CredentialCommands, LoginCommands};
+use crate::cli::LoginCommands;
 use crate::cli::{TargetCommands, VERSION};
 #[cfg(windows)]
-use crate::{adb, credentials, login_state, mumu};
+use crate::{adb, login_state, mumu};
 use crate::{
     config::{self, AppConfig},
     control,
@@ -364,62 +364,6 @@ pub(super) fn manage_login_status(paths: &AppPaths, command: LoginCommands) -> R
                     ),
                     _ => {}
                 }
-            }
-            Ok(())
-        }
-    }
-}
-
-#[cfg(windows)]
-pub(super) fn manage_credentials(paths: &AppPaths, command: CredentialCommands) -> Result<()> {
-    use std::io::Write;
-
-    let config = AppConfig::load(&paths.config_file)?;
-    match command {
-        CredentialCommands::Set { account } => {
-            let index = find_target_index(&config, &account)?;
-            let account_name = config.targets[index].name.clone();
-            print!("Roblox username for '{account_name}': ");
-            std::io::stdout().flush()?;
-            let mut username = String::new();
-            if std::io::stdin().read_line(&mut username)? == 0 {
-                anyhow::bail!("No username received; credential setup cancelled.");
-            }
-            let username = username.trim().to_owned();
-            let password = zeroize::Zeroizing::new(rpassword::prompt_password(
-                "Roblox password (input hidden): ",
-            )?);
-            if password.is_empty() {
-                anyhow::bail!("Password cannot be empty.");
-            }
-            credentials::set(&account_name, &username, password)?;
-            ui::success(&format!(
-                "Credentials saved in Windows Credential Manager for '{account_name}'."
-            ));
-            ui::info(
-                "Credentials are stored for this Windows user and are not written to config.json.",
-            );
-            Ok(())
-        }
-        CredentialCommands::Status { account } => {
-            let index = find_target_index(&config, &account)?;
-            let account_name = &config.targets[index].name;
-            if credentials::status(account_name)? {
-                ui::success(&format!("Credentials are saved for '{account_name}'."));
-            } else {
-                ui::info(&format!("No saved credentials for '{account_name}'."));
-            }
-            Ok(())
-        }
-        CredentialCommands::Remove { account } => {
-            let index = find_target_index(&config, &account)?;
-            let account_name = &config.targets[index].name;
-            if credentials::remove(account_name)? {
-                ui::success(&format!("Saved credentials removed for '{account_name}'."));
-            } else {
-                ui::info(&format!(
-                    "No saved credentials existed for '{account_name}'."
-                ));
             }
             Ok(())
         }

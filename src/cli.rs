@@ -56,16 +56,6 @@ pub(super) enum LoginCommands {
     Status { account: String },
 }
 
-#[cfg(windows)]
-#[derive(Debug, Subcommand)]
-pub(super) enum CredentialCommands {
-    /// Save or replace the login for a configured account.
-    Set { account: String },
-    /// Check whether a configured account has saved credentials.
-    Status { account: String },
-    /// Remove saved credentials for a configured account.
-    Remove { account: String },
-}
 #[derive(Debug, Subcommand)]
 pub(super) enum TargetCommands {
     /// List saved game profiles without displaying private values.
@@ -150,12 +140,6 @@ enum Commands {
     Login {
         #[command(subcommand)]
         command: LoginCommands,
-    },
-    #[cfg(windows)]
-    /// Manage optional Roblox login credentials stored in Windows Credential Manager.
-    Credentials {
-        #[command(subcommand)]
-        command: CredentialCommands,
     },
     /// Manage saved Roblox game profiles.
     Target {
@@ -262,8 +246,6 @@ pub fn run() -> Result<()> {
         },
         #[cfg(windows)]
         Commands::Login { command } => commands::manage_login_status(&paths, command),
-        #[cfg(windows)]
-        Commands::Credentials { command } => commands::manage_credentials(&paths, command),
         Commands::Target { command } => commands::manage_target(&paths, command),
         Commands::Version => {
             println!("Hoho Rejoiner v{}", VERSION);

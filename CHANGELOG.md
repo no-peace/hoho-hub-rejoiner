@@ -6,6 +6,10 @@ The Rust CLI follows Semantic Versioning. The 0.x series is under active develop
 
 ## [0.1.0] - Unreleased
 
+### Removed
+- Removed Windows Roblox username/password collection and Windows Credential Manager storage commands/module. Roblox sign-in is manual; read-only login UI inspection remains available.
+
+
 ### Added
 - Established the Rust command-line application and the `rejoiner` executable.
 - Added versioned multi-profile configuration, guided setup, profile selection, and management commands.

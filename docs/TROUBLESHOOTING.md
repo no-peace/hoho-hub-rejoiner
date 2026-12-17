@@ -83,23 +83,9 @@ Do not launch the same Roblox account in multiple instances as an isolation test
 
 Check that Android boot completed, ADB is authorized, Roblox is installed in that specific VM, and the correct account is signed in. A MuMu command being accepted is not proof that Android or Roblox is ready.
 
-## Credential vault
+## Roblox sign-in
 
-### Credential status says no saved entry
-
-Use `rejoiner credentials set "Account name"` in the Windows build. The account name must match a configured Rejoiner account. Password input is hidden.
-
-### Credentials are saved but Roblox is still logged out
-
-This is expected in the current implementation. The credential retrieval function is not connected to automatic login. Rejoiner does not type passwords or automate CAPTCHA/2FA. Sign in manually or use official Roblox Quick Login.
-
-### Remove stored credentials
-
-```powershell
-rejoiner credentials remove "Account name"
-```
-
-The entry is stored in the current Windows user's Credential Manager, not in `config.json`.
+If Roblox is signed out, complete sign-in manually in the Roblox app or use official Quick Login. Rejoiner does not collect or store passwords and cannot complete CAPTCHA, 2FA, passkey, or device-approval challenges.
 
 ## Discord notifications
 

@@ -40,7 +40,7 @@
 - The Rust monitor detects Android process state, not Roblox server-session health.
 - The APK's AccessibilityService is separate and has no state bridge to the CLI.
 - Windows account-to-VM assignments create separate device runtimes, but do not by themselves prove Roblox account/session isolation.
-- Roblox sign-in remains user-controlled. The Windows Credential Manager feature is storage groundwork only; automatic login is not implemented.
+- Roblox sign-in remains manual. Rejoiner does not request, collect, or store Roblox usernames or passwords.
 - The tool supports any configured Roblox experience, not a specific game.
 - No anti-AFK, macros, synthetic gameplay input, CAPTCHA bypass, cookie extraction, or session-token injection.
 

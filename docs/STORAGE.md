@@ -52,22 +52,9 @@ The JSON configuration can contain:
 
 Treat this file as sensitive. Do not commit it, upload it to an issue, or paste it into chat. Use redacted command output and sanitized diagnostics when reporting a problem.
 
-## Windows Credential Manager
+## Roblox sign-in
 
-The Windows-only `credentials` command stores an optional Roblox username/password pair as a generic credential in the current Windows user's Credential Manager.
-
-- Target namespace: `HohoRejoiner/Roblox/<account-name>`
-- The username is stored in the Credential Manager username field.
-- The password is stored in its credential blob.
-- It is not written to `config.json`, log files, doctor reports, or repository files.
-- `credentials status` reports presence only.
-- `credentials remove` deletes the entry.
-- `credentials set` prompts for the username and hides password input.
-- Retrieved passwords are represented by a `SecretString` backed by the pinned `zeroize` crate (`zeroize = 1.8.2`); the wrapper's `Debug` output is redacted.
-- The password's application-owned UTF-8 and temporary UTF-16 buffers are zeroized on drop. This is best-effort and does not prove that Windows, the allocator, or other internals retain no copies.
-- The username is not stored in the password blob; the retrieved username is currently an ordinary in-memory `String` and must not be logged or persisted.
-
-**Important:** Credential retrieval is currently an internal foundation only. The monitor does not use the saved credentials and Rejoiner does not automatically sign into Roblox. Do not store credentials unless you understand that this feature is not yet used for login recovery. Never put credentials, cookies, or session tokens into a bug report.
+Rejoiner does not request, collect, or store Roblox usernames or passwords. Sign in manually through the official Roblox app or Quick Login. Rejoiner does not read or reuse Roblox cookies, session tokens, or private app data.
 
 ## Backups, upgrades, and uninstall
 

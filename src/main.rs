@@ -5,8 +5,6 @@ mod command;
 mod commands;
 mod config;
 mod control;
-#[cfg(windows)]
-mod credentials;
 mod device;
 mod doctor;
 mod fsutil;

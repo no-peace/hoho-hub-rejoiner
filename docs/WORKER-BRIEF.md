@@ -25,7 +25,7 @@ Do not implement a feature merely because an old audit or planning document ment
 - Windows/MuMu controller: MuMu lifecycle, live endpoint discovery, account-to-VM assignment, per-account monitor runtime, and reconnect handling are implemented in source.
 - Explicit Windows ADB serial support: available for devices already exposed through ADB.
 - Android APK: separate product; do not expand it in the Windows/login workstream unless explicitly requested.
-- Windows Credential Manager: optional credential storage exists, but retrieval is not integrated with Roblox login automation.
+- Roblox sign-in is manual. Username/password collection and Windows Credential Manager storage have been removed.
 
 ## Non-negotiable constraints
 
@@ -53,4 +53,4 @@ Do not implement a feature merely because an old audit or planning document ment
 
 ## Current next priorities
 
-See [PLAN.md](PLAN.md). Password-buffer hardening and credential-storage rationale are documented and implemented. The next technical work is fail-closed login-state classification without automating password entry or bypassing Roblox challenges. See [PLAN.md](PLAN.md) for the exact remaining tasks.
+See [PLAN.md](PLAN.md). Credential collection and persistence have been removed. The remaining Windows login-state inspection is read-only and does not enter credentials or interact with Roblox sign-in. See [PLAN.md](PLAN.md) for the exact remaining tasks.

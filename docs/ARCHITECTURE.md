@@ -68,7 +68,6 @@ The monitor uses a device-backend abstraction. Android local mode uses Android p
 | `doctor.rs` | Platform-specific environment and device diagnostics |
 | `webhook.rs` | Bounded Discord webhook delivery, rate limiting, and duplicate suppression |
 | `update.rs` | Stable update manifest checks and verified update workflow |
-| `credentials.rs` | Windows Credential Manager storage for optional Roblox username/password entries; not connected to login automation |
 | `ui.rs` | Terminal presentation, prompts, and CLI styles |
 
 ## Windows account-to-device flow
@@ -101,9 +100,9 @@ The live implementation has been exercised on MuMu Android 15 with Blox Fruits: 
 
 The APK's AccessibilityService remains a separate best-effort screen-observation path. It is not used by the Rust monitor and has no state bridge into it.
 
-## Login and credential boundary
+## Read-only login UI inspection
 
-On Windows, `rejoiner credentials set/status/remove` stores optional credentials in the current Windows user's Credential Manager. Credential retrieval is not called by screen inspection or the monitor. `rejoiner login status ACCOUNT` inspects an already-running assigned device without starting MuMu, entering credentials, or changing the app. The ADB backend identifies the Roblox-focused Android display, captures that physical display to a bounded temporary PNG, runs Windows-native OCR, and removes the screenshot from both the device and host temporary directory. If OCR cannot establish a state, a bounded UIAutomator hierarchy capture is used as a fallback; raw image/XML/OCR text is not logged or persisted and transient buffers are zeroized where supported. The monitor calls this read-only inspection asynchronously and uses two consecutive explicit disconnect/network-error observations before requesting a rejoin. Positive gameplay text is labelled likely active, not proof of a live server connection. Automatic login, password typing, CAPTCHA handling, and 2FA automation are not implemented. Roblox sign-in remains user-controlled. See [ADR-0001](decisions/0001-windows-credential-storage.md) and [ADR-0002](decisions/0002-read-only-login-ui-inspection.md).
+The Windows `rejoiner login status ACCOUNT` command inspects an already-running assigned device without starting MuMu, entering credentials, or changing the app. The ADB backend identifies the Roblox-focused Android display, captures that physical display to a bounded temporary PNG, runs Windows-native OCR, and removes the screenshot from both the device and host temporary directory. If OCR cannot establish a state, a bounded UIAutomator hierarchy capture is used as a fallback; raw image/XML/OCR text is not logged or persisted and transient buffers are zeroized where supported. The monitor calls visual inspection asynchronously and uses two consecutive explicit disconnect/network-error observations before requesting a rejoin. Positive gameplay text is labelled likely active, not proof of a live server connection. Roblox sign-in is manual; Rejoiner does not request, collect, or store usernames or passwords.
 
 ## Reliability principles
 

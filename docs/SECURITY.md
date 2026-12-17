@@ -2,7 +2,7 @@
 
 ## Sensitive data
 
-The configuration file may contain private-server links, access codes, Job IDs, and a Discord webhook URL. Protect it as user data. Windows Credential Manager may separately contain an optional Roblox username/password pair saved through the Windows-only credentials commands.
+The configuration file may contain private-server links, access codes, Job IDs, and a Discord webhook URL. Protect it as user data. Rejoiner does not request, collect, or store Roblox usernames or passwords.
 
 Never commit or publish:
 - Real configuration files.
@@ -12,15 +12,9 @@ Never commit or publish:
 - Discord webhook URLs.
 - Raw UI hierarchy dumps or diagnostic captures containing account data.
 
-## Credential storage
+## Roblox authentication
 
-The optional Windows credential vault uses the current Windows user's Credential Manager generic-credential API. Its target is namespaced by account name. The CLI can save, check, and remove entries without printing the password.
-
-The retrieval function is not integrated into login automation. The monitor and `rejoiner login status` do not read saved credentials. Credential storage is not an automatic-login feature and remains optional groundwork.
-
-The current Windows implementation wraps retrieved password text in `SecretString`, backed by `zeroize::Zeroizing<String>`, and redacts both username and password in `RobloxCredentials`' `Debug` output. The password's UTF-8 destination buffer and temporary UTF-16 buffer are zeroized when their owners are dropped. This is best-effort memory hygiene: it cannot guarantee erasure of copies made by the operating system, allocator, compiler, or API internals. The username remains an ordinary Rust `String`; do not treat the returned struct as safe to log or persist. The Credential Manager source buffer remains owned by Windows and is released through `CredFree`.
-
-Roblox authentication remains within the official app's normal sign-in flow. The planned Windows feature may enter saved username/password credentials only after Rejoiner positively identifies the Roblox foreground package, supported login form, username/password fields, and submit control. It must never type into an uncertain foreground window or expose a password in process arguments, logs, status, screenshots, or diagnostics. CAPTCHA, 2FA, passkeys, device approval, and other security challenges remain manual; Rejoiner must pause and notify rather than bypass them. Official Quick Login may be used manually. Rejoiner must not extract/replay cookies, read private Roblox app databases, or inject session tokens.
+Roblox sign-in remains user-controlled through the official app or official Quick Login. Rejoiner does not collect or persist Roblox credentials, automate password entry, extract cookies, read private Roblox app databases, or inject session tokens. CAPTCHA, 2FA, passkeys, and device approval must be completed manually.
 
 ## Read-only login UI inspection
 
