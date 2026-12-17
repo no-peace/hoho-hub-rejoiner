@@ -116,12 +116,9 @@ rejoiner adb list
 rejoiner adb connect HOST:PORT
 rejoiner target mumu "Account name" VM_INDEX
 rejoiner target device "Profile name" SERIAL
-rejoiner credentials set "Account name"
-rejoiner credentials status "Account name"
-rejoiner credentials remove "Account name"
 ```
 
-Credential commands operate only on the Windows Credential Manager vault. `login status` requires the assigned device to already be running and performs no input. Its likely-logged-in label is a UI indication, not proof of a server session. Neither command automates Roblox sign-in. Do not send passwords, cookies, recovery codes, or 2FA codes to anyone.
+`rejoiner login status ACCOUNT` requires the assigned device to already be running and performs read-only inspection with no input. Its likely-logged-in label is a UI indication, not proof of a server session. Roblox sign-in is manual; Rejoiner does not request, collect, or store Roblox usernames or passwords. Do not send passwords, cookies, recovery codes, or 2FA codes to anyone.
 
 ## Data and privacy
 
