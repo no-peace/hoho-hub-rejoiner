@@ -9,7 +9,6 @@ use std::{
 pub struct CommandOutput {
     pub status: ExitStatus,
     pub stdout: String,
-    pub stderr: String,
     pub timed_out: bool,
 }
 impl CommandOutput {
@@ -128,14 +127,13 @@ pub fn run_stdout_to_file(
         }
     };
 
-    let (stderr, stderr_truncated) = stderr_reader.join().unwrap_or_default();
+    let (_, stderr_truncated) = stderr_reader.join().unwrap_or_default();
     let stdout_bytes = std::fs::metadata(output_path)
         .map(|metadata| metadata.len())
         .unwrap_or(0);
 
     Ok(FileCommandOutput {
         status,
-        stderr: String::from_utf8_lossy(&stderr).into_owned(),
         stderr_truncated,
         timed_out,
         stdout_bytes,
@@ -303,7 +301,7 @@ mod tests {
         assert_eq!(
             std::fs::read(&path).unwrap(),
             if cfg!(windows) {
-                b"binary-output\\r\\n".to_vec()
+                b"binary-output\r\n".to_vec()
             } else {
                 b"binary-output".to_vec()
             }
