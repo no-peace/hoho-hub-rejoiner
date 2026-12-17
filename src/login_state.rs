@@ -3,6 +3,7 @@
 //! Raw hierarchy XML is parsed in memory and must never be logged or persisted.
 
 use anyhow::{bail, Result};
+use std::collections::HashMap;
 use quick_xml::{events::Event, Reader};
 use zeroize::Zeroizing;
 
@@ -86,6 +87,13 @@ impl UiNode {
 
 fn contains_any(value: &str, markers: &[&str]) -> bool {
     markers.iter().any(|marker| value.contains(marker))
+}
+
+#[derive(Default)]
+struct SiblingSummary {
+    edit_text_count: usize,
+    has_password: bool,
+    has_button: bool,
 }
 
 /// Classify strong, package-scoped UI evidence while retaining node boundaries.
@@ -185,6 +193,18 @@ pub fn classify(xml: &str) -> Result<LoginState> {
         "verify it's you",
         "verify your identity",
     ];
+    // Precompute sibling facts once. Re-scanning every node for each challenge
+    // label or login button made classification quadratic for large hierarchies.
+    let mut siblings: HashMap<Option<usize>, SiblingSummary> = HashMap::new();
+    for node in &nodes {
+        let summary = siblings.entry(node.parent).or_default();
+        if node.is_edit_text() {
+            summary.edit_text_count = summary.edit_text_count.saturating_add(1);
+            summary.has_password |= node.has_password_evidence();
+        }
+        summary.has_button |= node.is_button();
+    }
+
     let challenge = nodes.iter().enumerate().any(|(index, node)| {
         if contains_any(&node.resource_id, &challenge_markers) {
             return true;
@@ -194,8 +214,8 @@ pub fn classify(xml: &str) -> Result<LoginState> {
         }
         let is_challenge_surface =
             node.class.contains("webview") || node.class.contains("textview");
-        let has_related_control = nodes.iter().any(|candidate| {
-            candidate.parent == node.parent && (candidate.is_edit_text() || candidate.is_button())
+        let has_related_control = siblings.get(&node.parent).is_some_and(|summary| {
+            summary.edit_text_count > 0 || summary.has_button
         });
         is_challenge_surface && (has_related_control || index == 0)
     });
@@ -250,16 +270,9 @@ pub fn classify(xml: &str) -> Result<LoginState> {
             return false;
         }
 
-        let related_fields = nodes
-            .iter()
-            .filter(|field| field.parent == button.parent && field.is_edit_text());
-        let mut field_count = 0;
-        let mut has_password = false;
-        for field in related_fields {
-            field_count += 1;
-            has_password |= field.has_password_evidence();
-        }
-        field_count >= 2 && has_password
+        siblings.get(&button.parent).is_some_and(|summary| {
+            summary.edit_text_count >= 2 && summary.has_password
+        })
     });
     if login_form {
         return Ok(LoginState::LoggedOut);
@@ -718,6 +731,18 @@ mod tests {
     fn ocr_home_with_game_card_metadata_is_not_active_gameplay() {
         let text = "Home Discover Level 42 Health 100 Team Blue Score 120";
         assert_eq!(classify_ocr(text), LoginState::Unknown);
+    }
+
+    #[test]
+    fn classifies_large_flat_hierarchies_without_quadratic_sibling_scans() {
+        let mut xml = String::from(
+            r#"<hierarchy><node package="com.roblox.client" class="android.view.ViewGroup">"#,
+        );
+        for _ in 0..8_000 {
+            xml.push_str(r#"<node class="android.widget.TextView" text="Decorative label"/>"#);
+        }
+        xml.push_str("</node></hierarchy>");
+        assert_eq!(classify(&xml).unwrap(), LoginState::Unknown);
     }
 
     #[test]
