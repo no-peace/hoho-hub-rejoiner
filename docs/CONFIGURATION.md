@@ -54,17 +54,9 @@ When Windows starts monitoring, existing assignments are reserved first. Enabled
 
 MuMu endpoints are resolved from the current inventory. Do not put ADB port formulas or remembered ports into configuration.
 
-## Credential vault is separate
+## Roblox sign-in
 
-Windows-only commands can store optional Roblox username/password entries in the current Windows user's Credential Manager:
-
-```powershell
-rejoiner credentials set "Account name"
-rejoiner credentials status "Account name"
-rejoiner credentials remove "Account name"
-```
-
-These values are not part of the JSON schema. Credential retrieval is not integrated into login recovery, and saved credentials do not automatically sign Roblox in. See [STORAGE.md](STORAGE.md) and [SECURITY.md](SECURITY.md).
+Rejoiner does not collect or store Roblox usernames or passwords. Sign in manually in the Roblox app or use official Quick Login.
 
 ## Existing configuration import
 
