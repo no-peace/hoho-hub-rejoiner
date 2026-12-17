@@ -477,9 +477,8 @@ impl DeviceBackend for AdbBackend {
         if !platform::valid_package(package) {
             bail!("Invalid Android package identifier");
         }
-        if !self.root_available() {
-            return Ok(false);
-        }
+        // ADB's shell UID is allowed to issue am force-stop for apps.
+        // This is a host-authorized ADB operation and does not require su/root.
         let output = self.shell(&["am", "force-stop", package])?;
         if output.timed_out || !output.status.success() {
             bail!("Android force-stop failed on the selected ADB device.");
