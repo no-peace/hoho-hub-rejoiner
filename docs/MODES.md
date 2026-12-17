@@ -65,9 +65,9 @@ rejoiner status
 rejoiner stop
 ```
 
-## Credential storage and login behavior
+## Roblox sign-in
 
-Windows-only `rejoiner credentials set/status/remove` commands store optional credentials in Windows Credential Manager. Retrieval is implemented as a storage API but is not yet connected to Roblox sign-in automation. The Windows release plan is to support opt-in normal sign-in only after positively identifying the Roblox foreground package and supported login form. CAPTCHA, 2FA, passkeys, and device approval remain manual; Rejoiner must pause and notify rather than bypass them. Cookie extraction and session-token injection are prohibited.
+Roblox sign-in is manual. Rejoiner does not request, collect, or store Roblox usernames or passwords, and does not automate password entry, CAPTCHA, 2FA, passkeys, or device approval. The Windows `rejoiner login status ACCOUNT` command is read-only and never enters credentials.
 
 ## Android APK
 
