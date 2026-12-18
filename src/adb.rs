@@ -69,6 +69,7 @@ impl AdbBackend {
         args: &[&str],
         timeout: Duration,
         output_path: &std::path::Path,
+        stdout_limit: u64,
     ) -> Result<command::FileCommandOutput> {
         let mut scoped = Vec::with_capacity(args.len() + 2);
         scoped.push("-s");
@@ -79,6 +80,7 @@ impl AdbBackend {
             &scoped,
             timeout,
             output_path,
+            stdout_limit,
         )
     }
 
@@ -257,8 +259,9 @@ impl AdbBackend {
                 &["exec-out", "screencap", "-d", &physical_display, "-p"],
                 SCREENSHOT_CAPTURE_TIMEOUT,
                 &local_path,
+                MAX_SCREENSHOT_BYTES,
             )?;
-            if output.timed_out || !output.success() {
+            if output.timed_out || !output.success() || output.stdout_truncated {
                 bail!("Android could not capture the Roblox display.");
             }
 

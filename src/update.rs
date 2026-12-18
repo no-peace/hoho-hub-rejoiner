@@ -250,8 +250,9 @@ fn install_release(paths: &AppPaths, agent: &ureq::Agent, manifest: &UpdateManif
             bail!("Downloaded binary failed its version check.");
         }
         let reported = String::from_utf8_lossy(&output.stdout);
-        if !reported.contains(&manifest.version) {
-            bail!("Downloaded binary version does not match the update manifest.");
+        let reported_version = reported_binary_version(&reported);
+        if reported_version.as_ref() != Some(&Version::parse(&manifest.version)?) {
+            bail!("Downloaded binary version does not exactly match the update manifest.");
         }
         #[cfg(any(windows, target_os = "android"))]
         let current =
@@ -276,7 +277,8 @@ fn install_release(paths: &AppPaths, agent: &ureq::Agent, manifest: &UpdateManif
             let valid = verify
                 .map(|output| {
                     output.status.success()
-                        && String::from_utf8_lossy(&output.stdout).contains(&manifest.version)
+                        && reported_binary_version(&String::from_utf8_lossy(&output.stdout))
+                            == Version::parse(&manifest.version).ok()
                 })
                 .unwrap_or(false);
             if !valid {
@@ -319,9 +321,10 @@ try {
     Move-Item $Target $backup
     try {
         Move-Item $Staged $Target
-        $reported = (& $Target --version | Out-String)
-        if ($LASTEXITCODE -ne 0 -or $reported -notmatch [regex]::Escape($Version)) {
-            throw "Updated executable failed its version check."
+        $reported = (& $Target --version | Out-String).Trim()
+        $reportedVersion = ($reported -split '\s+')[-1]
+        if ($LASTEXITCODE -ne 0 -or $reportedVersion -cne $Version) {
+            throw "Updated executable failed its exact version check."
         }
         Remove-Item $backup -Force
     }
@@ -356,6 +359,13 @@ finally {
         .spawn()
         .context("Could not start the Windows update helper")?;
     Ok(())
+}
+
+fn reported_binary_version(output: &str) -> Option<Version> {
+    output
+        .split_whitespace()
+        .last()
+        .and_then(|value| Version::parse(value).ok())
 }
 
 fn download_to(agent: &ureq::Agent, url: &str, path: &Path) -> Result<()> {
@@ -409,7 +419,8 @@ fn sha256_reader(mut reader: impl Read) -> Result<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::sha256_reader;
+    use super::{reported_binary_version, sha256_reader};
+    use semver::Version;
 
     #[test]
     fn stable_env_and_json_manifests_remain_in_sync() {
@@ -436,6 +447,28 @@ mod tests {
         assert_eq!(values.get("channel").copied(), Some(json.channel.as_str()));
         assert_eq!(values.get("version").copied(), Some(json.version.as_str()));
         assert_eq!(values.get("tag").copied(), Some(json.tag.as_str()));
+    }
+
+    #[test]
+    fn parses_the_cli_version_as_a_semver_token() {
+        assert_eq!(
+            reported_binary_version("rejoiner 1.2.3\n"),
+            Some(Version::new(1, 2, 3))
+        );
+    }
+
+    #[test]
+    fn rejects_version_substrings_and_unrelated_suffixes() {
+        assert_eq!(
+            reported_binary_version("rejoiner 1.2.30"),
+            Some(Version::new(1, 2, 30))
+        );
+        assert_eq!(
+            reported_binary_version("rejoiner 1.2.3-extra"),
+            Some(Version::parse("1.2.3-extra").unwrap())
+        );
+        assert_eq!(reported_binary_version("rejoiner version-1.2.3"), None);
+        assert_eq!(reported_binary_version("rejoiner 1.2.3 malicious"), None);
     }
 
     #[test]

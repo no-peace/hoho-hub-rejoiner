@@ -24,6 +24,24 @@ The Windows installer's reported 404 was caused by a real installer bug: it igno
 
 Regression tests were added for the recovery-state, kick-latch, failure-reset, and legacy-migration cases. Windows-only ADB/MuMu assignment tests are now correctly gated so Linux builds test the supported non-Windows configuration instead of asserting Windows-only behavior.
 
+## Follow-up hardening pass
+
+The follow-up review found that the shared subprocess runner already had a bounded mode, but its default `run()` path still used unbounded capture. The screenshot-to-file path also checked file size only after the child had finished writing. Both paths are now bounded:
+
+- Default subprocess capture is limited to 1 MiB stdout and 64 KiB stderr. Readers continue draining after the cap to avoid pipe deadlocks; callers receive an error instead of incomplete output.
+- Screenshot stdout is streamed to a temporary file with the existing 8 MiB screenshot limit enforced while writing. Truncation is explicit and makes the command unsuccessful; the caller removes the partial file.
+- Updater version checks compare parsed SemVer values exactly. Android post-replacement and the Windows helper also use exact version equality rather than substring matching.
+- Regression tests cover oversized stdout, oversized stderr, bounded file writes, and strict version parsing.
+
+### Follow-up verification
+
+- Windows: `cargo fmt --all -- --check`, `cargo check --locked --all-targets`, `cargo test --locked` (127 passed), `cargo clippy --locked --all-targets -- -D warnings`, and `cargo build --release --locked` — passed.
+- Linux/WSL: same formatting, check, test (65 passed), Clippy, and release-build gates — passed.
+- Android/Termux: `cargo check --locked --all-targets`, Clippy with warnings denied, `cargo test --no-run --locked`, and release builds — passed for ARM64, ARMv7, x86, and x86_64.
+- Windows release candidate was rebuilt; Android release assets were rebuilt into the same candidate. All five SHA-256 entries verified, and Windows `--version` / `start --help` smoke checks passed.
+- PowerShell syntax checks passed for both installers/build scripts; `git diff --check` passed.
+- No CI, release publication, or MuMu VM operations were performed.
+
 ## Logic review coverage
 
 - **CLI and commands:** command dispatch, interactive picker, bulk mode, target enable/disable, default MuMu assignment, distinct-device validation, restart/stop flow, and status serialization.
@@ -44,7 +62,7 @@ This is a source-level logic review plus local automated verification. It is not
 
 - `cargo fmt --check` — passed
 - `cargo check --locked --all-targets` — passed
-- `cargo test --locked` — 122 passed, 0 failed
+- `cargo test --locked` — 127 passed, 0 failed
 - `cargo clippy --locked --all-targets -- -D warnings` — passed
 - `cargo build --release --locked` — passed
 - `git diff --check` — passed
@@ -56,7 +74,7 @@ This is a source-level logic review plus local automated verification. It is not
 
 - `cargo fmt --check` — passed
 - `cargo check --locked --all-targets` — passed
-- `cargo test --locked` — 60 passed, 0 failed
+- `cargo test --locked` — 65 passed, 0 failed
 - `cargo clippy --locked --all-targets -- -D warnings` — passed
 - `cargo build --release --locked` — passed
 
@@ -75,7 +93,7 @@ This is a source-level logic review plus local automated verification. It is not
 - Candidate directory: `dist/release-candidate-0.1.0`
 - Contains Windows x64 plus all four Android/Termux ABI binaries
 - Combined `SHA256SUMS.txt` verification passed for all five binaries
-- Final Windows x64 candidate SHA-256: `013b0cdf7b46327ba9ae5e36e147585cf908089bbeb905807051b8cb4abfe12e`
+- Final Windows x64 candidate SHA-256: `922cd79c6f7c3a591b453171d3d5b1e75456c13ddea711bb1d76af2603e0b39`
 - Final candidate was rebuilt after the final source changes; Windows `--version` and `start --help` smoke checks passed
 - Windows and WSL Android build output guards rejected external paths and preserved sentinel files
 - No CI or GitHub Actions were run
