@@ -109,14 +109,12 @@ pub fn run(program: &str, args: &[&str], timeout: Duration) -> Result<CommandOut
     )?;
     if result.stdout_truncated {
         bail!(
-            "Command output from '{program}' exceeded the {}-byte stdout limit; refusing to use incomplete output.",
-            DEFAULT_STDOUT_LIMIT
+            "Command output from '{program}' exceeded the {DEFAULT_STDOUT_LIMIT}-byte stdout limit; refusing to use incomplete output."
         );
     }
     if result.stderr_truncated {
         bail!(
-            "Command error output from '{program}' exceeded the {}-byte stderr limit; refusing to use incomplete output.",
-            DEFAULT_STDERR_LIMIT
+            "Command error output from '{program}' exceeded the {DEFAULT_STDERR_LIMIT}-byte stderr limit; refusing to use incomplete output."
         );
     }
     Ok(result.output)

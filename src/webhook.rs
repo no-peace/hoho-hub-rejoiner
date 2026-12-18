@@ -85,7 +85,7 @@ impl WebhookClient {
                         .and_then(|value| serde_json::from_str::<serde_json::Value>(&value).ok())
                         .and_then(|value| value.get("retry_after").and_then(|item| item.as_f64()));
                     let delay = header_delay.or(body_delay).unwrap_or(1.0);
-                    if !delay.is_finite() || delay > 3.0 || delay < 0.0 {
+                    if !delay.is_finite() || !(0.0..=3.0).contains(&delay) {
                         return false;
                     }
                     thread::sleep(Duration::from_secs_f64(delay.max(0.25)));

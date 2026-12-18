@@ -41,8 +41,7 @@ impl AdbBackend {
         )?;
         if !state.success() || state.stdout.trim() != "device" {
             bail!(
-                "ADB serial '{}' is not connected and ready. Run 'rejoiner adb list' and select a device in the 'device' state.",
-                serial
+                "ADB serial '{serial}' is not connected and ready. Run 'rejoiner adb list' and select a device in the 'device' state."
             );
         }
         Ok(Self { adb_path, serial })

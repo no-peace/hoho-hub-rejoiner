@@ -248,7 +248,7 @@ pub fn run() -> Result<()> {
         Commands::Login { command } => commands::manage_login_status(&paths, command),
         Commands::Target { command } => commands::manage_target(&paths, command),
         Commands::Version => {
-            println!("Hoho Rejoiner v{}", VERSION);
+            println!("Hoho Rejoiner v{VERSION}");
             Ok(())
         }
         Commands::Paths => {

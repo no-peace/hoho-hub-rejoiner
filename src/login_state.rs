@@ -3,7 +3,7 @@
 //! Raw hierarchy XML is parsed in memory and must never be logged or persisted.
 
 use anyhow::{bail, Result};
-use quick_xml::{events::Event, Reader};
+use quick_xml::{events::Event, Reader, XmlVersion};
 use zeroize::Zeroizing;
 
 const MAX_XML_BYTES: usize = 1_048_576;
@@ -142,7 +142,7 @@ pub fn classify(xml: &str) -> Result<LoginState> {
                 let attribute =
                     attribute.map_err(|_| anyhow::anyhow!("Invalid UI hierarchy attribute."))?;
                 let value = attribute
-                    .decode_and_unescape_value(reader.decoder())
+                    .decoded_and_normalized_value(XmlVersion::Implicit1_0, reader.decoder())
                     .map_err(|_| anyhow::anyhow!("Invalid UI hierarchy attribute encoding."))?;
                 let value = Zeroizing::new(value.into_owned());
                 node.add(attribute.key.as_ref(), &value);

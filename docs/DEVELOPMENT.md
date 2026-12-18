@@ -6,7 +6,7 @@
 - Rust package: `hoho-rejoiner`
 - Executable: `rejoiner`
 - Current Rust development version: `0.1.0`
-- Rust MSRV: `1.75`
+- Rust MSRV: `1.88`
 - Version policy: Semantic Versioning; see [VERSIONING.md](VERSIONING.md).
 
 The Android APK is a separate product with an independent version. Do not couple APK version changes to Rust CLI commits unless the APK itself changes.

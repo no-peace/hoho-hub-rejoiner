@@ -2,7 +2,7 @@
 name = "hoho-rejoiner"
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.75"
+rust-version = "1.88"
 description = "A configurable Roblox experience recovery tool for Android and ADB-connected devices"
 license = "MIT"
 repository = "https://github.com/no-peace/hoho-hub-rejoiner"
@@ -25,5 +25,5 @@ zeroize = "=1.8.2"
 rpassword = "7.3"
 
 [target.'cfg(windows)'.dependencies]
-quick-xml = "=0.38.3"
+quick-xml = "=0.41.0"
 windows = { version = "=0.57.0", features = ["Foundation", "Globalization", "Graphics_Imaging", "Media_Ocr", "Storage", "Storage_Streams"] }

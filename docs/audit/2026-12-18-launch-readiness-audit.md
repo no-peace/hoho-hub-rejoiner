@@ -93,7 +93,7 @@ This is a source-level logic review plus local automated verification. It is not
 - Candidate directory: `dist/release-candidate-0.1.0`
 - Contains Windows x64 plus all four Android/Termux ABI binaries
 - Combined `SHA256SUMS.txt` verification passed for all five binaries
-- Final Windows x64 candidate SHA-256: `922cd79c6f7c3a591b453171d3d5b1e75456c13ddea711bb1d76af2603e0b39`
+- Final Windows x64 candidate SHA-256: `063077f8fd2f2fa1edbd382deabe50d66b8de6e96d9e1f0047974b8cb40613e3`
 - Final candidate was rebuilt after the final source changes; Windows `--version` and `start --help` smoke checks passed
 - Windows and WSL Android build output guards rejected external paths and preserved sentinel files
 - No CI or GitHub Actions were run
@@ -105,9 +105,46 @@ This is a source-level logic review plus local automated verification. It is not
 3. **Visual active detection is heuristic.** It is game-agnostic text evidence, not an authoritative Roblox session/server signal. Some games or languages may expose too little text and remain Unknown/NOT FIXED.
 4. **Account isolation is unproven.** The historical same-account multi-instance test produced a session conflict. Use distinct Roblox accounts per concurrently running VM and do not claim isolation until independently validated.
 5. **Windows binaries are unsigned.** SmartScreen reputation warnings may occur. SHA-256 protects against accidental/corrupt downloads relative to the published checksum; it does not authenticate the publisher.
-6. **Dependency vulnerability scanning was not run.** `cargo-audit` was not available in the audited environment.
+6. **Dependency scan completed in the follow-up below.** The initial baseline scan found two high-severity `quick-xml` advisories; both are fixed by the upgrade to 0.41.0.
 7. **APK excluded.** Its AccessibilityService and Gradle build path were not audited or rebuilt in this pass.
 
 ## Release decision
 
 Keep `updates/stable.json` disabled. A complete local release candidate now exists for Windows x64 and all four Android ABIs, with verified combined checksums. Do not publish or enable it until current live MuMu recovery and controlled kick/ban tests are recorded, the remaining release-security decisions are addressed, and the matching GitHub Release/tag is published.
+
+## Follow-up: dependency security and installer validation
+
+A RustSec audit was run against the committed lockfile using the official `cargo-audit 0.23.0` Windows release binary. The downloaded archive SHA-256 was verified against the digest published by the GitHub Releases API before execution.
+
+### Findings and remediation
+
+The initial scan covered 121 crate dependencies and identified two high-severity advisories in the Windows-only `quick-xml 0.38.3` dependency:
+
+- `RUSTSEC-2026-0194` (CVSS 7.5): quadratic-time duplicate-attribute checking on large XML start tags.
+- `RUSTSEC-2026-0195` (CVSS 7.5): unbounded namespace declaration allocation in `NsReader`.
+
+Both are fixed upstream in `quick-xml 0.41.0`. The dependency is pinned to `=0.41.0`; the package MSRV and its README/development documentation were raised from Rust 1.75 to 1.88. The locked `clap_builder 4.6.10` dependency uses the Rust 2024 edition (minimum Cargo/Rust 1.85), while the locked ICU 2.4.0 dependency family requires Rust 1.88. The actual lockfile therefore requires Rust 1.88. The Windows XML attribute decoding call now uses the explicit XML 1.0 normalization API.
+
+A second `cargo audit` scan completed successfully: 121 dependencies scanned, zero known vulnerabilities reported.
+
+### Additional installer issue
+
+The Windows installer previously checked whether the binary's `--version` output contained the manifest version. That could accept a longer, non-equal version token. The installer now extracts the final Semantic Version token and compares it with the manifest using exact case-sensitive equality for both the staged and installed executable. The exact-token helper was tested with an exact version and a different valid SemVer build-metadata token.
+
+### Verification
+
+- Windows `cargo fmt --all -- --check` - passed.
+- Windows `cargo check --locked --all-targets` - passed.
+- Windows `cargo test --locked` - 127 passed, 0 failed.
+- Windows `cargo clippy --locked --all-targets -- -D warnings` - passed.
+- Windows `cargo build --release --locked` - passed.
+- Windows executable `--version` and `start --help` smoke checks - passed.
+- PowerShell parser checks for `install-windows.ps1` and `scripts/build-release.ps1` - passed.
+- `bash -n` checks for `install.sh` and `uninstall.sh` - passed.
+- Windows installer version-token helper accepted exact SemVer output and rejects non-equal tokens by exact comparison.
+- `cargo audit` - passed with zero known vulnerabilities across 121 dependencies.
+- Rust 1.88 MSRV: `cargo +1.88.0 check --locked --all-targets`, `cargo +1.88.0 test --locked` (127 passed), and `cargo +1.88.0 clippy --locked --all-targets -- -D warnings` - passed. The current stable rustfmt was used for formatting checks because rustfmt output differs between toolchain releases.
+- WSL Linux host: formatting, `cargo check --locked --all-targets`, `cargo test --locked` (65 passed), Clippy with warnings denied, and release build - passed.
+- Android ARM64, ARMv7, x86, and x86_64 each passed `cargo check`, Clippy with warnings denied, `cargo test --no-run`, and release build using the WSL NDK. The WSL builder now exports the NDK `llvm-ar` tool required by `ring`.
+- The local release candidate was rebuilt for all four Android ABIs and Windows after the dependency and source updates; all five SHA-256 entries verified. Final Windows candidate SHA-256: `063077f8fd2f2fa1edbd382deabe50d66b8de6e96d9e1f0047974b8cb40613e3`.
+- No CI, MuMu VM operations, or public release actions were performed.

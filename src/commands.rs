@@ -414,7 +414,7 @@ pub(super) fn manage_target(paths: &AppPaths, command: TargetCommands) -> Result
             let mut config = AppConfig::load(&paths.config_file)?;
             let index = find_target_index(&config, &name)?;
             let label = config.targets[index].name.clone();
-            if prompt_confirmation(&format!("Type REMOVE to delete target '{}': ", label))?
+            if prompt_confirmation(&format!("Type REMOVE to delete target '{label}': "))?
                 != "REMOVE"
             {
                 ui::info("Target removal cancelled.");
@@ -428,7 +428,7 @@ pub(super) fn manage_target(paths: &AppPaths, command: TargetCommands) -> Result
             }
             config.validate()?;
             config.save(&paths.config_file)?;
-            ui::success(&format!("Removed profile '{}'.", label));
+            ui::success(&format!("Removed profile '{label}'."));
             Ok(())
         }
         TargetCommands::Enable { name } => set_target_enabled(paths, &name, true),
@@ -490,14 +490,12 @@ fn find_target_index(config: &AppConfig, query: &str) -> Result<usize> {
         .filter(|(_, target)| target.package.eq_ignore_ascii_case(query));
     let Some((index, _)) = matches.next() else {
         anyhow::bail!(
-            "No saved profile matches '{}'. Run 'rejoiner target list' to see profile names.",
-            query
+            "No saved profile matches '{query}'. Run 'rejoiner target list' to see profile names."
         );
     };
     if matches.next().is_some() {
         anyhow::bail!(
-            "More than one saved profile uses package '{}'. Use a unique profile name instead.",
-            query
+            "More than one saved profile uses package '{query}'. Use a unique profile name instead."
         );
     }
     Ok(index)
@@ -547,11 +545,8 @@ fn set_target_device(paths: &AppPaths, name: &str, serial: Option<&str>) -> Resu
     config.validate()?;
     config.save(&paths.config_file)?;
     match serial {
-        Some(value) => ui::success(&format!(
-            "Profile '{}' now uses ADB device {}.",
-            label, value
-        )),
-        None => ui::success(&format!("Profile '{}' now uses local Termux mode.", label)),
+        Some(value) => ui::success(&format!("Profile '{label}' now uses ADB device {value}.")),
+        None => ui::success(&format!("Profile '{label}' now uses local Termux mode.")),
     }
     Ok(())
 }

@@ -13,6 +13,21 @@ function Stop-Install([string]$Message) {
     throw $Message
 }
 
+function Get-ExecutableVersion([string]$Path) {
+    $output = (& $Path --version 2>&1 | Out-String).Trim()
+    if ($LASTEXITCODE -ne 0) {
+        Stop-Install "Executable failed its version check: $Path"
+    }
+
+    $pattern = '(?:^|\s)(?<version>\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)$'
+    $match = [regex]::Match($output, $pattern)
+    if (-not $match.Success) {
+        Stop-Install "Executable returned an invalid version string: $output"
+    }
+
+    return $match.Groups['version'].Value
+}
+
 try {
     New-Item -ItemType Directory -Force -Path $Stage | Out-Null
     Write-Host "Checking Hoho Rejoiner stable release..." -ForegroundColor Cyan
@@ -70,9 +85,9 @@ try {
         Stop-Install "The downloaded Windows binary failed SHA-256 verification."
     }
 
-    $reportedVersion = (& $binaryPath --version | Out-String).Trim()
-    if ($LASTEXITCODE -ne 0 -or $reportedVersion -notmatch [regex]::Escape($manifest.version)) {
-        Stop-Install "The downloaded executable failed its version check."
+    $reportedVersion = Get-ExecutableVersion $binaryPath
+    if ($reportedVersion -cne $manifest.version) {
+        Stop-Install "Downloaded executable version mismatch: expected $($manifest.version), got $reportedVersion."
     }
 
     New-Item -ItemType Directory -Force -Path $InstallDirectory | Out-Null
@@ -80,9 +95,9 @@ try {
     if (Test-Path $Executable) { Move-Item $Executable $Backup }
     try {
         Move-Item $binaryPath $Executable -Force
-        $installedVersion = (& $Executable --version | Out-String).Trim()
-        if ($LASTEXITCODE -ne 0 -or $installedVersion -notmatch [regex]::Escape($manifest.version)) {
-            throw "Installed executable failed its post-install version check."
+        $installedVersion = Get-ExecutableVersion $Executable
+        if ($installedVersion -cne $manifest.version) {
+            throw "Installed executable version mismatch: expected $($manifest.version), got $installedVersion."
         }
     }
     catch {

@@ -10,7 +10,7 @@ The repository contains two separate applications:
 **Rust CLI version:** `0.1.0` (development series)
 **Android APK version:** `0.6.0` (independent)
 **Executable:** `rejoiner`
-**Rust MSRV:** 1.75
+**Rust MSRV:** 1.88
 
 ## Current support
 
@@ -149,7 +149,7 @@ Start at the [documentation index](docs/README.md).
 
 ## Build and verify locally
 
-Requirements: Rust 1.75 or newer. On the Windows host, MuMu Player and its ADB executable are needed for live MuMu testing. On Termux, use the Termux-packaged Rust toolchain.
+Requirements: Rust 1.88 or newer. On the Windows host, MuMu Player and its ADB executable are needed for live MuMu testing. On Termux, use the Termux-packaged Rust toolchain.
 
 ```sh
 cargo fmt --check

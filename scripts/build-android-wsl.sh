@@ -54,6 +54,7 @@ fi
 
 export ANDROID_NDK_HOME="$NDK_ROOT"
 export PATH="$TOOLCHAIN:$PATH"
+export AR="$TOOLCHAIN/llvm-ar"
 
 build_android_target() {
     local target="$1"

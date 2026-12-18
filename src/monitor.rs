@@ -570,7 +570,7 @@ pub fn run(
                         && session_disconnect_confirmed(runtime.session_disconnect_checks)
                         && runtime
                             .session_recovery_until
-                            .map_or(true, |deadline| now >= deadline)
+                            .is_none_or(|deadline| now >= deadline)
                     {
                         if runtime.state.consecutive_failures
                             >= config.global.max_consecutive_failures
@@ -1048,9 +1048,7 @@ fn kick_window_expired(last: Option<Instant>, now: Instant) -> bool {
 
 #[cfg(windows)]
 fn session_probe_due(last_probe: Option<Instant>, now: Instant) -> bool {
-    last_probe.map_or(true, |last| {
-        now.saturating_duration_since(last) >= SESSION_PROBE_INTERVAL
-    })
+    last_probe.is_none_or(|last| now.saturating_duration_since(last) >= SESSION_PROBE_INTERVAL)
 }
 
 #[cfg(windows)]

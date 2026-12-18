@@ -71,11 +71,17 @@ The Rust CLI follows Semantic Versioning. The 0.x series is under active develop
 - All text-capturing subprocess calls now enforce independent 1 MiB stdout and 64 KiB stderr limits, drain pipes after truncation, and reject incomplete output instead of passing partial data to parsers.
 - Screenshot subprocess output is streamed to disk with an 8 MiB hard write limit; oversized captures are marked unsuccessful and removed by the caller.
 - Updater version validation now compares parsed Semantic Versions exactly on download, Android post-install verification, and the Windows replacement helper.
+- Upgraded Windows-only `quick-xml` from 0.38.3 to 0.41.0 to resolve RUSTSEC-2026-0194 and RUSTSEC-2026-0195; updated XML attribute normalization and raised the Rust MSRV to 1.88.
+- Windows installer binary checks now extract and compare the complete version token instead of accepting a matching version substring.
+- Fixed the WSL Android release builder to pass the NDK `llvm-ar` tool to native dependency build scripts across all four Android ABIs.
 - Roblox sign-in remains manual. The Rust CLI does not collect or store Roblox usernames/passwords, extract cookies, inject session tokens, bypass CAPTCHA, or automate 2FA.
 - Redacted private-server URLs, access codes, and Job IDs from the profile picker, `target list`, and `config show` output; added a regression test for destination-summary redaction.
 
 ### Verification
 - Follow-up subprocess/updater hardening adds five regression tests (default stdout/stderr caps, bounded file streaming, exact version parsing); the Windows test suite now has 127 passing tests. Full follow-up platform gates are recorded in the 2026-12-18 audit report.
+- Latest Windows security follow-up: `cargo audit` scanned 121 dependencies with zero known vulnerabilities after the `quick-xml` upgrade; 127 tests passed, Clippy with warnings denied passed, and the release executable smoke checks passed.
+- The declared Rust 1.88 MSRV was verified with `cargo +1.88.0 check`, `test`, and Clippy with warnings denied; 127 tests passed.
+- WSL Linux verification passed after the security update: formatting, check, 65 tests, Clippy with warnings denied, and release build.
 - Local Windows quality gates passed on the audited working tree: `cargo fmt --check`, `cargo check --locked --all-targets`, `cargo test --locked` (127 passed), `cargo clippy --locked --all-targets -- -D warnings`, `cargo build --release --locked`, and `git diff --check`.
 - Local Linux/WSL quality gates passed: `cargo fmt --check`, `cargo check --locked --all-targets`, `cargo test --locked` (65 passed), `cargo clippy --locked --all-targets -- -D warnings`, and `cargo build --release --locked`.
 - PowerShell parser validation passed for `install-windows.ps1` and `scripts/build-release.ps1`. The Windows installer was exercised against the live disabled manifest and exited with the expected disabled-channel message before requesting a GitHub Release.
