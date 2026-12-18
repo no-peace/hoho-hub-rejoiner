@@ -72,11 +72,11 @@ The Rust CLI follows Semantic Versioning. The 0.x series is under active develop
 - Screenshot subprocess output is streamed to disk with an 8 MiB hard write limit; oversized captures are marked unsuccessful and removed by the caller.
 - Updater version validation now compares parsed Semantic Versions exactly on download, Android post-install verification, and the Windows replacement helper.
 - Roblox sign-in remains manual. The Rust CLI does not collect or store Roblox usernames/passwords, extract cookies, inject session tokens, bypass CAPTCHA, or automate 2FA.
-- Redacted private-server URLs, access codes, and Job IDs from the profile picker, `target list`, and `config show` output; added a regression test for destination-summary redaction.
+- Redacted private-server URLs, access codes, and Job IDs from the profile picker, account-management screen, `target list`, and `config show` output. Private links, access codes, Job IDs, and Discord webhook URLs are now entered through hidden prompts; added regression coverage for account-value masking.
 
 ### Verification
-- Follow-up subprocess/updater hardening adds five regression tests (default stdout/stderr caps, bounded file streaming, exact version parsing); the Windows test suite now has 127 passing tests. Full follow-up platform gates are recorded in the 2026-12-18 audit report.
-- Local Windows quality gates passed on the audited working tree: `cargo fmt --check`, `cargo check --locked --all-targets`, `cargo test --locked` (127 passed), `cargo clippy --locked --all-targets -- -D warnings`, `cargo build --release --locked`, and `git diff --check`.
+- Follow-up subprocess/updater hardening adds five regression tests (default stdout/stderr caps, bounded file streaming, exact version parsing); the Windows test suite now has 129 passing tests. Full follow-up platform gates are recorded in the 2026-12-18 audit report.
+- Local Windows quality gates passed on the audited working tree: `cargo fmt --check`, `cargo check --locked --all-targets`, `cargo test --locked` (129 passed), `cargo clippy --locked --all-targets -- -D warnings`, `cargo build --release --locked`, and `git diff --check`.
 - Local Linux/WSL quality gates passed: `cargo fmt --check`, `cargo check --locked --all-targets`, `cargo test --locked` (65 passed), `cargo clippy --locked --all-targets -- -D warnings`, and `cargo build --release --locked`.
 - PowerShell parser validation passed for `install-windows.ps1` and `scripts/build-release.ps1`. The Windows installer was exercised against the live disabled manifest and exited with the expected disabled-channel message before requesting a GitHub Release.
 - The Windows-only release build completed and its executable passed `--version` and `start --help` smoke checks. The output-path guard rejected an external path and preserved a sentinel file.

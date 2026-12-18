@@ -8,6 +8,14 @@ use std::{
     io::{self, Write},
 };
 
+fn secret_status(value: &str) -> &'static str {
+    if value.is_empty() {
+        "not configured"
+    } else {
+        "configured (hidden)"
+    }
+}
+
 fn prompt_target(
     index: usize,
     detected_packages: &[String],
@@ -71,7 +79,7 @@ fn prompt_target(
         }
         2 => {
             let link = loop {
-                let link = prompt("Private/share link: ")?;
+                let link = rpassword::prompt_password("Private/share link (input hidden): ")?;
                 if valid_roblox_link(&link) {
                     break link;
                 }
@@ -89,13 +97,14 @@ fn prompt_target(
                 }
             };
             let access_code = loop {
-                let value = prompt("Private server access code: ")?;
+                let value =
+                    rpassword::prompt_password("Private server access code (input hidden): ")?;
                 if !value.is_empty() {
                     break value;
                 }
                 ui::warning("The access code cannot be empty.");
             };
-            let job_id = prompt("Specific Job ID (optional; press Enter to skip): ")?;
+            let job_id = rpassword::prompt_password("Specific Job ID (optional; input hidden): ")?;
             (place_id, String::new(), access_code, job_id)
         }
         _ => unreachable!(),
@@ -183,7 +192,7 @@ pub fn run_setup(paths: &AppPaths) -> Result<()> {
     ui::header("Hoho Rejoiner · Setup", env!("CARGO_PKG_VERSION"));
     println!("This guided setup saves Roblox accounts for the start menu.");
     println!("You can add more accounts later with 'rejoiner target add'.");
-    println!("Private-server links and access codes are visible while you type.");
+    println!("Private-server links, access codes, Job IDs, and webhook URLs are hidden while you type and are not shown in account summaries.");
 
     if !paths.config_file.exists() {
         if let Some(source) = find_legacy_config() {
@@ -461,13 +470,16 @@ fn manage_accounts_menu(paths: &AppPaths) -> Result<()> {
                 println!("     ADB device: {serial}");
             }
             if !account.private_link.is_empty() {
-                println!("     Private link: {}", account.private_link);
+                println!(
+                    "     Private link: {}",
+                    secret_status(&account.private_link)
+                );
             }
             if !account.access_code.is_empty() {
-                println!("     Access code: {}", account.access_code);
+                println!("     Access code: {}", secret_status(&account.access_code));
             }
             if !account.job_id.is_empty() {
-                println!("     Job ID: {}", account.job_id);
+                println!("     Job ID: {}", secret_status(&account.job_id));
             }
         }
         #[cfg(windows)]
@@ -742,7 +754,7 @@ fn manage_settings_menu(paths: &AppPaths) -> Result<()> {
                 ui::success("Normal check interval updated.");
             }
             "3" => {
-                let value = prompt("Discord webhook URL: ")?;
+                let value = rpassword::prompt_password("Discord webhook URL (input hidden): ")?;
                 if !valid_discord_webhook(&value) {
                     ui::warning("That is not a valid Discord webhook URL.");
                     continue;
@@ -759,5 +771,28 @@ fn manage_settings_menu(paths: &AppPaths) -> Result<()> {
             "5" => return Ok(()),
             _ => ui::warning("Choose 1 to 5."),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::secret_status;
+
+    #[test]
+    fn sensitive_target_values_are_never_returned_for_display() {
+        for secret in [
+            "https://www.roblox.com/share?code=private-token",
+            "private-access-code",
+            "private-job-id",
+        ] {
+            let displayed = secret_status(secret);
+            assert_eq!(displayed, "configured (hidden)");
+            assert!(!displayed.contains(secret));
+        }
+    }
+
+    #[test]
+    fn empty_sensitive_values_are_reported_as_unconfigured() {
+        assert_eq!(secret_status(""), "not configured");
     }
 }
