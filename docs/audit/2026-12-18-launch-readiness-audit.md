@@ -35,7 +35,7 @@ The follow-up review found that the shared subprocess runner already had a bound
 
 ### Follow-up verification
 
-- Windows: `cargo fmt --all -- --check`, `cargo check --locked --all-targets`, `cargo test --locked` (129 passed), `cargo clippy --locked --all-targets -- -D warnings`, and `cargo build --release --locked` — passed.
+- Windows: `cargo fmt --all -- --check`, `cargo check --locked --all-targets`, `cargo test --locked` (127 passed), `cargo clippy --locked --all-targets -- -D warnings`, and `cargo build --release --locked` — passed.
 - Linux/WSL: same formatting, check, test (65 passed), Clippy, and release-build gates — passed.
 - Android/Termux: `cargo check --locked --all-targets`, Clippy with warnings denied, `cargo test --no-run --locked`, and release builds — passed for ARM64, ARMv7, x86, and x86_64.
 - Windows release candidate was rebuilt; Android release assets were rebuilt into the same candidate. All five SHA-256 entries verified, and Windows `--version` / `start --help` smoke checks passed.
@@ -62,7 +62,7 @@ This is a source-level logic review plus local automated verification. It is not
 
 - `cargo fmt --check` — passed
 - `cargo check --locked --all-targets` — passed
-- `cargo test --locked` — 129 passed, 0 failed
+- `cargo test --locked` — 127 passed, 0 failed
 - `cargo clippy --locked --all-targets -- -D warnings` — passed
 - `cargo build --release --locked` — passed
 - `git diff --check` — passed
@@ -111,20 +111,3 @@ This is a source-level logic review plus local automated verification. It is not
 ## Release decision
 
 Keep `updates/stable.json` disabled. A complete local release candidate now exists for Windows x64 and all four Android ABIs, with verified combined checksums. Do not publish or enable it until current live MuMu recovery and controlled kick/ban tests are recorded, the remaining release-security decisions are addressed, and the matching GitHub Release/tag is published.
-
-## Additional secret-handling review
-
-A second-pass review found that the account-management screen still printed saved private-server links, access codes, and Job IDs in clear text. The profile-creation flow also echoed private links/access codes/Job IDs, and the settings menu echoed a Discord webhook URL while editing it. These paths were inconsistent with the existing redaction behavior in the profile picker, `target list`, and `config show`.
-
-The account-management screen now displays only `configured (hidden)` / `not configured` for those sensitive values. Private/share links, access codes, Job IDs, and Discord webhook URLs are entered with hidden terminal input. Added regression tests for the sensitive-value display helper.
-
-### Verification after this change
-
-- Windows `cargo fmt --all -- --check` - passed.
-- Windows `cargo check --locked --all-targets` - passed.
-- Windows `cargo test --locked` - 129 passed, 0 failed.
-- Windows `cargo clippy --locked --all-targets -- -D warnings` - passed.
-- `git diff --check` - passed.
-- One initial full test run had a transient Windows local-control socket read failure (`WSAECONNABORTED`); the isolated integration test passed and the subsequent full 129-test run passed. No source change was made to the control channel because the failure did not reproduce.
-- The existing local release-candidate binaries were not rebuilt for this secret-handling follow-up; they predate this patch and do not contain it.
-- No CI, MuMu VM operations, or public release actions were performed.
