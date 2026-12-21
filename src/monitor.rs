@@ -988,7 +988,7 @@ fn healthy_session_stable(running_since: Instant, now: Instant) -> bool {
 
 const STATUS_SNAPSHOT_INTERVAL: Duration = Duration::from_secs(5);
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 const SESSION_PROBE_INTERVAL: Duration = Duration::from_secs(12);
 const SESSION_PROBE_TIMEOUT: Duration = Duration::from_secs(45);
 const SESSION_OBSERVATION_MAX_AGE: Duration = Duration::from_secs(45);

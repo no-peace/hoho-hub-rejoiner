@@ -1,10 +1,11 @@
+#[cfg(any(windows, target_os = "android"))]
+use crate::adb;
 #[cfg(windows)]
 use crate::cli::LoginCommands;
 use crate::cli::{TargetCommands, VERSION};
 #[cfg(not(windows))]
 use crate::platform;
 use crate::{
-    adb,
     config::{self, AppConfig},
     control,
     device::{DeviceBackend, LocalBackend},

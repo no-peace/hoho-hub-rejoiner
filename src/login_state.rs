@@ -718,6 +718,7 @@ mod tests {
         );
     }
 
+    #[cfg(windows)]
     #[test]
     fn detects_explicit_login_form_only_with_password_and_two_fields() {
         let xml = hierarchy(
@@ -726,6 +727,7 @@ mod tests {
         assert_eq!(classify(&xml).unwrap(), LoginState::LoggedOut);
     }
 
+    #[cfg(windows)]
     #[test]
     fn ignores_login_words_outside_a_login_control() {
         let xml = hierarchy(
@@ -734,6 +736,7 @@ mod tests {
         assert_eq!(classify(&xml).unwrap(), LoginState::Unknown);
     }
 
+    #[cfg(windows)]
     #[test]
     fn does_not_combine_login_button_and_password_fields_from_separate_containers() {
         let xml = hierarchy(
@@ -742,6 +745,7 @@ mod tests {
         assert_eq!(classify(&xml).unwrap(), LoginState::Unknown);
     }
 
+    #[cfg(windows)]
     #[test]
     fn detects_challenge_before_other_login_signals() {
         let xml = hierarchy(
@@ -750,6 +754,7 @@ mod tests {
         assert_eq!(classify(&xml).unwrap(), LoginState::ChallengeRequired);
     }
 
+    #[cfg(windows)]
     #[test]
     fn detects_challenge_from_locale_independent_resource_id() {
         let xml = hierarchy(
@@ -758,6 +763,7 @@ mod tests {
         assert_eq!(classify(&xml).unwrap(), LoginState::ChallengeRequired);
     }
 
+    #[cfg(windows)]
     #[test]
     fn detects_explicit_roblox_experience_disconnect_messages() {
         let old_message = hierarchy(
@@ -798,13 +804,16 @@ mod tests {
                 "ban fixture: {text}"
             );
         }
-        let xml = hierarchy(
-            r#"<node class="android.widget.TextView" text="Banned from this experience (Error Code: 267)"/>"#,
-        );
-        assert_eq!(classify(&xml).unwrap(), LoginState::ExperienceBanned);
-        let code_only =
-            hierarchy(r#"<node class="android.widget.TextView" text="Error Code: 267"/>"#);
-        assert_eq!(classify(&code_only).unwrap(), LoginState::Unknown);
+        #[cfg(windows)]
+        {
+            let xml = hierarchy(
+                r#"<node class="android.widget.TextView" text="Banned from this experience (Error Code: 267)"/>"#,
+            );
+            assert_eq!(classify(&xml).unwrap(), LoginState::ExperienceBanned);
+            let code_only =
+                hierarchy(r#"<node class="android.widget.TextView" text="Error Code: 267"/>"#);
+            assert_eq!(classify(&code_only).unwrap(), LoginState::Unknown);
+        }
     }
 
     #[test]
@@ -835,6 +844,7 @@ mod tests {
         );
     }
 
+    #[cfg(windows)]
     #[test]
     fn generic_disconnect_wording_is_not_enough_to_claim_experience_disconnect() {
         let xml = hierarchy(
@@ -843,6 +853,7 @@ mod tests {
         assert_eq!(classify(&xml).unwrap(), LoginState::Unknown);
     }
 
+    #[cfg(windows)]
     #[test]
     fn detects_network_error_only_from_specific_node_evidence() {
         let xml = hierarchy(
@@ -851,6 +862,7 @@ mod tests {
         assert_eq!(classify(&xml).unwrap(), LoginState::NetworkError);
     }
 
+    #[cfg(windows)]
     #[test]
     fn likely_logged_in_requires_sign_out_control_and_authenticated_navigation() {
         let xml = hierarchy(
@@ -859,12 +871,14 @@ mod tests {
         assert_eq!(classify(&xml).unwrap(), LoginState::LikelyLoggedIn);
     }
 
+    #[cfg(windows)]
     #[test]
     fn generic_play_button_is_not_authentication_evidence() {
         let xml = hierarchy(r#"<node class="android.widget.Button" text="Play"/>"#);
         assert_eq!(classify(&xml).unwrap(), LoginState::Unknown);
     }
 
+    #[cfg(windows)]
     #[test]
     fn generic_native_alert_without_state_markers_remains_unknown() {
         let xml = hierarchy(
@@ -873,6 +887,7 @@ mod tests {
         assert_eq!(classify(&xml).unwrap(), LoginState::Unknown);
     }
 
+    #[cfg(windows)]
     #[test]
     fn rejects_hierarchy_without_roblox_package_identity() {
         let xml = r#"<hierarchy><node package="com.android.settings" text="Sign In"/></hierarchy>"#;
@@ -993,6 +1008,7 @@ mod tests {
         assert_eq!(classify_ocr(text), LoginState::Unknown);
     }
 
+    #[cfg(windows)]
     #[test]
     fn classifies_large_flat_hierarchies_without_quadratic_sibling_scans() {
         let mut xml = String::from(
@@ -1005,6 +1021,7 @@ mod tests {
         assert_eq!(classify(&xml).unwrap(), LoginState::Unknown);
     }
 
+    #[cfg(windows)]
     #[test]
     fn rejects_empty_oversized_and_malformed_hierarchies() {
         assert!(classify("").is_err());

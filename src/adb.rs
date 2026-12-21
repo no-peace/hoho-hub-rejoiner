@@ -36,6 +36,7 @@ pub struct AdbBackend {
 }
 
 impl AdbBackend {
+    #[cfg_attr(not(any(windows, target_os = "android")), allow(dead_code))]
     pub fn new(serial: impl Into<String>) -> Result<Self> {
         let serial = serial.into();
         validate_serial(&serial)?;
