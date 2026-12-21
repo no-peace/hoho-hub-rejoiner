@@ -18,12 +18,13 @@ if [[ -z "$APK_VERSION" ]]; then
     exit 1
 fi
 
-# Auto-load local release signing config from outside the repo if not already exported.
+# Auto-load local release signing config if not already exported.
 if [[ -z "${HOHO_KEYSTORE_PATH:-}" ]]; then
     SIGNING_CANDIDATES=()
     if [[ -n "${HOHO_SIGNING_ENV:-}" ]]; then
         SIGNING_CANDIDATES+=("$HOHO_SIGNING_ENV")
     fi
+    SIGNING_CANDIDATES+=("$REPO_ROOT/.hoho-rejoiner-signing/signing.env")
     SIGNING_CANDIDATES+=("$HOME/.hoho-rejoiner-signing/signing.env")
     if command -v cmd.exe >/dev/null 2>&1 && command -v wslpath >/dev/null 2>&1; then
         WIN_PROFILE="$(cmd.exe /C 'echo %USERPROFILE%' 2>/dev/null | tr -d '\r' || true)"

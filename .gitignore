@@ -18,6 +18,7 @@ __pycache__/
 /tools/android-ndk/
 
 # Android release signing material (must stay outside version control).
+/.hoho-rejoiner-signing/
 *.jks
 *.keystore
 *.p12
