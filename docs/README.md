@@ -18,4 +18,5 @@
 - [Development](DEVELOPMENT.md) — local build, formatting, lint, and test workflow
 - [Releasing](RELEASING.md) — building release binaries/APKs, signing, and enabling `updates/stable.*`
 - [Versioning](VERSIONING.md) — Semantic Versioning and release checklist
+- [Roadmap](ROADMAP.md) — planned improvements queued for upcoming releases
 - [Changelog](../CHANGELOG.md) — release history
