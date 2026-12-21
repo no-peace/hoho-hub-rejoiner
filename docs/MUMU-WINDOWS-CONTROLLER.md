@@ -1,87 +1,57 @@
-# Windows / MuMuPlayer controller
+# Windows / MuMuPlayer Controller
 
-**Status date:** 2026-12-17
-**Implementation status:** MuMu lifecycle management, VM assignment, ADB readiness/reconnect, and independent per-account monitor runtimes are implemented in the Rust source. Local Windows Rust verification has passed. Live Roblox session isolation across different accounts still requires dedicated verification.
-
-## Responsibilities
-
-The Windows build is a host-side controller. It runs on Windows, discovers MuMu through MuMu's management CLI, and controls each Android VM through its current ADB endpoint. It does not use Termux paths.
-
-A configured account/profile contains a Roblox destination and package. Its Windows device assignment selects one MuMu VM index or an explicit ADB serial. Do not copy secrets into VM metadata.
+The Windows build (`rejoiner-windows-x86_64-v0.1.0.exe`) discovers MuMuPlayer VMs via `MuMuManager`, resolves live ADB endpoints from inventory, and monitors each assigned account independently.
 
 ## Commands
 
 ```powershell
-# MuMu inventory and current ADB endpoints
+# Inspect MuMu VMs and live ADB endpoints
 rejoiner mumu list
 rejoiner mumu endpoints
 
-# Start or stop one MuMu VM explicitly
+# Start or stop a specific MuMu VM
 rejoiner mumu start 0
 rejoiner mumu stop 0
 
-# ADB device management
-rejoiner adb list
+# Assign or clear an account's MuMu VM (omit VM_INDEX to clear)
+rejoiner target mumu "Account 1" 0
+rejoiner target mumu "Account 1"
+
+# Or assign a non-MuMu ADB device
 rejoiner adb connect HOST:PORT
+rejoiner adb list
+rejoiner target device "Account 1" HOST:PORT
 
-# Assign/clear an account's MuMu VM
-rejoiner target mumu "Account name" 0
-rejoiner target mumu "Account name"
-
-# Assign/clear an explicit ADB serial for a profile
-rejoiner target device "Profile name" SERIAL
-rejoiner target device "Profile name"
-
-# Run assigned accounts independently
+# Verify readiness and monitor all enabled accounts
+rejoiner doctor
 rejoiner start --all
 rejoiner status
 rejoiner stop
 ```
 
-The interactive main menu also provides **Manage Accounts** and **Assign MuMu instance**.
+You can also configure accounts and VM assignments interactively from `rejoiner` → **Manage Accounts**.
 
-## Assignment behavior
+## Multi-Instance Rules
 
-- Every enabled Windows account must have a distinct MuMu VM or ADB device assignment when using `start --all`.
-- Explicit assignments are reserved first.
-- Unassigned enabled accounts are assigned the lowest available VM index in sorted inventory order.
-- A VM already assigned to another account cannot be assigned again.
-- Assigning a MuMu VM clears the profile's explicit ADB serial.
-- Assigning an explicit ADB serial clears its MuMu assignment.
-- The selected MuMu instance's current ADB endpoint is obtained from live inventory. Do not hard-code ports or infer them from the VM index.
-- A stopped assigned VM can be started when its auto-start setting is enabled.
+- Every enabled account in `rejoiner start --all` must have a distinct MuMu VM index or ADB serial.
+- Explicit assignments are reserved first; unassigned enabled accounts are allocated the lowest free VM index in sorted inventory order.
+- Assigning a MuMu VM clears `adb_serial`, and assigning an `adb_serial` clears `mumu_vm_index`.
+- ADB host/port endpoints are always read from live MuMu inventory — never derived from VM index formulas.
+- **Cloned MuMu VMs:** Cloning copies the source VM's Roblox app data. Open Roblox manually inside any cloned VM and sign into the intended separate Roblox account before monitoring. Do not run the same Roblox account in two VMs simultaneously.
 
-## Startup and readiness
+## Startup, Monitoring & Recovery
 
-The controller distinguishes these stages:
+1. **Startup stages:** Player process started → Android started → live ADB endpoint discovered → ADB connected & authorized → `sys.boot_completed=1` → Roblox installed → package-scoped launch sent → primary Roblox process observed.
+2. **ADB reconnect:** Transient ADB errors trigger an inventory refresh and bounded reconnect. Ambiguous launch timeouts are not blindly repeated.
+3. **Visual OCR recovery:** Captures the physical SurfaceFlinger display hosting Roblox (supporting multi-display MuMu Android 15) and runs native Windows OCR (`Windows.Media.Ocr`):
+   - **Disconnect / network error:** Force-stops Roblox via ADB and relaunches after `disconnect_confirmations` consecutive matches.
+   - **Kick (Error 268 / explicit kick):** Force-stops and relaunches; 3 distinct kicks within 10 minutes stop only that VM and notify.
+   - **Ban (Error 267/600 / explicit ban):** Immediately stops only that VM and notifies.
+   - **Unknown / Loading / Home / ADB loss:** Never triggers VM shutdown.
+4. **Shutdown:** Stopping Rejoiner (`Ctrl+C` or `rejoiner stop`) leaves MuMu VMs running. Use `rejoiner mumu stop VM_INDEX` to stop a VM manually.
 
-1. MuMu player process started.
-2. MuMu reports Android started.
-3. ADB endpoint is discovered from the latest inventory.
-4. ADB transport is connected and authorized.
-5. Android reports boot completed.
-6. Roblox package is installed.
-7. Launch request is accepted.
-8. Roblox process is observed.
+## Roblox Sign-In
 
-A timeout at one stage is not success at a later stage. Startup uses bounded deadlines and reports the last observed state. ADB failures trigger a refresh of the assigned VM's live endpoint and a bounded reconnect attempt.
+Sign in manually inside each MuMu VM through the official Roblox app. `rejoiner login status ACCOUNT` performs read-only screen inspection on an already-running VM without starting MuMu or entering credentials.
 
-Read-only backend operations may be retried after reconnect. A launch request is not blindly repeated after an ambiguous timeout because Android may already have accepted it.
-
-## Monitoring and shutdown
-
-Each account has a separate backend and monitor runtime. `rejoiner start --all` validates that enabled accounts do not share a device assignment. A device becoming unavailable is treated as a device error with cooldown/recovery handling; it is not treated as proof that Roblox exited.
-
-Stopping Rejoiner does not automatically shut down MuMu. Use `rejoiner mumu stop VM_INDEX` only when you explicitly want to stop that VM.
-
-## Roblox sign-in
-
-Roblox sign-in remains manual. Rejoiner does not request, collect, or store usernames or passwords. The read-only `rejoiner login status ACCOUNT` command inspects the assigned device without entering credentials or starting MuMu. CAPTCHA, 2FA, passkeys, and device approval must be completed manually.
-
-## Verification boundary
-
-Local Windows checks have passed for formatting, compilation, the unit suite, and Clippy. The former credential-vault implementation has been removed; this historical test record is retained only as a record of earlier verification.
-
-Live device testing has confirmed that MuMu inventory and ADB endpoints can be discovered on the user's Windows machine. A prior same-account/two-instance experiment caused a Roblox session conflict, so it does not prove independent account isolation. A dedicated different-account test is still required before claiming that Roblox sessions are isolated across VMs.
-
-See [MuMu tooling research](MUMU-TOOLING-RESEARCH.md) for the third-party wrapper review and the 2026-12-17 UIAutomator experiment. Also see [device testing record](DEVICE-TESTING-AND-MUMU-ADB.md), [storage map](STORAGE.md), [security model](SECURITY.md), and [troubleshooting](TROUBLESHOOTING.md).
+See also: [Installation](INSTALLATION.md), [Configuration](CONFIGURATION.md), [Storage](STORAGE.md), [Security](SECURITY.md), and [Troubleshooting](TROUBLESHOOTING.md).

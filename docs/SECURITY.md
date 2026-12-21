@@ -1,53 +1,43 @@
-# Security model and boundaries
+# Security & Privacy Boundaries
 
-## Sensitive data
+## Sensitive User Data
 
-The configuration file may contain private-server links, access codes, Job IDs, and a Discord webhook URL. Protect it as user data. Rejoiner does not request, collect, or store Roblox usernames or passwords.
+Your local configuration file (`config.json` for CLI, private `SharedPreferences` for APK) may contain private-server links, access codes, Job IDs, and a Discord webhook URL.
 
-Never commit or publish:
-- Real configuration files.
-- Roblox passwords, recovery codes, or 2FA codes.
-- `.ROBLOSECURITY` cookies or other session tokens.
-- Private-server URLs or access codes.
+Never commit, upload, or paste into public issues:
+- Real `config.json` files or private-server URLs / access codes.
 - Discord webhook URLs.
-- Raw UI hierarchy dumps or diagnostic captures containing account data.
+- Roblox passwords, `.ROBLOSECURITY` cookies, recovery codes, or 2FA codes.
+- Android release signing keystores (`*.jks`, `*.keystore`, `*.p12`, `signing.env`).
 
-## Roblox authentication
+The CLI redacts private links, access codes, Job IDs, and webhook URLs from `config show`, `target list`, the profile picker, logs, and `rejoiner doctor` reports.
 
-Roblox sign-in remains user-controlled through the official app or official Quick Login. Rejoiner does not collect or persist Roblox credentials, automate password entry, extract cookies, read private Roblox app databases, or inject session tokens. CAPTCHA, 2FA, passkeys, and device approval must be completed manually.
+## Roblox Authentication
 
-## Read-only login UI inspection
+- Roblox sign-in is always manual through the official Roblox app or Quick Login.
+- Hoho Rejoiner never requests, collects, stores, or types Roblox usernames or passwords.
+- It never reads private Roblox app databases, extracts/replays cookies or session tokens, bypasses CAPTCHA, or automates 2FA.
 
-The Windows-only `rejoiner login status ACCOUNT` command inspects an already-running assigned ADB/MuMu device. It refuses to auto-start MuMu. UIAutomator writes a temporary hierarchy file under `/data/local/tmp`; Rejoiner checks the file size before reading it (maximum 1 MiB), parses it in memory, and attempts to remove it on every normal return path. The captured XML, per-node text, and aggregated classification strings use zeroizing buffers. Raw hierarchy XML and screen text must never be logged, committed, or included in diagnostic reports. A process crash or device disconnection can prevent remote cleanup, so cleanup is best-effort rather than an absolute guarantee. The ADB foreground-package preflight reads only the resumed/focused component identifier; it does not retain or print full `dumpsys` output. If another package is reliably foreground, manual login inspection skips UIAutomator. A missing or denied foreground result is treated as unknown, not as proof that Roblox is backgrounded.
+## On-Device Screenshots & Local OCR
 
-The classifier requires the first reported UI package to be `com.roblox.client` and preserves each node's class, resource ID, text, content description, password/clickable flags, and parent index. It recognizes a login form only when a button-like sign-in control and at least two EditText fields (including password evidence) share the same immediate UI parent. Challenge phrases are evaluated on their own node and may be corroborated by a related control; locale-independent resource-ID markers are also supported. A likely-authenticated UI requires a button-like sign-out control plus an authenticated navigation marker. Challenge and network-error phrases are handled before other labels. Generic Play/Continue labels and process presence are not authentication evidence. Ambiguous screens return `Unknown`. `LikelyLoggedIn` does not prove a live Roblox server session and must not independently resume monitoring. No screenshots, keyboard injection, taps, or credential entry are used.
+- **Windows CLI:** Streams a temporary PNG from the Roblox display via `adb exec-out screencap` (capped at 8 MiB), runs native `Windows.Media.Ocr`, and immediately deletes the temporary file. UIAutomator XML fallback is capped at 1 MiB, parsed in memory, and removed afterward.
+- **Android / Termux CLI:** Streams raw RGBA screencap bytes (capped at 32 MiB) into a downscaled/inverted PGM, runs local `tesseract` (`OMP_THREAD_LIMIT=1`), and immediately deletes both temporary files.
+- **Android APK:** Uses `AccessibilityService.takeScreenshot()` (Android 11+) downscaled to `<= 960px` with bundled on-device ML Kit Text Recognition. `HardwareBuffer` and `Bitmap` instances are closed/recycled immediately, and ML Kit native resources are released whenever idle.
+- **Zero retention:** Screenshots and OCR text are never logged, persisted, or uploaded anywhere. Rust OCR buffers use `zeroize`.
 
-## Process and device commands
+## Automation Scope
 
-- Execute external programs using argument arrays, not shell strings built from user-controlled input.
-- Bound process execution with timeouts.
-- Scope ADB operations to the selected serial.
-- Discover MuMu ADB endpoints from current MuMu inventory; never infer ports from VM index.
-- Treat stale or unavailable ADB state as a device error, not as proof that Roblox is absent.
-- Do not repeat a launch request automatically when a timeout leaves its outcome uncertain.
+- **CLI:** Sends only package-scoped Android launch intents (`am start`) and (when recovering confirmed disconnects/kicks) `am force-stop`, plus MuMu VM start/stop on Windows. Never injects gameplay input, macros, or anti-AFK actions.
+- **Android APK:** `dispatchGesture` is used strictly to tap confirmed **Reconnect** / **Retry** / **Try Again** buttons on Roblox disconnect modals (short labels `<= 20` characters). No gameplay automation or anti-AFK input exists.
 
-## Logs and diagnostics
+## Subprocess & Network Hardening
 
-The updater verifies downloaded binaries against the release SHA-256 checksum file using an in-process streaming SHA-256 implementation. This confirms byte-for-byte integrity relative to that checksum file; it does not authenticate the publisher. Current Windows release binaries are unsigned, so SmartScreen reputation warnings remain possible. The Windows self-updater still uses a temporary PowerShell helper to replace the running executable after exit; its execution-policy override is a known hardening/reputation concern, not evidence that the binary is malicious.
+- External commands are invoked via argument vectors (never shell-interpolated from user data) with bounded timeouts and stdout/stderr byte caps.
+- Every ADB command is scoped to the explicit device serial (`-s SERIAL`).
+- Discord webhooks only allow HTTPS requests to `discord.com` / `discordapp.com` `/api/webhooks/...` with redirects disabled and bounded timeouts.
+- Updates (`install.sh`, `install-windows.ps1`, `rejoiner update`, and APK `GitHubUpdater`) enforce HTTPS GitHub URLs and verify **SHA-256** against `SHA256SUMS.txt` before installing.
+- Note: The Windows `.exe` is currently unsigned (SHA-256 verifies release integrity, not Authenticode publisher identity, so Windows SmartScreen may prompt on first run). The Android APK is release-signed with a persistent signing key (`allowBackup="false"`, `usesCleartextTraffic="false"`).
 
-Operational logs and doctor reports must not contain passwords, cookies, access codes, private URLs, or webhook credentials. Diagnostic output should contain only the minimum device and application information needed to troubleshoot.
+## Reporting a Security Issue
 
-When sharing a report, inspect it first for device identifiers or personal information. Never attach a raw credential-vault export or Roblox UI dump.
-
-## Product safety invariants
-
-- No anti-AFK behavior, gameplay macros, synthetic taps, movement, or input automation.
-- No CAPTCHA bypass or 2FA automation.
-- No credential harvesting, cookie extraction, session replay, or token injection.
-- No unauthenticated LAN ADB exposure.
-- Do not claim a successful Roblox server join from process presence or Android launch acceptance.
-- Do not claim account isolation until different-account multi-instance testing supports it.
-
-## Reporting a security issue
-
-Do not post secrets or exploit details in a public issue. Provide a concise description, affected version/platform, reproducible non-sensitive steps, and sanitized logs. Keep credentials and real Roblox account identifiers out of the report.
+Do not post secrets or sensitive account details in a public issue. Share the affected version/platform, minimal reproduction steps, and sanitized logs only.

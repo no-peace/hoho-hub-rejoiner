@@ -1,72 +1,43 @@
-# Storage locations and data lifecycle
+# Storage Locations & Data Lifecycle
 
-This document describes the paths selected by the current `src/paths.rs` implementation. Environment overrides can change the defaults. Run `rejoiner paths` on the target machine to print the actual resolved paths.
+Run `rejoiner paths` to print exact resolved directories for your CLI installation.
 
-## Android / Termux defaults
+## Android / Termux CLI
 
-| Data | Default path | Purpose |
-|---|---|---|
-| Configuration | `$HOME/.config/hoho-rejoiner/config.json` | Profiles, package IDs, game destinations, monitoring settings, optional Discord webhook |
-| Application data | `$HOME/.local/share/hoho-rejoiner/` | Persistent application data |
-| Logs | `$HOME/.local/state/hoho-rejoiner/logs/` | Operational log and rotated log |
-| Diagnostic reports | `$HOME/.local/state/hoho-rejoiner/reports/` | Timestamped doctor JSON reports |
-| Runtime/control | `$HOME/.cache/hoho-rejoiner/` | Local monitor coordination and runtime files |
+| Data | Default Path | Purpose |
+| :--- | :--- | :--- |
+| Executable | `$PREFIX/bin/rejoiner` | Installed CLI binary |
+| Configuration | `$HOME/.config/hoho-rejoiner/config.json` | Profiles, destinations, speed settings, optional webhook |
+| Application data | `$HOME/.local/share/hoho-rejoiner/` | Persistent status and metadata |
+| Logs | `$HOME/.local/state/hoho-rejoiner/logs/` | Operational logs |
+| Diagnostic reports | `$HOME/.local/state/hoho-rejoiner/reports/` | Redacted `rejoiner doctor` JSON reports |
+| Runtime / control | `$HOME/.cache/hoho-rejoiner/` | Local monitor lock and stop socket |
 
-The directories are created with owner-only directory permissions (`0700`) on Unix-like systems. Files containing configuration and operational data are intended to remain private to the Termux user.
+Unix directories are created with `0700` owner-only permissions.
 
-## Windows defaults
+## Windows CLI
 
-| Data | Default path | Purpose |
-|---|---|---|
-| Configuration | `%APPDATA%\hoho-rejoiner\config.json` | Profiles, MuMu/ADB assignments, game destinations, monitoring settings, optional Discord webhook |
+| Data | Default Path | Purpose |
+| :--- | :--- | :--- |
+| Executable | `%LOCALAPPDATA%\Programs\HohoRejoiner\rejoiner.exe` | Installed CLI binary (added to user `PATH`) |
+| Configuration | `%APPDATA%\hoho-rejoiner\config.json` | Profiles, MuMu/ADB assignments, speed settings, optional webhook |
 | Application data | `%LOCALAPPDATA%\HohoRejoiner\` | Persistent application data |
-| Logs | `%LOCALAPPDATA%\HohoRejoiner\State\hoho-rejoiner\logs\` | Operational log and rotated log |
-| Diagnostic reports | `%LOCALAPPDATA%\HohoRejoiner\State\hoho-rejoiner\reports\` | Timestamped doctor JSON reports |
-| Runtime/control | `%TEMP%\hoho-rejoiner\` | Runtime coordination and control files |
+| Logs | `%LOCALAPPDATA%\HohoRejoiner\State\hoho-rejoiner\logs\` | Operational logs |
+| Diagnostic reports | `%LOCALAPPDATA%\HohoRejoiner\State\hoho-rejoiner\reports\` | Redacted `rejoiner doctor` JSON reports |
+| Runtime / control | `%TEMP%\hoho-rejoiner\` | Monitor lock, stop token, and transient OCR files (deleted immediately) |
 
-The Windows path resolver uses `APPDATA`, `LOCALAPPDATA`, and `TEMP` when available. If an environment variable is missing, it uses the corresponding per-user Windows fallback. Windows access control is provided by the user's profile directory; this module does not currently apply a custom Windows ACL.
+### XDG Overrides
 
-## Environment overrides
+Setting `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME`, or `XDG_RUNTIME_DIR` overrides the default base roots before `hoho-rejoiner` is appended.
 
-The path resolver honors:
+## Android APK (`com.hohohub.rejoiner`)
 
-- `XDG_CONFIG_HOME`
-- `XDG_DATA_HOME`
-- `XDG_STATE_HOME`
-- `XDG_RUNTIME_DIR`
+- **Settings & cached live rules:** Private app `SharedPreferences` (`hoho_rejoiner`). Android cloud backup is disabled (`android:allowBackup="false"`).
+- **Update staging:** Private app `cacheDir/updates/` (verified APK files are deleted immediately after `PackageInstaller.Session` commit or failure).
+- **OCR captures:** Processed in memory (`HardwareBuffer` / downscaled `Bitmap`) and recycled immediately; root fallback uses a single temporary cache file deleted right after scan.
 
-These override the platform defaults before the application-specific `hoho-rejoiner` directory is appended. On Windows, the default roots are derived from APPDATA/LOCALAPPDATA/TEMP; XDG variables, if explicitly set, take precedence.
+## Upgrades & Uninstall
 
-## What is stored in configuration
-
-The JSON configuration can contain:
-
-- Named Roblox game/account profiles.
-- Roblox Android package identifiers.
-- Place IDs and public game destination details.
-- Private-server links, private access codes, and Job IDs.
-- Enabled/disabled flags and monitoring/retry settings.
-- Windows MuMu VM index / auto-start assignment or an explicit ADB serial.
-- Optional Discord webhook URL.
-- Configuration schema version.
-
-Treat this file as sensitive. Do not commit it, upload it to an issue, or paste it into chat. Use redacted command output and sanitized diagnostics when reporting a problem.
-
-## Roblox sign-in
-
-Rejoiner does not request, collect, or store Roblox usernames or passwords. Sign in manually through the official Roblox app or Quick Login. Rejoiner does not read or reuse Roblox cookies, session tokens, or private app data.
-
-## Backups, upgrades, and uninstall
-
-- Installer upgrades replace the executable; they do not intentionally replace the user configuration.
-- The Termux uninstaller preserves configuration, logs, and reports by default. Data deletion requires a separate explicit confirmation.
-- Back up configuration only to a location you control and protect it as sensitive data.
-- Do not include real credentials, private links, access codes, or webhook URLs in example files or test fixtures.
-
-## Inspect resolved paths
-
-```sh
-rejoiner paths
-```
-
-This is the authoritative way to confirm paths for the running installation.
+- **Upgrades:** Preserve `config.json` / APK preferences automatically. Both CLI installers keep a temporary rollback copy of the previous binary until the new binary passes `--version`.
+- **Uninstall CLI (Windows & Termux):** Run `rejoiner uninstall` to stop any running monitor and cleanly remove the executable, config/data/state/cache directories, and PATH or shell alias entries. (On Termux, `uninstall.sh` also works and asks before deleting user data.)
+- **Uninstall APK:** Uninstall normally via Android Settings → Apps, which removes all private app storage.

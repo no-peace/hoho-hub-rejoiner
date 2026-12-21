@@ -1,110 +1,58 @@
-# Building and publishing releases
+# Building & Publishing Releases
 
-Releases are built manually on the maintainer's Windows PC. Do not use GitHub Actions or CI for this workflow.
+Releases are built locally on the maintainer's PC (Windows + WSL 2). No CI or GitHub Actions are used.
 
-## Build requirements
+## Build Requirements
 
-- Rust toolchain installed on the maintainer PC or WSL 2.
-- Android NDK installed locally.
-- For the PowerShell all-in-one build: `cargo-ndk` (`cargo install cargo-ndk --locked`).
-- For the WSL build path: NDK Linux x86_64 LLVM toolchain and Rust Android targets; `scripts/build-android-wsl.sh` installs missing Rust targets when required.
+- **Windows:** Rust `1.88+` (`cargo`), PowerShell.
+- **WSL 2 (Android CLI + APK):**
+  - Android NDK Linux x86_64 LLVM toolchain (default path: `$HOME/Android/android-ndk-r29`, override with `ANDROID_NDK_HOME`).
+  - JDK 17, Gradle 8.5, and Android SDK 34 (default path: `$HOME/Android/apk-tools`, override with `ANDROID_APK_TOOLS`).
+  - Persistent Android release signing keystore stored **outside** the repository (for example `%USERPROFILE%\.hoho-rejoiner-signing\signing.env` with `HOHO_KEYSTORE_PATH`, `HOHO_KEYSTORE_PASSWORD`, `HOHO_KEY_ALIAS`, and `HOHO_KEY_PASSWORD`).
 
-The Android NDK is required only on the maintainer's build machine. Rust's Android targets need the NDK's LLVM linker, Android sysroot, and target libraries. End users do not install the NDK or compile anything.
+## Release Asset Naming
 
-To keep the NDK removable, install it in a dedicated directory such as `tools/android-ndk` inside the repository, and set `ANDROID_NDK_HOME` only for the build session. Removing that directory and clearing the environment variable removes the temporary toolchain. Do not install it globally unless you want Android development tools for other projects.
-
-## Build all release binaries
-
-### PowerShell build
-
-From the repository root in PowerShell:
-
-```powershell
-cargo install cargo-ndk --locked
-$env:ANDROID_NDK_HOME = "C:\path\to\android-ndk"
-.\scripts\build-release.ps1
-```
-
-The scripts produce versioned assets using the format `rejoiner-<os>-<arch/type>-v<version>[.<ext>]`:
+All release assets use `rejoiner-<os>-<arch/type>-v<version>[.<ext>]`:
 
 | Asset | Target |
-|---|---|
-| `rejoiner-android-aarch64-v<version>` | Android ARM64 (Termux CLI) |
-| `rejoiner-android-armv7-v<version>` | Android ARMv7 (Termux CLI) |
-| `rejoiner-android-i686-v<version>` | Android x86 (Termux CLI) |
-| `rejoiner-android-x86_64-v<version>` | Android x86_64 (Termux CLI) |
-| `rejoiner-android-apk-v<apk_version>.apk` | Android Accessibility APK (built via `scripts/build-apk-wsl.sh`) |
-| `rejoiner-windows-x86_64-v<version>.exe` | Windows x64 |
-| `SHA256SUMS.txt` | SHA-256 checksums for all binaries |
+| :--- | :--- |
+| `rejoiner-windows-x86_64-v<version>.exe` | Windows x64 CLI |
+| `rejoiner-android-aarch64-v<version>` | Android ARM64 Termux CLI |
+| `rejoiner-android-armv7-v<version>` | Android ARMv7 Termux CLI |
+| `rejoiner-android-i686-v<version>` | Android x86 Termux CLI |
+| `rejoiner-android-x86_64-v<version>` | Android x86_64 Termux CLI |
+| `rejoiner-android-apk-v<apk_version>.apk` | Release-signed Android APK |
+| `SHA256SUMS.txt` | Unified SHA-256 checksums for all 6 files |
 
-Use `-AndroidOnly` to skip the Windows binary. Use `-WindowsOnly` to build the Windows binary without an NDK. The script checks that each target output exists and generates checksums from the actual artifacts.
+## Build Commands
 
-### WSL build (without cargo-ndk)
-
-When the NDK is installed inside WSL (default fallback: `$HOME/Android/android-ndk-r29`), build Windows first, then add Android assets without deleting the Windows executable:
-
-```powershell
-.\scripts\build-release.ps1 -WindowsOnly -OutputDirectory "dist\release"
-```
-
-```bash
-cd /mnt/c/Users/<user>/path/to/hoho-hub-rejoiner
-bash scripts/build-android-wsl.sh dist/release
-```
-
-The WSL script builds all four Android ABIs with the NDK's API-23 Clang wrappers, preserves existing files in the output directory, and regenerates one combined `SHA256SUMS.txt`. Set `ANDROID_NDK_HOME` or `ANDROID_API_LEVEL` to override its defaults.
-
-## Publish a stable release
-
-1. Update the package version in `Cargo.toml` and keep the repository's version metadata consistent.
-2. Run the local quality gates:
+1. Run Rust checks and build Windows x64:
    ```powershell
    cargo fmt --check
-   cargo check --locked --all-targets
    cargo test --locked
    cargo clippy --locked --all-targets -- -D warnings
+   .\scripts\build-release.ps1 -WindowsOnly
    ```
-3. Build the release artifacts with `scripts/build-release.ps1`.
-4. Verify each binary's version output and checksum.
-5. Create a GitHub Release whose tag exactly matches the manifest tag (for example, `v0.2.0`).
-6. Upload every built binary and `SHA256SUMS.txt`.
-7. Publish the release.
-8. Only after the published assets are available, edit `updates/stable.json` (and keep `updates/stable.env` synchronized):
-   ```json
-   {
-     "schema_version": 1,
-     "enabled": true,
-     "channel": "stable",
-     "version": "0.2.0",
-     "tag": "v0.2.0",
-     "apk_version": "0.7.0"
-   }
+2. Build all 4 Android CLI ABIs and the release-signed Android APK in WSL:
+   ```bash
+   cd /mnt/c/Users/<user>/path/to/hoho-hub-rejoiner
+   bash scripts/build-android-wsl.sh dist/release
+   bash scripts/build-apk-wsl.sh dist/apk
    ```
+   *(If running MuMu emulators on a 16 GB PC, run `wsl --shutdown` afterward to reclaim WSL RAM before booting any VM.)*
+3. Stage all 6 artifacts into one upload folder (e.g. `dist/v<version>/`) and generate one unified `SHA256SUMS.txt` covering all 6 files.
 
-Set `enabled` to `false` to stop offering that release. The manifest is the maintainer's rollout switch. Do not set it to true before the release and all expected assets are published.
+## Publishing a Release
 
-### Zero-APK live rules updates (Android app)
+1. Create and push the matching Git tag (e.g. `git tag -a v0.2.0 -m "Hoho Rejoiner v0.2.0" && git push origin v0.2.0`).
+2. Create a GitHub Release for that tag (not draft, not pre-release), upload all 6 binaries + unified `SHA256SUMS.txt`, and publish.
+3. Verify the uploaded assets and SHA-256 digests on GitHub.
+4. Update `updates/stable.json` and `updates/stable.env` with `"enabled": true` and matching `version`, `tag`, and `apk_version`, run `cargo test --locked`, and push to `main`.
 
-To push new Roblox disconnect messages or reconnect button labels to Android app users **without** building or installing a new APK, increment `rules_version` and edit `updates/rules.json` on `main`. The Android app syncs `updates/rules.json` automatically in the background and applies it immediately.
+## Zero-APK Live Rules Updates (Android App)
 
-### Full Android app auto-updates
-
-When releasing a new Android app version (`apk_version`), keep a persistent Android release keystore outside the repository (for example `%USERPROFILE%\.hoho-rejoiner-signing\signing.env` with `HOHO_KEYSTORE_PATH`, `HOHO_KEYSTORE_PASSWORD`, `HOHO_KEY_ALIAS`, and `HOHO_KEY_PASSWORD`) so `scripts/build-apk-wsl.sh` produces a release-signed APK using the same certificate across upgrades. Upload `rejoiner-android-apk-v<apk_version>.apk` and include its SHA-256 entry in `SHA256SUMS.txt` (or `SHA256SUMS-apk.txt`) on the matching GitHub Release before enabling `updates/stable.json`. The Android app verifies SHA-256 in private cache and installs directly via Android's `PackageInstaller.Session` (or silently on rooted devices with root mode enabled).
+To add new Roblox disconnect text patterns or reconnect button labels without releasing a new APK, increment `rules_version` and update `updates/rules.json` on `main`. The Android app syncs it automatically in the background.
 
 ## Rollback
 
-To stop offering a problematic update, set `enabled` to `false`. Clients that already installed the update will not automatically downgrade; publish a higher version containing the fix.
-
-During installation, clients keep the previous executable only as a temporary rollback copy. They restore it if verification fails and remove it after a successful install.
-
-## Release checklist
-
-- [ ] Windows x64 executable built and version-checked.
-- [ ] Android binaries built for every ABI claimed in release notes.
-- [ ] Every binary matches the tag's version.
-- [ ] `SHA256SUMS.txt` includes all executable assets.
-- [ ] GitHub Release is published, not draft or prerelease.
-- [ ] Stable manifest version and tag exactly match the release.
-- [ ] `enabled` remains false until all assets are confirmed available.
-- [ ] No Cargo target directory, NDK, or source build folder is uploaded.
-- [ ] No CI or GitHub Actions workflow was run.
+Set `"enabled": false` in `updates/stable.json` and `enabled=false` in `updates/stable.env` to immediately pause installations and update prompts for a problematic release. Existing installs do not auto-downgrade; publish a fixed higher version to supersede it.

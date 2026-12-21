@@ -1,120 +1,78 @@
-# Architecture and component responsibilities
+# Architecture
 
-**Status date:** 2026-12-17
-**Product:** Hoho Rejoiner
-**Rust package:** `hoho-rejoiner`
-**Executable:** `rejoiner`
+Hoho Rejoiner ships two independent applications from one repository:
 
-## Product boundaries
+1. **Rust CLI (`rejoiner`, `v0.1.0`)** — runs on Windows (controlling MuMuPlayer VMs or ADB devices) and on Android/Termux (Root or Non-Root via Wireless Debugging).
+2. **Android APK (`com.hohohub.rejoiner`, `v0.6.0`)** — standalone Android Accessibility app with on-device ML Kit OCR, crash auto-relaunch, and GitHub auto-updates.
 
-The repository contains two distinct applications:
+The CLI and APK do not share runtime state. Do not run both against the same Roblox package at the same time.
 
-1. **Rust CLI/controller** — the current primary implementation. It runs locally in Android/Termux or on Windows and controls Android devices through MuMu/ADB.
-2. **Android APK** — a separate Android application with Accessibility-based screen observation. It has its own version and release/build lifecycle.
-
-Do not assume that the APK and CLI share runtime state. Do not run both against the same Roblox package at the same time.
-
-## Runtime topology
+## Rust CLI Topology
 
 ```text
-                         rejoiner CLI
-                              |
-                    CLI / command dispatch
-                              |
-              +---------------+----------------+
-              |                                |
-        Android / Termux                 Windows host
-              |                                |
-         LocalBackend                  account / VM mapping
-              |                                |
-       Android platform APIs              MuMu manager
-              |                                |
-       package / process checks        live inventory + ADB
-              |                                |
-         Android launch                MumuBackend / AdbBackend
-              |                                |
-              +----------- monitor ------------+
-                              |
-                state, retry, cooldown, events
-                    /                   \
-              local storage         Discord webhook
+                       rejoiner CLI
+                            |
+                  cli.rs -> commands.rs
+                            |
+            +---------------+----------------+
+            |                                |
+      Android / Termux                 Windows host
+            |                                |
+    LocalBackend (root)          MuMu manager (mumu.rs)
+    or AdbBackend (non-root)       + AdbBackend (adb.rs)
+            |                                |
+            +--------- monitor.rs -----------+
+                            |
+            process checks + async local OCR (ocr.rs)
+              /             |               \
+        local storage   control.rs    Discord webhook
 ```
 
-The monitor uses a device-backend abstraction. Android local mode uses Android package/process/activity commands. Windows accounts use their assigned MuMu VM or explicitly assigned ADB serial. Device-specific ADB commands must remain scoped to the selected serial.
-
-## Source module map
+## Rust Module Map (`src/`)
 
 | Module | Responsibility |
-|---|---|
-| `main.rs` | Crate module declarations and process entrypoint |
-| `cli.rs` | Clap command definitions, terminal setup, and command dispatch |
-| `commands.rs` | CLI command handlers, profile selection, monitor orchestration, and Windows account/VM assignment |
-| `config.rs` | Configuration load/save facade and public exports for configuration workflows |
-| `config/schema.rs` | Versioned configuration data structures and defaults |
-| `config/validate.rs` | Schema, account, Roblox URL, package, and webhook validation |
-| `config/migrate.rs` | Legacy Python/JSON configuration discovery and migration |
-| `config/wizard.rs` | Interactive setup, account/game/settings menus, and prompts |
-| `device.rs` | Shared `DeviceBackend` interface and local backend |
-| `platform.rs` | Android/Termux-specific package, process, and launch operations |
-| `process.rs` | Shared strict parser for Android `ps` output; only the primary package process counts as running |
-| `adb.rs` | Windows ADB discovery, device listing/connection, serial-scoped operations, and read-only foreground-package probing |
-| `mumu.rs` | MuMu CLI discovery, VM inventory, lifecycle/readiness, endpoint refresh, backend reconnect |
-| `login_state.rs` | Bounded, package-scoped XML UI classifier; conservative state labels and fail-closed behavior |
-| `monitor.rs` | Monitor lifecycle, per-account runtime, process and asynchronous visual session checks, disconnect hysteresis, recovery, cooldown/backoff, status/log events |
-| `command.rs` | Bounded external-process execution without shell interpolation |
-| `control.rs` | Single-monitor coordination and authenticated local stop/control channel |
-| `paths.rs` | Platform-aware configuration/data/log/report/runtime paths |
-| `fsutil.rs` | Shared filesystem helpers, including safe replacement behavior |
-| `doctor.rs` | Platform-specific environment and device diagnostics |
-| `webhook.rs` | Bounded Discord webhook delivery, rate limiting, and duplicate suppression |
-| `update.rs` | Stable update manifest checks and verified update workflow |
-| `ui.rs` | Terminal presentation, prompts, and CLI styles |
+| :--- | :--- |
+| `main.rs` | Process entrypoint and stdout broken-pipe panic hook |
+| `cli.rs` | Clap command definitions and argument parsing |
+| `commands.rs` | Command handlers, profile routing, and Windows VM assignment |
+| `config.rs` | Config load/save facade and public re-exports |
+| `config/schema.rs` | Versioned config structs, defaults, and speed presets (`fast`, `balanced`, `conservative`) |
+| `config/validate.rs` | Package, URL, timing, device-assignment, and webhook validation |
+| `config/migrate.rs` | Legacy Python JSON config import |
+| `config/wizard.rs` | Interactive menus, guided setup, and Wireless Debugging helper |
+| `device.rs` | Shared `DeviceBackend` trait |
+| `platform.rs` | Termux local backend (`pidof`/`ps`, `am start`, root `am force-stop` and raw `screencap`) and non-root `/proc` visibility remediation |
+| `process.rs` | Exact primary-package `ps` parser (ignores `:network`/`:game` child processes) |
+| `adb.rs` | ADB discovery, Wireless Debugging `pair`/`connect`, serial-scoped ops, multi-display physical ID lookup, `exec-out screencap`, and Windows UIAutomator fallback |
+| `mumu.rs` | MuMu CLI discovery, live inventory parsing (`adb_host_ip`/`adb_port`), VM start/stop, and reconnect |
+| `ocr.rs` | Cross-platform local OCR: WinRT `Windows.Media.Ocr` on Windows; streaming box-averaged inverted PGM + single-threaded `tesseract` on Android/Termux |
+| `login_state.rs` | Conservative classifier for disconnect (Error 266/272/277/278/279/529/1026), kick (268), ban (267/600), network error, loading, login, challenge, and active experience |
+| `monitor.rs` | Per-account monitor loop, absence hysteresis, async OCR probing, kick/ban policy, cooldown/backoff, dashboard, and status snapshots |
+| `command.rs` | Timeout-bounded subprocess execution using argument vectors (no shell interpolation) and bounded stdout/file streaming |
+| `control.rs` | Single-instance monitor lock and authenticated local stop channel |
+| `paths.rs` | Platform-aware config, data, state/log, and runtime paths |
+| `fsutil.rs` | Atomic file replacement (`rename` on Unix, `MoveFileExW` on Windows) |
+| `doctor.rs` | Platform diagnostics and redacted JSON reports |
+| `webhook.rs` | Bounded HTTPS Discord webhook delivery with duplicate suppression and rate-limit retries |
+| `update.rs` | GitHub release check, pure-Rust SHA-256 verification, and atomic binary replacement |
+| `uninstall.rs` | Built-in `rejoiner uninstall` cleanup for Windows and Termux |
+| `ui.rs` | Terminal formatting and prompts |
 
-## Windows account-to-device flow
+## Android APK Map (`android/app/src/main/java/com/hohohub/rejoiner/`)
 
-1. Each configured account/profile is assigned a MuMu VM index or an explicit ADB serial.
-2. Existing assignments are reserved first. Unassigned enabled accounts receive the lowest available VM index in sorted inventory order.
-3. MuMu endpoints are read from the current MuMu inventory; ports are never derived from VM index formulas.
-4. The selected VM can be started when its assignment enables auto-start.
-5. Rejoiner waits for MuMu player state, Android readiness, ADB connection, and Android boot completion within bounded deadlines.
-6. The backend verifies the configured Roblox package, issues a package-scoped launch request, and observes process state.
-7. A transient ADB operation failure triggers a bounded refresh/reconnect path. A launch request is not blindly repeated if its outcome is uncertain.
+| Class | Responsibility |
+| :--- | :--- |
+| `MainActivity.kt` | Setup UI, readiness banner, Speed & Timing presets/fields, immediate Roblox launch on Start Monitoring, and update UI |
+| `RejoinAccessibilityService.kt` | Foreground AccessibilityService (`specialUse` on API 34+): native tree check, wakeable periodic ML Kit OCR loop, OCR-coordinate Reconnect tapping, and Leave/Crash auto-relaunch |
+| `ScreenOcrHelper.kt` | Low-memory on-device OCR via `AccessibilityService.takeScreenshot()` (downscaled `<= 960px`, immediate buffer/bitmap recycling, idle ML Kit release) with optional root `screencap` fallback |
+| `RejoinEngine.kt` | Deeplink launch (`roblox://experiences/start?placeId=...` or private link), cooldown gating, optional root force-stop, and Discord webhook POST |
+| `ConfigStore.kt` | `SharedPreferences` config, validation, public `/games/<id>` URL normalization, and cached live detection rules |
+| `RootHelper.kt` | Optional off-UI-thread `libsu` force-stop/screencap/silent-install and `RootBeer` indicator check |
+| `GitHubUpdater.kt` & `UpdateInstallReceiver.kt` | Silent `updates/rules.json` sync + SHA-256 verified in-app APK upgrades via `PackageInstaller.Session` |
 
-Each account runtime maintains independent monitor state and uses its own device backend. This does not prove Roblox account/session isolation. Do not run the same Roblox account concurrently in multiple instances.
+## Detection & Recovery Rules
 
-## Detection semantics
-
-The Windows/MuMu monitor combines fast primary-process checks with slower, asynchronous visual session inspection:
-
-- `process absent` remains eligible for the existing process-recovery policy after its configured absence hysteresis.
-- `launch accepted` means Android accepted the launch request; it is not proof of a server join.
-- `process observed` means the primary `com.roblox.client` process appeared; a `:network` or `:game` secondary process alone is not sufficient.
-- Windows visual probes capture the Android display whose focused window belongs to Roblox, map its logical display to the physical SurfaceFlinger display ID, and run the screenshot through the current Windows user's built-in OCR. UIAutomator remains a fallback for controls exposed to Android accessibility.
-- The monitor starts visual probes on background threads every 15 seconds, so screenshot/OCR work does not block the fast process poll. A probe or observation older than 45 seconds expires to Unknown.
-- Only explicit disconnect/network-error UI observations are eligible for session recovery. Two consecutive observations are required. Loading, Home, backgrounding, generic alerts, Unknown, stale observations, and ADB/device errors do not trigger a session rejoin.
-- On confirmed disconnect, the monitor force-stops Roblox on the assigned ADB device, sends the configured profile's saved launch request, and waits for a fresh visual observation. It does not count this as a cold start while the Roblox process remains alive.
-- The dashboard reports `FIXED` only after positive visual evidence of an active experience. If the recovery deadline expires first, it reports `NOT FIXED`; a later positive active observation can still confirm recovery.
-- Gameplay text markers provide a conservative, game-agnostic indication of likely experience activity. This is visual evidence, not proof of a live server socket or authoritative Roblox session state.
-- Kick-screen counting is latched across inconclusive visual probes; a persistent kick screen does not become a new kick merely because an OCR probe temporarily returns Unknown.
-- The monitor resets consecutive recovery failures only after a stable process and positive visual active-experience observation. Unknown or error screens cannot make a session healthy merely because the app process remains present.
-
-The live implementation has been exercised on MuMu Android 15 with Blox Fruits: the focused Roblox window was on logical display 2 while the launcher was on display 0; the visual detector recognized the active experience, recognized Roblox's Error 1026 disconnected dialog as a network error, and the monitor automatically requested a rejoin and later observed likely active gameplay. This is one live game/device validation, not a claim that every Roblox game has been tested.
-
-The APK's AccessibilityService remains a separate best-effort screen-observation path. It is not used by the Rust monitor and has no state bridge into it.
-
-## Read-only login UI inspection
-
-The Windows `rejoiner login status ACCOUNT` command inspects an already-running assigned device without starting MuMu, entering credentials, or changing the app. The ADB backend identifies the Roblox-focused Android display, captures that physical display to a bounded temporary PNG, runs Windows-native OCR, and removes the screenshot from both the device and host temporary directory. If OCR cannot establish a state, a bounded UIAutomator hierarchy capture is used as a fallback; raw image/XML/OCR text is not logged or persisted and transient buffers are zeroized where supported. The monitor calls visual inspection asynchronously and uses two consecutive explicit disconnect/network-error observations before requesting a rejoin. Positive gameplay text is labelled likely active, not proof of a live server connection. Roblox sign-in is manual; Rejoiner does not request, collect, or store usernames or passwords.
-
-## Reliability principles
-
-- Bound all external commands and network requests.
-- Use argument vectors; never build shell commands by interpolating profile data.
-- Treat unknown device state as unavailable, not as proof of Roblox process absence.
-- Treat local Android package/process command failures as device errors, not as proof that Roblox is absent or uninstalled.
-- On Termux, if the basic `/proc/self/status` versus `/proc/1/status` probe suggests cross-process visibility is restricted, a missing package process is reported as an unavailable observation and the monitor backs off rather than launching on an unverified absence. The doctor reports this as a warning; the probe is heuristic and does not guarantee visibility of every app.
-- Do not automatically repeat non-idempotent launch requests after ambiguous timeouts.
-- Keep secrets out of logs, diagnostics, and normal status output.
-- Stop or back off safely when a device is unavailable.
-- Refresh the terminal dashboard on its normal one-second cadence, but write the JSON status snapshot only when visible status changes or on a five-second heartbeat; always write a final stopped snapshot.
-- Preserve the existing Termux configuration migration path.
+- **Process vs. session health:** Process presence and launch acceptance are tracked separately from screen state; neither is reported as proof of server connectivity.
+- **Disconnect / network errors:** Require `disconnect_confirmations` consecutive OCR matches (default `2`; `1` in `fast` preset). Loading, Home, `Unknown`, stale probes, and ADB/device errors never trigger recovery or VM shutdown.
+- **Kicks & bans (Windows + MuMu):** Error 267/600 or explicit experience ban stops only the assigned VM and notifies. Error 268 or explicit kick force-stops Roblox and relaunches; 3 distinct kicks within 10 minutes stop only the assigned VM.
+- **Fail-closed safety:** Device/ADB/package errors back off as `device unavailable` instead of triggering blind relaunch loops.

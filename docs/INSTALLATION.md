@@ -79,7 +79,7 @@ Each enabled Windows account must have a distinct MuMu VM (or ADB serial for non
 Install the official **Termux** app (F-Droid or GitHub build — not the outdated Play Store build), then run:
 
 ```sh
-pkg update && pkg install -y curl android-tools tesseract
+pkg update -y && pkg install -y curl android-tools tesseract
 curl -fsSL https://raw.githubusercontent.com/no-peace/hoho-hub-rejoiner/main/install.sh | bash
 ```
 
@@ -128,7 +128,7 @@ If your phone or Android emulator is rooted:
 
 1. Install **Termux** (F-Droid or GitHub build), then install Hoho Rejoiner and optional `tesseract` (for disconnect-screen OCR):
    ```sh
-   pkg update && pkg install -y curl tesseract
+   pkg update -y && pkg install -y curl tesseract
    curl -fsSL https://raw.githubusercontent.com/no-peace/hoho-hub-rejoiner/main/install.sh | bash
    ```
 2. Grant superuser (`su`) permission to Termux when prompted by Magisk / KernelSU / your root manager.

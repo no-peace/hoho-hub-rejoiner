@@ -24,15 +24,16 @@ You have **two non-root phone-only options**:
 
 ## Option 1 — Termux + Wireless Debugging (No PC, No Root, Android 11+)
 
-### Step 1: Install `rejoiner` and `android-tools` in Termux
+### Step 1: Install `rejoiner`, `android-tools`, and optional `tesseract` in Termux
 1. Install **Termux** (use the F-Droid or GitHub build, not the outdated Play Store version).
-2. Inside Termux, install ADB once (add `tesseract` for optional in-game disconnect-screen OCR):
+2. Inside Termux, install dependencies and Hoho Rejoiner:
    ```bash
-   pkg update && pkg install -y android-tools tesseract
+   pkg update -y && pkg install -y curl android-tools tesseract
+   curl -fsSL https://raw.githubusercontent.com/no-peace/hoho-hub-rejoiner/main/install.sh | bash
    ```
-3. Copy or install the `rejoiner-android-aarch64-v0.1.0` binary into `$PREFIX/bin/rejoiner` and make it executable:
+   *(Note: `tesseract` is optional — it enables low-memory disconnect-screen OCR; without it, crash/exit recovery still works.)*
+3. Verify the installation:
    ```bash
-   chmod +x "$PREFIX/bin/rejoiner"
    rejoiner --version
    ```
 

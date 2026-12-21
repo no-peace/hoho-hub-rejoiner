@@ -57,7 +57,7 @@ Full details: [Android APK Guide](android/README.md)
 ### 3. Android Phone (Non-Root) — Termux + Wireless Debugging
 
 1. Install **Termux** from F-Droid or GitHub (avoid the outdated Play Store build).
-2. Install dependencies (`pkg update && pkg install -y curl android-tools tesseract`) and run the Termux installer from [Installation & Setup Guide](docs/INSTALLATION.md#3-android-phone-non-root--termux--wireless-debugging).
+2. Install dependencies (`pkg update -y && pkg install -y curl android-tools tesseract`) and run the Termux installer from [Installation & Setup Guide](docs/INSTALLATION.md#3-android-phone-non-root--termux--wireless-debugging).
    - `tesseract` is optional — it enables in-game disconnect-screen OCR; without it, crash/exit recovery still works.
 3. Turn on **Developer options → Wireless debugging**, open **Settings** and **Termux** in **Split Screen**, tap **Pair device with pairing code**, and run:
    ```bash
@@ -76,7 +76,7 @@ Full walkthrough (including reconnecting after a phone reboot): [Non-Root Androi
 
 ### 4. Android Phone (Rooted) — Termux CLI
 
-1. Install **Termux** (F-Droid or GitHub build), install `curl` and optional `tesseract` (`pkg update && pkg install -y curl tesseract`), and run the Termux installer from [Installation & Setup Guide](docs/INSTALLATION.md#4-android-phone-rooted--termux-cli).
+1. Install **Termux** (F-Droid or GitHub build), install `curl` and optional `tesseract` (`pkg update -y && pkg install -y curl tesseract`), and run the Termux installer from [Installation & Setup Guide](docs/INSTALLATION.md#4-android-phone-rooted--termux-cli).
 2. Grant root permission when your root manager prompts, then configure and start:
    ```bash
    rejoiner setup

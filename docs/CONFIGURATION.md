@@ -1,31 +1,61 @@
 # Configuration
 
-## Location and privacy
+## File Location
 
-The active JSON configuration is stored at:
+Run `rejoiner paths` to print exact resolved locations. Defaults:
 
-- Android / Termux: `$HOME/.config/hoho-rejoiner/config.json`
-- Windows: `%APPDATA%\hoho-rejoiner\config.json`
+- **Android / Termux:** `$HOME/.config/hoho-rejoiner/config.json`
+- **Windows:** `%APPDATA%\hoho-rejoiner\config.json`
 
-Run `rejoiner paths` to print the exact resolved locations. XDG environment variables can override default roots; see [STORAGE.md](STORAGE.md).
+`config.json` may contain private-server links, access codes, Job IDs, and a Discord webhook URL. Keep it private and never commit or share it.
 
-The configuration is user data and may contain private-server links, access codes, Job IDs, and a Discord webhook URL. Do not commit it, upload it, or paste it into public issues.
+## Schema Overview
 
-## Configuration model
+See [config.example.json](../config.example.json) for a valid starter file.
 
-The configuration has a schema version and contains global monitor settings plus named target/profile entries. A target describes a Roblox package and destination. Multiple profiles may refer to the same package on Android, but they cannot be monitored simultaneously on one device because process presence cannot distinguish which destination is active.
+### `global` fields
 
-Common target fields include:
-- Name and enabled state.
-- Android package identifier.
-- Destination details: Place ID, private link, access code, and optional Job ID.
-- Windows device selection: optional MuMu VM index/auto-start or explicit ADB serial.
+| Field | Balanced Default | Range / Values | Purpose |
+| :--- | :--- | :--- | :--- |
+| `strictness` | `"balanced"` | `fast`, `balanced`, `conservative` | Controls process absence hysteresis |
+| `healthy_poll_seconds` | `1.5` | `0.3–60.0` | Process check interval while Roblox is running |
+| `suspect_poll_seconds` | `0.6` | `0.2–30.0` | Faster recheck interval when Roblox appears absent |
+| `loading_timeout_seconds` | `90` | `15–600` | Wait window for a launched Roblox session to settle |
+| `recovery_cooldown_seconds` | `12` | `3–300` | Minimum wait between recovery launches |
+| `ocr_probe_interval_seconds` | `12` | `3–120` | Interval between local OCR disconnect-screen scans |
+| `disconnect_confirmations` | `2` | `1–3` | Consecutive OCR matches required before rejoining (`1` = fastest) |
+| `max_backoff_seconds` | `3600` | `>= recovery_cooldown_seconds` | Upper cap on exponential retry backoff |
+| `max_consecutive_failures` | `5` | `>= 1` | Failures before backoff escalation |
+| `backoff_multiplier` | `1.6` | `> 1.0` | Multiplier applied after consecutive failures |
+| `webhook_url` | `""` | Discord HTTPS webhook URL | Optional notifications |
 
-Global settings include polling intervals, detection strictness, launch verification timeout, recovery cooldown, maximum backoff, failure limit, backoff multiplier, and optional Discord webhook URL.
+### Speed Presets
 
-See [config.example.json](../config.example.json) for the current schema example.
+Apply a preset anytime without editing JSON manually:
 
-## Manage profiles
+```sh
+rejoiner config speed fast          # 0.8s/0.3s poll, 6s OCR, 1 confirmation, 5s cooldown, 45s timeout
+rejoiner config speed balanced      # default
+rejoiner config speed conservative  # 3.0s/1.0s poll, 20s OCR, 2 confirmations, 20s cooldown, 120s timeout
+```
+
+You can also override individual values with flags (for example `rejoiner config speed fast --ocr-seconds 8`) or use **Settings → Speed** in the interactive `rejoiner` menu.
+
+### `accounts` (targets) fields
+
+Each saved account/profile specifies:
+- `name` — unique friendly name.
+- `package` — Android package ID (standard Roblox: `com.roblox.client`).
+- `enabled` — whether included in `rejoiner start --all`.
+- Destination (choose one):
+  - `place_id` — numeric Place ID (public `/games/<id>/...` URLs entered in setup are normalized to Place ID).
+  - `private_link` — HTTPS Roblox share/private-server URL or `roblox://experiences/start?...` URI.
+  - `place_id` + `access_code` (+ optional `job_id`) — private-server credentials.
+- Device assignment (optional):
+  - `mumu_vm_index` + `mumu_auto_start` — Windows MuMuPlayer VM assignment.
+  - `adb_serial` — explicit ADB / Wireless Debugging endpoint (e.g. `192.168.1.5:41234`).
+
+## Managing Profiles & Devices
 
 ```sh
 rejoiner setup
@@ -34,40 +64,28 @@ rejoiner target add
 rejoiner target enable "Profile name"
 rejoiner target disable "Profile name"
 rejoiner target remove "Profile name"
+rejoiner config show
 rejoiner config validate
 ```
 
-The setup flow supports public Place IDs/game URLs, private/share links, and private-server access-code profiles. Private values should be entered only into the prompts intended for them.
+Device assignment commands:
 
-## Windows device assignment
+```sh
+# Windows MuMu VM assignment (omit VM_INDEX to clear)
+rejoiner target mumu "Account 1" 0
 
-Windows profiles use one device assignment:
+# Explicit ADB / Android Wireless Debugging assignment (omit SERIAL to clear)
+rejoiner target device "Main Phone" 192.168.1.5:41234
+```
 
-- MuMu VM: `rejoiner target mumu "Account name" VM_INDEX`
-- Clear MuMu assignment: `rejoiner target mumu "Account name"`
-- Explicit ADB serial: `rejoiner target device "Profile name" SERIAL`
-- Clear ADB serial: `rejoiner target device "Profile name"`
+- Each enabled account in `rejoiner start --all` must map to a distinct VM/device (Windows) or distinct Roblox package (local Termux).
+- Assigning a MuMu VM clears `adb_serial`, and assigning an `adb_serial` clears `mumu_vm_index`.
+- `config show`, `target list`, and the interactive picker automatically redact private-server links, access codes, Job IDs, and webhook URLs.
 
-The interactive **Manage Accounts** menu also offers **Assign MuMu instance** and displays detected VM/player/Android/ADB status. A MuMu VM cannot be assigned to more than one account. Assigning a MuMu VM clears the explicit ADB serial; assigning an ADB serial clears the MuMu VM assignment.
+## Legacy Config Import
 
-When Windows starts monitoring, existing assignments are reserved first. Enabled accounts without an assignment or explicit serial are assigned available MuMu VMs in sorted VM-index order. Each enabled account must use a distinct VM/device for `rejoiner start --all`.
+If no `config.json` exists yet, Rejoiner checks legacy Python config locations under Termux home (or the path in `HOHO_REJOINER_IMPORT_CONFIG`), imports compatible accounts/games, validates, and saves atomically without modifying the original file.
 
-MuMu endpoints are resolved from the current inventory. Do not put ADB port formulas or remembered ports into configuration.
+## Discord Webhooks
 
-## Roblox sign-in
-
-Rejoiner does not collect or store Roblox usernames or passwords. Sign in manually in the Roblox app or use official Quick Login.
-
-## Existing configuration import
-
-If the active configuration is missing, Rejoiner checks supported previous configuration locations under the Termux home directory. It maps supported account and game settings into the current schema, validates the result, and writes it atomically. The source file is left unchanged.
-
-For a custom source file, set `HOHO_REJOINER_IMPORT_CONFIG=/absolute/path/to/config.json` before running a command that loads configuration.
-
-Unsupported fields are not carried forward. Private values are not printed as part of import progress.
-
-## Discord notifications
-
-The webhook URL must use HTTPS and a supported Discord webhook host/path. Notifications are best-effort and do not stop monitoring when delivery fails. Requests use bounded timeouts, disable redirects, limit message size, suppress duplicate events, and handle a bounded number of rate-limit/transient retries.
-
-Treat the webhook URL as a secret. Do not put it in screenshots, logs, public issues, or documentation examples.
+Only `https://discord.com/api/webhooks/...` and `https://discordapp.com/api/webhooks/...` URLs are accepted. Delivery is best-effort with bounded timeouts, no redirects, duplicate suppression, and rate-limit retries.
