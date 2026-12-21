@@ -1,0 +1,143 @@
+package com.hohohub.rejoiner
+
+import android.content.Context
+import com.scottyab.rootbeer.RootBeer
+import com.topjohnwu.superuser.Shell
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.coroutines.resume
+
+/**
+ * Root access is optional. All shell creation and execution happens off the UI thread.
+ * libsu caches the shell and handles root-manager permission prompts safely.
+ */
+object RootHelper {
+    private val configured = AtomicBoolean(false)
+    private val packagePattern = Regex("^[A-Za-z][A-Za-z0-9_]*(?:\\.[A-Za-z][A-Za-z0-9_]*)+$")
+
+    private fun configureShell() {
+        if (configured.compareAndSet(false, true)) {
+            Shell.setDefaultBuilder(Shell.Builder.create().setTimeout(20))
+        }
+    }
+
+    private suspend fun obtainShell(): Shell =
+        suspendCancellableCoroutine { continuation ->
+            configureShell()
+            Shell.getShell(null, Shell.GetShellCallback { shell ->
+                if (continuation.isActive) continuation.resume(shell)
+            })
+        }
+
+    /**
+     * Heuristic device-level root indicator check. A positive result suggests
+     * common root traces; a negative result does not prove the device is unrooted.
+     */
+    suspend fun checkDeviceRootIndicators(context: Context): Boolean =
+        withContext(Dispatchers.IO) {
+            try {
+                RootBeer(context.applicationContext).apply { setLogging(false) }.isRooted()
+            } catch (_: Exception) {
+                false
+            } catch (_: LinkageError) {
+                false
+            }
+        }
+
+    /**
+     * Returns true only when this app has a usable root shell.
+     * A false result intentionally does not claim whether the device is unrooted
+     * or the user denied the root-manager prompt.
+     */
+    suspend fun checkRoot(forceRefresh: Boolean = false): Boolean =
+        withContext(Dispatchers.IO) {
+            try {
+                if (forceRefresh) {
+                    Shell.getCachedShell()?.waitAndClose(2, TimeUnit.SECONDS)
+                }
+                obtainShell().isRoot
+            } catch (_: Exception) {
+                false
+            }
+        }
+
+    suspend fun forceStop(packageName: String): Boolean = withContext(Dispatchers.IO) {
+        if (!packagePattern.matches(packageName)) return@withContext false
+        try {
+            val shell = Shell.getCachedShell() ?: obtainShell()
+            if (!shell.isRoot) return@withContext false
+            val command = Shell.cmd("am force-stop $packageName").enqueue()
+            try {
+                command.get(6, TimeUnit.SECONDS).isSuccess
+            } finally {
+                if (!command.isDone) command.cancel(true)
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /**
+     * Optional silent install for rooted devices only. Strictly validates that
+     * the staged file sits inside the app's private cache directory.
+     */
+    suspend fun installUpdateSilently(context: Context, stagedFile: java.io.File): Boolean =
+        withContext(Dispatchers.IO) {
+            try {
+                if (!stagedFile.isFile || stagedFile.length() <= 0L) return@withContext false
+                val cacheRoot = context.cacheDir.canonicalFile.toPath()
+                val canonical = stagedFile.canonicalFile
+                if (!canonical.toPath().startsWith(cacheRoot)) return@withContext false
+                val safeName = canonical.name
+                if (!Regex("^[A-Za-z0-9._-]+$").matches(safeName)) return@withContext false
+
+                val shell = Shell.getCachedShell() ?: obtainShell()
+                if (!shell.isRoot) return@withContext false
+
+                val tmpPath = "/data/local/tmp/hoho-rejoiner-update.apk"
+                val srcQuoted = "'" + canonical.absolutePath.replace("'", "'\\''") + "'"
+                val command = Shell.cmd(
+                    "cp $srcQuoted $tmpPath && chmod 644 $tmpPath && pm install -r $tmpPath; rc=\$?; rm -f $tmpPath; exit \$rc"
+                ).enqueue()
+                try {
+                    command.get(60, TimeUnit.SECONDS).isSuccess
+                } finally {
+                    if (!command.isDone) command.cancel(true)
+                }
+            } catch (_: Exception) {
+                false
+            }
+        }
+
+    /**
+     * Optional root screencap fallback (used when AccessibilityService.takeScreenshot
+     * is unavailable on Android < 11 or multi-display emulators). Writes strictly
+     * inside the app's private cache directory.
+     */
+    suspend fun captureScreenToCache(context: Context, destFile: java.io.File): Boolean =
+        withContext(Dispatchers.IO) {
+            try {
+                val cacheRoot = context.cacheDir.canonicalFile.toPath()
+                val canonical = destFile.canonicalFile
+                if (!canonical.toPath().startsWith(cacheRoot)) return@withContext false
+                if (!Regex("^[A-Za-z0-9._-]+$").matches(canonical.name)) return@withContext false
+
+                val shell = Shell.getCachedShell() ?: obtainShell()
+                if (!shell.isRoot) return@withContext false
+
+                val destQuoted = "'" + canonical.absolutePath.replace("'", "'\\''") + "'"
+                val command = Shell.cmd("screencap -p $destQuoted && chmod 644 $destQuoted").enqueue()
+                val ok = try {
+                    command.get(8, TimeUnit.SECONDS).isSuccess
+                } finally {
+                    if (!command.isDone) command.cancel(true)
+                }
+                ok && canonical.isFile && canonical.length() > 0L
+            } catch (_: Exception) {
+                false
+            }
+        }
+}

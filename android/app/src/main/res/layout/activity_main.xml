@@ -1,0 +1,322 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:fillViewport="true"
+    android:padding="16dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical">
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Hoho Hub Rejoiner"
+            android:textSize="24sp"
+            android:textStyle="bold"
+            android:paddingBottom="4dp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Set up once. The app can work without root."
+            android:textSize="14sp"
+            android:paddingBottom="16dp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="DEVICE READINESS"
+            android:textStyle="bold"
+            android:paddingBottom="6dp" />
+
+        <TextView
+            android:id="@+id/statusText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Accessibility: checking"
+            android:padding="12dp"
+            android:background="?attr/colorSurface"
+            android:paddingBottom="8dp" />
+
+        <TextView
+            android:id="@+id/rootStatusText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Root access: checking…"
+            android:textStyle="bold"
+            android:paddingTop="10dp" />
+
+        <TextView
+            android:id="@+id/rootHelpText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Root is optional."
+            android:paddingTop="4dp"
+            android:paddingBottom="8dp" />
+
+        <Button
+            android:id="@+id/btnRefreshRoot"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Check device access again" />
+
+        <Button
+            android:id="@+id/btnAccessibility"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Step 1 · Enable Accessibility" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Android 13-15 note: if Accessibility is greyed out as 'Restricted setting', open Settings → Apps → Hoho Rejoiner → 3-dot menu (top right) → Allow restricted settings, then return here."
+            android:textSize="12sp"
+            android:paddingTop="4dp"
+            android:paddingBottom="8dp" />
+
+        <Button
+            android:id="@+id/btnBattery"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Step 2 · Allow Unrestricted Battery" />
+
+        <Button
+            android:id="@+id/btnToggleMonitoring"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Start monitoring"
+            android:layout_marginTop="4dp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="YOUR ROBLOX TARGET"
+            android:textStyle="bold"
+            android:paddingTop="20dp"
+            android:paddingBottom="4dp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Choose the Roblox app installed on this device. The default package is used by the standard Roblox Android app."
+            android:textSize="13sp"
+            android:paddingBottom="4dp" />
+
+        <EditText
+            android:id="@+id/inputPackage"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="Android package · com.roblox.client"
+            android:inputType="text"
+            android:singleLine="true" />
+
+        <EditText
+            android:id="@+id/inputPlaceId"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="Experience Place ID (numbers only)"
+            android:inputType="number"
+            android:singleLine="true" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Or paste a Roblox game URL, share link, or private-server link instead."
+            android:textSize="13sp"
+            android:paddingTop="4dp" />
+
+        <EditText
+            android:id="@+id/inputPrivateLink"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="https://www.roblox.com/games/... or /share?..."
+            android:inputType="textUri"
+            android:singleLine="true" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="SPEED &amp; TIMING"
+            android:textStyle="bold"
+            android:paddingTop="16dp"
+            android:paddingBottom="4dp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Pick a preset or tune seconds below (Balanced is the default). Tap Save settings to apply."
+            android:textSize="12sp"
+            android:paddingBottom="6dp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btnPresetFast"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="Fast" />
+
+            <Button
+                android:id="@+id/btnPresetBalanced"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="Balanced" />
+
+            <Button
+                android:id="@+id/btnPresetLowRam"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="Low RAM" />
+        </LinearLayout>
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Error-screen OCR scan interval (seconds, 3-120 · default 12)"
+            android:textSize="13sp"
+            android:paddingTop="10dp" />
+
+        <EditText
+            android:id="@+id/inputOcrInterval"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="12"
+            android:inputType="number"
+            android:singleLine="true" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Crash / exit check interval (seconds, 2-60 · default 6)"
+            android:textSize="13sp"
+            android:paddingTop="8dp" />
+
+        <EditText
+            android:id="@+id/inputAbsenceInterval"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="6"
+            android:inputType="number"
+            android:singleLine="true" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Rejoin cooldown between attempts (seconds, 3-120 · default 10)"
+            android:textSize="13sp"
+            android:paddingTop="8dp" />
+
+        <EditText
+            android:id="@+id/inputRejoinCooldown"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="10"
+            android:inputType="number"
+            android:singleLine="true" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Confirmation checks before rejoin (1-3 · default 2; 1 = fastest)"
+            android:textSize="13sp"
+            android:paddingTop="8dp" />
+
+        <EditText
+            android:id="@+id/inputConfirmChecks"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="2"
+            android:inputType="number"
+            android:singleLine="true" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="OPTIONAL"
+            android:textStyle="bold"
+            android:paddingTop="16dp"
+            android:paddingBottom="4dp" />
+
+        <EditText
+            android:id="@+id/inputWebhook"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="Discord webhook URL (optional)"
+            android:inputType="textUri"
+            android:singleLine="true" />
+
+        <CheckBox
+            android:id="@+id/checkUseRoot"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Use root to force-stop Roblox (optional)"
+            android:checked="false" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Root is disabled by default. Enable it only if root access is detected and granted above."
+            android:textSize="12sp"
+            android:paddingBottom="8dp" />
+
+        <Button
+            android:id="@+id/btnSave"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Save settings"
+            android:layout_marginTop="8dp" />
+
+        <Button
+            android:id="@+id/btnTestRejoin"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/test_rejoin" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="GITHUB AUTO-UPDATE"
+            android:textStyle="bold"
+            android:paddingTop="16dp"
+            android:paddingBottom="4dp" />
+
+        <CheckBox
+            android:id="@+id/checkAutoUpdate"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Auto-update from GitHub (live rules + in-app releases)"
+            android:checked="true" />
+
+        <TextView
+            android:id="@+id/updateStatusText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="App version: checking…"
+            android:textSize="12sp"
+            android:paddingBottom="6dp" />
+
+        <Button
+            android:id="@+id/btnCheckUpdate"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Check &amp; install update now" />
+
+        <TextView
+            android:id="@+id/logText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingTop="16dp"
+            android:textSize="12sp"
+            android:fontFamily="monospace"
+            android:text="Activity log appears here." />
+    </LinearLayout>
+</ScrollView>

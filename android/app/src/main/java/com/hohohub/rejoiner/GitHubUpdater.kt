@@ -1,0 +1,506 @@
+package com.hohohub.rejoiner
+
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageInstaller
+import android.os.Build
+import android.util.Log
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.BufferedInputStream
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.net.HttpURLConnection
+import java.net.URI
+import java.net.URL
+import java.security.MessageDigest
+
+/**
+ * Two-layer GitHub auto-updater:
+ *  1. Zero-APK live rules sync (updates/rules.json): silently updates disconnect
+ *     text patterns and reconnect button labels with no package install or restart.
+ *  2. Full in-app GitHub release update (updates/stable.json + GitHub Releases):
+ *     downloads into private cache, verifies SHA-256 against SHA256SUMS.txt, and
+ *     installs via PackageInstaller.Session (or silent root install when root mode is enabled).
+ */
+object GitHubUpdater {
+    private const val TAG = "HohoUpdater"
+    private const val REPO_OWNER = "no-peace"
+    private const val REPO_NAME = "hoho-hub-rejoiner"
+    private const val HOST_RAW = "raw.githubusercontent.com"
+    private const val HOST_API = "api.github.com"
+    private const val HOST_GITHUB = "github.com"
+
+    private const val AUTO_CHECK_INTERVAL_MS = 24L * 60L * 60L * 1000L
+    private const val MAX_JSON_BYTES = 256 * 1024
+    private const val MAX_PACKAGE_BYTES = 64L * 1024L * 1024L
+
+    private fun manifestUrl(): String =
+        URI("https", HOST_RAW, "/$REPO_OWNER/$REPO_NAME/main/updates/stable.json", null).toASCIIString()
+
+    private fun rulesUrl(): String =
+        URI("https", HOST_RAW, "/$REPO_OWNER/$REPO_NAME/main/updates/rules.json", null).toASCIIString()
+
+    private fun releaseApiUrl(tag: String): String =
+        URI("https", HOST_API, "/repos/$REPO_OWNER/$REPO_NAME/releases/tags/$tag", null).toASCIIString()
+
+    private fun downloadUrlPrefix(tag: String): String =
+        URI("https", HOST_GITHUB, "/$REPO_OWNER/$REPO_NAME/releases/download/$tag/", null).toASCIIString()
+
+    sealed class UpdateOutcome {
+        data class UpToDate(val currentVersion: String, val rulesUpdatedTo: Int?) : UpdateOutcome()
+        data class Disabled(val currentVersion: String, val rulesUpdatedTo: Int?) : UpdateOutcome()
+        data class InstalledSilently(val newVersion: String, val rulesUpdatedTo: Int?) : UpdateOutcome()
+        data class InstallPrompted(val newVersion: String, val rulesUpdatedTo: Int?) : UpdateOutcome()
+        data class NeedsInstallPermission(
+            val newVersion: String,
+            val stagedFile: File,
+            val rulesUpdatedTo: Int?,
+        ) : UpdateOutcome()
+        data class Failed(val reason: String, val rulesUpdatedTo: Int?) : UpdateOutcome()
+    }
+
+    fun currentAppVersion(context: Context): String {
+        return try {
+            val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                context.packageManager.getPackageInfo(
+                    context.packageName,
+                    android.content.pm.PackageManager.PackageInfoFlags.of(0)
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                context.packageManager.getPackageInfo(context.packageName, 0)
+            }
+            info.versionName?.trim().takeIf { !it.isNullOrEmpty() } ?: "0.0.0"
+        } catch (_: Exception) {
+            "0.0.0"
+        }
+    }
+
+    fun isDueForAutoCheck(context: Context): Boolean {
+        val last = ConfigStore.lastUpdateCheckMs(context)
+        return System.currentTimeMillis() - last >= AUTO_CHECK_INTERVAL_MS
+    }
+
+    suspend fun checkAndApply(
+        context: Context,
+        force: Boolean,
+        allowRootSilentInstall: Boolean,
+        onStatus: (String) -> Unit = {},
+    ): UpdateOutcome = withContext(Dispatchers.IO) {
+        val appCtx = context.applicationContext
+        val currentVersion = currentAppVersion(appCtx)
+
+        if (!force && !isDueForAutoCheck(appCtx)) {
+            return@withContext UpdateOutcome.UpToDate(currentVersion, null)
+        }
+
+        // Layer 1: Zero-APK live rules update (never requires APK install or restart).
+        val rulesUpdatedTo = syncLiveRules(appCtx)
+
+        // Layer 2: Check stable.json for full app release.
+        onStatus("Checking GitHub releases…")
+        val manifestText = httpGetText(manifestUrl(), currentVersion)
+            ?: return@withContext UpdateOutcome.Failed(
+                "Could not reach GitHub update manifest. Check internet connection.",
+                rulesUpdatedTo
+            )
+
+        val manifest = try {
+            JSONObject(manifestText)
+        } catch (_: Exception) {
+            return@withContext UpdateOutcome.Failed(
+                "GitHub update manifest is unreadable.",
+                rulesUpdatedTo
+            )
+        }
+
+        if (manifest.optInt("schema_version", -1) != 1 ||
+            manifest.optString("channel", "") != "stable"
+        ) {
+            return@withContext UpdateOutcome.Failed(
+                "Unsupported update manifest format.",
+                rulesUpdatedTo
+            )
+        }
+
+        if (!manifest.optBoolean("enabled", false)) {
+            return@withContext UpdateOutcome.Disabled(currentVersion, rulesUpdatedTo)
+        }
+
+        ConfigStore.recordUpdateCheckMs(appCtx)
+
+        val tag = manifest.optString("tag", "").trim()
+        val targetVersion = manifest.optString("apk_version", "")
+            .trim()
+            .ifEmpty { manifest.optString("version", "").trim() }
+
+        val cmp = compareSemver(targetVersion, currentVersion)
+        if (cmp == null || tag.isEmpty()) {
+            return@withContext UpdateOutcome.Failed(
+                "Invalid release version in GitHub manifest.",
+                rulesUpdatedTo
+            )
+        }
+        if (cmp <= 0) {
+            return@withContext UpdateOutcome.UpToDate(currentVersion, rulesUpdatedTo)
+        }
+
+        onStatus("Update v$targetVersion found. Fetching release metadata…")
+        val releaseText = httpGetText(
+            releaseApiUrl(tag),
+            currentVersion,
+            accept = "application/vnd.github+json"
+        ) ?: return@withContext UpdateOutcome.Failed(
+            "Could not load GitHub release $tag.",
+            rulesUpdatedTo
+        )
+
+        val release = try {
+            JSONObject(releaseText)
+        } catch (_: Exception) {
+            return@withContext UpdateOutcome.Failed(
+                "GitHub returned invalid release metadata.",
+                rulesUpdatedTo
+            )
+        }
+
+        if (release.optString("tag_name") != tag ||
+            release.optBoolean("draft", true) ||
+            release.optBoolean("prerelease", true)
+        ) {
+            return@withContext UpdateOutcome.Failed(
+                "Release $tag is not a published stable release.",
+                rulesUpdatedTo
+            )
+        }
+
+        val assets = release.optJSONArray("assets") ?: JSONArray()
+        val preferredName = "rejoiner-android-apk-v$targetVersion.apk"
+        val fallbackName = "rejoiner-android-apk.apk"
+        val expectedPrefix = downloadUrlPrefix(tag)
+
+        var packageAssetName: String? = null
+        var packageUrl: String? = null
+        var sumsUrl: String? = null
+        var apkSumsUrl: String? = null
+
+        for (i in 0 until assets.length()) {
+            val item = assets.optJSONObject(i) ?: continue
+            val name = item.optString("name", "")
+            val url = item.optString("browser_download_url", "")
+            if (!url.startsWith(expectedPrefix)) continue
+            when (name) {
+                preferredName -> {
+                    packageAssetName = name
+                    packageUrl = url
+                }
+                fallbackName -> if (packageUrl == null) {
+                    packageAssetName = name
+                    packageUrl = url
+                }
+                "SHA256SUMS.txt" -> sumsUrl = url
+                "SHA256SUMS-apk.txt" -> apkSumsUrl = url
+            }
+        }
+
+        if (packageAssetName == null || packageUrl == null) {
+            return@withContext UpdateOutcome.Failed(
+                "Release $tag does not contain $preferredName.",
+                rulesUpdatedTo
+            )
+        }
+
+        val checksumUrl = apkSumsUrl ?: sumsUrl
+            ?: return@withContext UpdateOutcome.Failed(
+                "Release $tag is missing SHA256SUMS.txt.",
+                rulesUpdatedTo
+            )
+
+        val sumsText = httpGetText(checksumUrl, currentVersion)
+            ?: return@withContext UpdateOutcome.Failed(
+                "Could not download SHA-256 checksums for $tag.",
+                rulesUpdatedTo
+            )
+        val expectedSha = findChecksumForAsset(sumsText, packageAssetName)
+            ?: return@withContext UpdateOutcome.Failed(
+                "No SHA-256 entry found for $packageAssetName.",
+                rulesUpdatedTo
+            )
+
+        val updatesDir = File(appCtx.cacheDir, "updates").apply { mkdirs() }
+        updatesDir.listFiles()?.forEach { old -> old.delete() }
+        val stagedFile = File(updatesDir, "rejoiner-update-$targetVersion.apk")
+
+        onStatus("Downloading update v$targetVersion…")
+        if (!httpDownloadToFile(packageUrl, stagedFile, currentVersion)) {
+            stagedFile.delete()
+            return@withContext UpdateOutcome.Failed(
+                "Download failed for v$targetVersion.",
+                rulesUpdatedTo
+            )
+        }
+
+        onStatus("Verifying SHA-256 integrity…")
+        val actualSha = sha256File(stagedFile)
+        if (!actualSha.equals(expectedSha, ignoreCase = true)) {
+            stagedFile.delete()
+            return@withContext UpdateOutcome.Failed(
+                "Update v$targetVersion failed SHA-256 verification and was discarded.",
+                rulesUpdatedTo
+            )
+        }
+
+        if (allowRootSilentInstall && RootHelper.checkRoot(forceRefresh = false)) {
+            onStatus("Installing v$targetVersion silently (root)…")
+            if (RootHelper.installUpdateSilently(appCtx, stagedFile)) {
+                stagedFile.delete()
+                return@withContext UpdateOutcome.InstalledSilently(targetVersion, rulesUpdatedTo)
+            }
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            !appCtx.packageManager.canRequestPackageInstalls()
+        ) {
+            return@withContext UpdateOutcome.NeedsInstallPermission(
+                targetVersion,
+                stagedFile,
+                rulesUpdatedTo
+            )
+        }
+
+        onStatus("Preparing system update installer…")
+        val committed = commitPackageInstallerSession(appCtx, stagedFile)
+        stagedFile.delete()
+        if (!committed) {
+            return@withContext UpdateOutcome.Failed(
+                "Android PackageInstaller could not start the update session.",
+                rulesUpdatedTo
+            )
+        }
+        UpdateOutcome.InstallPrompted(targetVersion, rulesUpdatedTo)
+    }
+
+    suspend fun installVerifiedStagedFile(context: Context, stagedFile: File): Boolean =
+        withContext(Dispatchers.IO) {
+            val appCtx = context.applicationContext
+            if (!stagedFile.isFile || stagedFile.length() <= 0L) return@withContext false
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                !appCtx.packageManager.canRequestPackageInstalls()
+            ) {
+                return@withContext false
+            }
+            val ok = commitPackageInstallerSession(appCtx, stagedFile)
+            stagedFile.delete()
+            ok
+        }
+
+    private fun syncLiveRules(context: Context): Int? {
+        return try {
+            val version = currentAppVersion(context)
+            val body = httpGetText(rulesUrl(), version) ?: return null
+            val json = JSONObject(body)
+            if (json.optInt("schema_version", -1) != 1) return null
+            val remoteVersion = json.optInt("rules_version", 0)
+            if (remoteVersion < 1) return null
+            val local = ConfigStore.loadRules(context)
+            if (remoteVersion <= local.rulesVersion) return null
+
+            val badList = readCleanStringList(json.optJSONArray("bad_text"), maxItems = 100)
+            val clickList = readCleanStringList(json.optJSONArray("click_labels"), maxItems = 50)
+            if (badList.isEmpty() || clickList.isEmpty()) return null
+
+            ConfigStore.saveRules(context, DetectionRules(remoteVersion, badList, clickList))
+            Log.i(TAG, "Updated live detection rules to v$remoteVersion (no APK install needed)")
+            remoteVersion
+        } catch (e: Exception) {
+            Log.d(TAG, "Live rules sync skipped", e)
+            null
+        }
+    }
+
+    private fun readCleanStringList(array: JSONArray?, maxItems: Int): List<String> {
+        if (array == null) return emptyList()
+        val result = ArrayList<String>()
+        val limit = minOf(array.length(), maxItems)
+        for (i in 0 until limit) {
+            val item = array.optString(i, "").trim().lowercase()
+            if (item.isNotEmpty() && item.length <= 120 && !item.contains('\n')) {
+                result.add(item)
+            }
+        }
+        return result.distinct()
+    }
+
+    private fun commitPackageInstallerSession(context: Context, stagedFile: File): Boolean {
+        var session: PackageInstaller.Session? = null
+        return try {
+            val installer = context.packageManager.packageInstaller
+            val params = PackageInstaller.SessionParams(
+                PackageInstaller.SessionParams.MODE_FULL_INSTALL
+            ).apply {
+                setAppPackageName(context.packageName)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+                }
+            }
+            val sessionId = installer.createSession(params)
+            session = installer.openSession(sessionId)
+            session.openWrite("base.apk", 0, stagedFile.length()).use { out ->
+                BufferedInputStream(FileInputStream(stagedFile)).use { input ->
+                    val buffer = ByteArray(64 * 1024)
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read <= 0) break
+                        out.write(buffer, 0, read)
+                    }
+                }
+                session.fsync(out)
+            }
+
+            // Explicit intent required for FLAG_MUTABLE PendingIntent on Android 14/15.
+            val callbackIntent = Intent(context, UpdateInstallReceiver::class.java).apply {
+                action = UpdateInstallReceiver.ACTION_INSTALL_RESULT
+                setPackage(context.packageName)
+            }
+            val flags = PendingIntent.FLAG_UPDATE_CURRENT or
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
+            val pendingIntent = PendingIntent.getBroadcast(
+                context,
+                sessionId,
+                callbackIntent,
+                flags
+            )
+            session.commit(pendingIntent.intentSender)
+            true
+        } catch (e: Exception) {
+            Log.e(TAG, "PackageInstaller commit failed", e)
+            try { session?.abandon() } catch (_: Exception) { }
+            false
+        } finally {
+            try { session?.close() } catch (_: Exception) { }
+        }
+    }
+
+    private fun findChecksumForAsset(sumsText: String, assetName: String): String? {
+        for (rawLine in sumsText.lineSequence()) {
+            val parts = rawLine.trim().split(Regex("\\s+"), limit = 2)
+            if (parts.size < 2) continue
+            val hash = parts[0].lowercase()
+            val name = parts[1].trimStart('*').trim()
+            if (name == assetName && Regex("^[0-9a-f]{64}$").matches(hash)) {
+                return hash
+            }
+        }
+        return null
+    }
+
+    private fun compareSemver(a: String, b: String): Int? {
+        val pa = parseSemver(a) ?: return null
+        val pb = parseSemver(b) ?: return null
+        for (i in 0 until 3) {
+            if (pa[i] != pb[i]) return pa[i].compareTo(pb[i])
+        }
+        return 0
+    }
+
+    private fun parseSemver(raw: String): IntArray? {
+        val clean = raw.trim().removePrefix("v")
+        val match = Regex("^([0-9]+)\\.([0-9]+)\\.([0-9]+)$").matchEntire(clean) ?: return null
+        return intArrayOf(
+            match.groupValues[1].toIntOrNull() ?: return null,
+            match.groupValues[2].toIntOrNull() ?: return null,
+            match.groupValues[3].toIntOrNull() ?: return null,
+        )
+    }
+
+    private fun httpGetText(
+        urlStr: String,
+        appVersion: String,
+        accept: String? = null,
+    ): String? {
+        var conn: HttpURLConnection? = null
+        return try {
+            val url = URL(urlStr)
+            if (url.protocol != "https") return null
+            conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                instanceFollowRedirects = true
+                connectTimeout = 10_000
+                readTimeout = 12_000
+                setRequestProperty("User-Agent", "Hoho-Rejoiner-Android/$appVersion")
+                if (accept != null) setRequestProperty("Accept", accept)
+            }
+            if (conn.responseCode !in 200..299) return null
+            conn.inputStream.use { input ->
+                val bytes = ByteArray(MAX_JSON_BYTES + 1)
+                var total = 0
+                while (total < bytes.size) {
+                    val n = input.read(bytes, total, bytes.size - total)
+                    if (n <= 0) break
+                    total += n
+                }
+                if (total > MAX_JSON_BYTES) return null
+                String(bytes, 0, total, Charsets.UTF_8)
+            }
+        } catch (e: Exception) {
+            Log.d(TAG, "HTTP GET failed for $urlStr", e)
+            null
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    private fun httpDownloadToFile(urlStr: String, dest: File, appVersion: String): Boolean {
+        var conn: HttpURLConnection? = null
+        return try {
+            val url = URL(urlStr)
+            if (url.protocol != "https") return false
+            conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                instanceFollowRedirects = true
+                connectTimeout = 15_000
+                readTimeout = 30_000
+                setRequestProperty("User-Agent", "Hoho-Rejoiner-Android/$appVersion")
+            }
+            if (conn.responseCode !in 200..299) return false
+            var written = 0L
+            conn.inputStream.use { input ->
+                FileOutputStream(dest).use { out ->
+                    val buffer = ByteArray(64 * 1024)
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read <= 0) break
+                        written += read
+                        if (written > MAX_PACKAGE_BYTES) return false
+                        out.write(buffer, 0, read)
+                    }
+                    out.fd.sync()
+                }
+            }
+            written > 0L
+        } catch (e: Exception) {
+            Log.w(TAG, "Download failed for $urlStr", e)
+            false
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    private fun sha256File(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        BufferedInputStream(FileInputStream(file)).use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val read = input.read(buffer)
+                if (read <= 0) break
+                digest.update(buffer, 0, read)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+}

@@ -1,0 +1,535 @@
+#[cfg(not(windows))]
+pub fn is_termux() -> bool {
+    std::env::var("TERMUX_VERSION").is_ok()
+        || std::env::var("PREFIX")
+            .map(|value| value.contains("com.termux"))
+            .unwrap_or(false)
+        || std::path::Path::new("/data/data/com.termux").exists()
+}
+
+use crate::{command, config::TargetConfig};
+use anyhow::{bail, Context, Result};
+use std::time::Duration;
+
+pub fn installed_roblox_packages() -> Vec<String> {
+    let Ok(output) = command::run("pm", &["list", "packages"], Duration::from_secs(12)) else {
+        return Vec::new();
+    };
+    if !output.success() {
+        return Vec::new();
+    }
+    let mut packages: Vec<String> = output
+        .stdout
+        .lines()
+        .filter_map(|line| line.strip_prefix("package:"))
+        .map(str::trim)
+        .filter(|name| name.to_ascii_lowercase().contains("roblox"))
+        .map(str::to_owned)
+        .collect();
+    packages.sort();
+    packages.dedup();
+    packages
+}
+
+pub fn is_package_installed(package: &str) -> Result<bool> {
+    if !valid_package(package) {
+        bail!("Invalid Android package identifier");
+    }
+    let output = command::run("pm", &["path", package], Duration::from_secs(5))
+        .context("Could not execute Android package manager (pm)")?;
+    if output.timed_out {
+        bail!("Android package lookup timed out.");
+    }
+    if !output.success() {
+        let response = format!("{} {}", output.stdout, output.stderr).to_ascii_lowercase();
+        if package_not_found_response(&response, output.status.code()) {
+            return Ok(false);
+        }
+        bail!(
+            "Android package lookup failed (exit status {}).",
+            output.status.code().unwrap_or(-1)
+        );
+    }
+    if output
+        .stdout
+        .lines()
+        .any(|line| line.trim().starts_with("package:"))
+    {
+        Ok(true)
+    } else {
+        bail!("Android package lookup returned no package path.");
+    }
+}
+
+pub fn is_process_running(package: &str) -> Result<bool> {
+    if !valid_package(package) {
+        bail!("Invalid Android package identifier");
+    }
+    Ok(running_packages(&[package.to_owned()])?.contains(package))
+}
+
+pub fn running_packages(packages: &[String]) -> Result<std::collections::HashSet<String>> {
+    let mut running = std::collections::HashSet::new();
+    let mut fallback = Vec::new();
+    for package in packages {
+        if !valid_package(package) {
+            continue;
+        }
+        match command::run("pidof", &[package.as_str()], Duration::from_secs(3)) {
+            Ok(output) if output.success() && !output.stdout.trim().is_empty() => {
+                running.insert(package.clone());
+            }
+            _ => fallback.push(package.clone()),
+        }
+    }
+    if !fallback.is_empty() {
+        let output = command::run("ps", &["-A"], Duration::from_secs(4))
+            .context("Could not execute Android process-list fallback (ps)")?;
+        if output.timed_out {
+            bail!("Android process-list fallback timed out.");
+        }
+        if !output.success() {
+            bail!(
+                "Android process-list fallback failed (exit status {}).",
+                output.status.code().unwrap_or(-1)
+            );
+        }
+        for package in fallback {
+            if crate::process::process_list_contains(&output.stdout, &package) {
+                running.insert(package);
+            }
+        }
+    }
+    let has_unobserved_package = packages
+        .iter()
+        .any(|package| valid_package(package) && !running.contains(package));
+    if has_unobserved_package && cross_process_visibility_restricted() {
+        bail!(
+            "Android cross-process visibility appears restricted (/proc/1/status is unreadable). Roblox absence cannot be verified safely; run rejoiner doctor for details."
+        );
+    }
+    Ok(running)
+}
+
+/// A conservative signal that this app can inspect its own proc entry but not
+/// PID 1. This is a hint of cross-process visibility restrictions, not proof
+/// that every Android process is hidden or visible.
+pub fn cross_process_visibility_restricted() -> bool {
+    process_visibility_is_limited(
+        std::fs::read("/proc/self/status").is_ok(),
+        std::fs::read("/proc/1/status").is_ok(),
+    )
+}
+
+fn process_visibility_is_limited(self_status_readable: bool, init_status_readable: bool) -> bool {
+    self_status_readable && !init_status_readable
+}
+
+fn package_not_found_response(response: &str, exit_code: Option<i32>) -> bool {
+    (response.trim().is_empty() && exit_code == Some(1))
+        || [
+            "package not found",
+            "unknown package",
+            "no packages found",
+            "was not found",
+        ]
+        .iter()
+        .any(|phrase| response.contains(phrase))
+}
+
+pub fn launch_target(target: &TargetConfig) -> Result<()> {
+    if !valid_package(&target.package) {
+        bail!("Invalid Android package identifier");
+    }
+    let link = target_link(target)?;
+    let output = command::run(
+        "am",
+        &[
+            "start",
+            "-a",
+            "android.intent.action.VIEW",
+            "-d",
+            &link,
+            "-p",
+            &target.package,
+        ],
+        Duration::from_secs(15),
+    )
+    .context("Could not execute Android Activity Manager (am)")?;
+    if !output.success()
+        || format!("{}{}", output.stdout, output.stderr)
+            .to_ascii_lowercase()
+            .contains("error:")
+    {
+        // Android may echo the full intent URI, including private-server access codes.
+        // Never copy command output into logs or the status file.
+        bail!(
+            "Android rejected the launch request (exit status {}).",
+            output.status.code().unwrap_or(-1)
+        );
+    }
+    Ok(())
+}
+
+pub(crate) fn target_link(target: &TargetConfig) -> Result<String> {
+    if !target.private_link.is_empty() {
+        return Ok(target.private_link.clone());
+    }
+    if target.place_id.is_empty() {
+        bail!("Target has no Place ID or Roblox link");
+    }
+    let mut values = vec![format!("placeId={}", target.place_id)];
+    if !target.access_code.is_empty() {
+        values.push(format!(
+            "accessCode={}",
+            encode_component(&target.access_code)
+        ));
+    }
+    if !target.job_id.is_empty() {
+        values.push(format!(
+            "gameInstanceId={}",
+            encode_component(&target.job_id)
+        ));
+    }
+    Ok(format!("roblox://experiences/start?{}", values.join("&")))
+}
+fn encode_component(value: &str) -> String {
+    let mut encoded = String::new();
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-_.~".contains(&byte) {
+            encoded.push(byte as char);
+        } else {
+            encoded.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    encoded
+}
+pub(crate) fn valid_package(value: &str) -> bool {
+    let parts: Vec<&str> = value.split('.').collect();
+    parts.len() >= 2
+        && parts.iter().all(|part| {
+            !part.is_empty()
+                && part.as_bytes()[0].is_ascii_alphanumeric()
+                && part
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+        })
+}
+#[cfg_attr(windows, allow(dead_code))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NonRootRequirementReport {
+    pub account_name: String,
+    pub adb_installed: bool,
+    pub assigned_serial: Option<String>,
+    pub ready_adb_serials: Vec<String>,
+    pub proc_restricted: bool,
+}
+
+/// Return actionable step-by-step instructions when a non-root Android phone
+/// does not meet the requirements needed to monitor Roblox automatically.
+/// Returns `None` when all non-root requirements are already satisfied.
+#[cfg_attr(windows, allow(dead_code))]
+pub fn non_root_remediation_steps(report: &NonRootRequirementReport) -> Option<Vec<String>> {
+    match &report.assigned_serial {
+        None => {
+            if !report.proc_restricted {
+                return None;
+            }
+            let mut steps = vec![
+                "Why: Non-root Android restricts Termux from seeing other apps' processes (/proc is hidden), so local monitoring cannot detect Roblox crashes safely.".into(),
+                String::new(),
+                "How to meet the requirements on a non-root phone (No PC, No Root):".into(),
+                "Option 1 · Termux + Wireless Debugging (Android 11-15)".into(),
+            ];
+            if report.adb_installed {
+                steps.push("  1. [Done] ADB (android-tools) is installed in Termux.".into());
+            } else {
+                steps.push(
+                    "  1. Install ADB in Termux:  pkg update && pkg install -y android-tools"
+                        .into(),
+                );
+            }
+            if let Some(ready) = report.ready_adb_serials.first() {
+                steps.push(format!("  2. [Done] Ready ADB device detected: {ready}"));
+                steps.push(format!(
+                    "  3. Assign it to this account:  rejoiner target device \"{}\" {ready}",
+                    report.account_name
+                ));
+                steps.push("  4. Start monitoring again:     rejoiner start".into());
+            } else {
+                steps.push("  2. Enable Developer options: Settings -> About phone -> tap Build number 7 times.".into());
+                steps.push("  3. Connect to Wi-Fi and turn ON: Settings -> Developer options -> Wireless debugging.".into());
+                steps.push("  4. Pair once (open Settings & Termux in Split Screen so the code stays active):".into());
+                steps.push("       Tap 'Pair device with pairing code', then run:  rejoiner adb pair PAIRING_IP:PORT".into());
+                steps.push("  5. Connect using the main 'IP address & Port' on the Wireless debugging screen:".into());
+                steps.push("       rejoiner adb connect IP:PORT".into());
+                steps.push(format!(
+                    "  6. Assign it to this account:  rejoiner target device \"{}\" IP:PORT",
+                    report.account_name
+                ));
+                steps.push("  7. Start monitoring again:     rejoiner start".into());
+            }
+            steps.push(
+                "  Tip: Or run 'rejoiner' -> 4. Wireless Debugging Setup (No-Root Phone).".into(),
+            );
+            steps.push(String::new());
+            steps.push(
+                "Option 2 · Hoho Rejoiner Android APK (No Termux, No Wireless Debugging)".into(),
+            );
+            steps.push("  Install the standalone Android APK, enable Accessibility (on Android 13-15, allow restricted settings in App Info -> 3-dot menu), and tap Start monitoring.".into());
+            steps.push("  Run 'rejoiner guide' anytime for the full walkthrough.".into());
+            Some(steps)
+        }
+        Some(serial) => {
+            if !report.adb_installed {
+                return Some(vec![
+                    format!(
+                        "Why: Account '{}' is configured for Wireless Debugging / ADB ({serial}), but 'adb' is not installed in Termux.",
+                        report.account_name
+                    ),
+                    String::new(),
+                    "How to fix:".into(),
+                    "  1. Install ADB in Termux:  pkg update && pkg install -y android-tools".into(),
+                    format!("  2. Reconnect your phone:   rejoiner adb connect {serial}"),
+                    "     (If your phone rebooted, check the new IP:PORT in Developer options -> Wireless debugging.)".into(),
+                    "  3. Start monitoring again: rejoiner start".into(),
+                ]);
+            }
+            if report.ready_adb_serials.iter().any(|ready| ready == serial) {
+                return None;
+            }
+            let mut steps = vec![
+                format!(
+                    "Why: Wireless Debugging / ADB device '{serial}' for account '{}' is not connected and ready.",
+                    report.account_name
+                ),
+                String::new(),
+                "How to fix:".into(),
+            ];
+            if let Some(ready) = report.ready_adb_serials.first() {
+                steps.push(format!(
+                    "  1. A ready ADB device is already connected: {}",
+                    report.ready_adb_serials.join(", ")
+                ));
+                steps.push(format!(
+                    "  2. Switch this account to it:  rejoiner target device \"{}\" {ready}",
+                    report.account_name
+                ));
+                steps.push("  3. Start monitoring again:     rejoiner start".into());
+            } else {
+                steps.push("  1. Connect to Wi-Fi and turn ON Settings -> Developer options -> Wireless debugging.".into());
+                steps.push("  2. Read the current 'IP address & Port' (Android assigns a new port after each reboot; no need to pair again unless it shows unauthorized).".into());
+                steps.push("  3. Connect:  rejoiner adb connect NEW_IP:PORT".into());
+                steps.push(format!(
+                    "  4. Assign:   rejoiner target device \"{}\" NEW_IP:PORT",
+                    report.account_name
+                ));
+                steps.push("  5. If not paired yet (or unauthorized), tap 'Pair device with pairing code' in Split Screen and run:  rejoiner adb pair PAIRING_IP:PORT".into());
+                steps.push(
+                    "  Tip: Or run 'rejoiner' -> 4. Wireless Debugging Setup (No-Root Phone)."
+                        .into(),
+                );
+            }
+            Some(steps)
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn running_as_root() -> bool {
+    std::fs::read_to_string("/proc/self/status")
+        .ok()
+        .and_then(|s| {
+            s.lines()
+                .find(|line| line.starts_with("Uid:"))
+                .and_then(|line| line.split_whitespace().nth(2))
+                .map(|euid| euid == "0")
+        })
+        .unwrap_or(false)
+}
+
+#[cfg(not(windows))]
+fn run_privileged(shell_cmd: &str, timeout: Duration) -> Result<command::CommandOutput> {
+    let clean_cmd = format!("unset LD_LIBRARY_PATH LD_PRELOAD; {shell_cmd}");
+    if running_as_root() {
+        command::run("sh", &["-c", &clean_cmd], timeout)
+    } else {
+        command::run("su", &["-c", &clean_cmd], timeout)
+    }
+}
+
+#[cfg(not(windows))]
+pub fn local_force_stop(package: &str) -> Result<bool> {
+    if !valid_package(package) {
+        bail!("Invalid Android package identifier");
+    }
+    let output = run_privileged(
+        &format!("/system/bin/am force-stop {package}"),
+        Duration::from_secs(6),
+    );
+    Ok(output.map(|o| o.success()).unwrap_or(false))
+}
+
+#[cfg(not(windows))]
+pub fn probe_local_login_state(package: &str) -> Result<crate::login_state::LoginState> {
+    if !valid_package(package) || !crate::ocr::is_available() {
+        return Ok(crate::login_state::LoginState::Unknown);
+    }
+    let tmp_path =
+        std::env::temp_dir().join(format!("hoho-rejoiner-screen-{}.raw", std::process::id()));
+    let _ = std::fs::remove_file(&tmp_path);
+
+    let physical_display = (|| -> Option<String> {
+        let windows = run_privileged("dumpsys window displays", Duration::from_secs(5)).ok()?;
+        if !windows.success() {
+            return None;
+        }
+        let logical = crate::adb::parse_focused_display_id(&windows.stdout, package)?;
+        let displays = run_privileged("dumpsys display", Duration::from_secs(5)).ok()?;
+        if !displays.success() {
+            return None;
+        }
+        crate::adb::parse_physical_display_id(&displays.stdout, logical)
+    })();
+
+    let cap_cmd = match physical_display {
+        Some(ref phys) => format!("unset LD_LIBRARY_PATH LD_PRELOAD; screencap -d {phys}"),
+        None => "unset LD_LIBRARY_PATH LD_PRELOAD; screencap".to_owned(),
+    };
+    let (prog, args): (&str, Vec<&str>) = if running_as_root() {
+        ("sh", vec!["-c", &cap_cmd])
+    } else {
+        ("su", vec!["-c", &cap_cmd])
+    };
+
+    let captured = command::run_stdout_to_file(
+        prog,
+        &args,
+        Duration::from_secs(8),
+        &tmp_path,
+        32 * 1024 * 1024,
+    )
+    .map(|o| o.success() && o.stdout_bytes > 0)
+    .unwrap_or(false);
+
+    if !captured {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Ok(crate::login_state::LoginState::Unknown);
+    }
+
+    let recognized = crate::ocr::recognize_raw_screencap(&tmp_path);
+    let _ = std::fs::remove_file(&tmp_path);
+    match recognized {
+        Ok(text) => Ok(crate::login_state::classify_ocr(&text)),
+        Err(_) => Ok(crate::login_state::LoginState::Unknown),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn encodes_private_server_values() {
+        let target = TargetConfig {
+            place_id: "123".into(),
+            access_code: "a b&c".into(),
+            ..TargetConfig::default()
+        };
+        assert_eq!(
+            target_link(&target).unwrap(),
+            "roblox://experiences/start?placeId=123&accessCode=a%20b%26c"
+        );
+    }
+    #[test]
+    fn proc_visibility_probe_requires_self_access_and_detects_hidden_init() {
+        assert!(process_visibility_is_limited(true, false));
+        assert!(!process_visibility_is_limited(true, true));
+        assert!(!process_visibility_is_limited(false, false));
+    }
+
+    #[test]
+    fn non_root_remediation_explains_wireless_debugging_when_proc_is_restricted() {
+        let missing_adb = non_root_remediation_steps(&NonRootRequirementReport {
+            account_name: "Main Phone".into(),
+            adb_installed: false,
+            assigned_serial: None,
+            ready_adb_serials: Vec::new(),
+            proc_restricted: true,
+        })
+        .expect("should return instructions");
+        let joined = missing_adb.join("\n");
+        assert!(joined.contains("pkg update && pkg install -y android-tools"));
+        assert!(joined.contains("rejoiner adb pair"));
+        assert!(joined.contains("Option 2 · Hoho Rejoiner Android APK"));
+
+        let already_connected = non_root_remediation_steps(&NonRootRequirementReport {
+            account_name: "Main Phone".into(),
+            adb_installed: true,
+            assigned_serial: None,
+            ready_adb_serials: vec!["127.0.0.1:5555".into()],
+            proc_restricted: true,
+        })
+        .expect("should suggest assigning detected ADB device");
+        assert!(already_connected
+            .join("\n")
+            .contains("rejoiner target device \"Main Phone\" 127.0.0.1:5555"));
+    }
+
+    #[test]
+    fn non_root_remediation_covers_missing_adb_and_disconnected_serial() {
+        let missing_adb = non_root_remediation_steps(&NonRootRequirementReport {
+            account_name: "Main Phone".into(),
+            adb_installed: false,
+            assigned_serial: Some("192.168.1.5:41234".into()),
+            ready_adb_serials: Vec::new(),
+            proc_restricted: true,
+        })
+        .expect("missing adb should produce fix steps");
+        assert!(missing_adb
+            .join("\n")
+            .contains("pkg update && pkg install -y android-tools"));
+
+        let disconnected = non_root_remediation_steps(&NonRootRequirementReport {
+            account_name: "Main Phone".into(),
+            adb_installed: true,
+            assigned_serial: Some("192.168.1.5:41234".into()),
+            ready_adb_serials: Vec::new(),
+            proc_restricted: true,
+        })
+        .expect("disconnected endpoint should produce reconnect steps");
+        assert!(disconnected
+            .join("\n")
+            .contains("rejoiner adb connect NEW_IP:PORT"));
+
+        let satisfied = non_root_remediation_steps(&NonRootRequirementReport {
+            account_name: "Main Phone".into(),
+            adb_installed: true,
+            assigned_serial: Some("127.0.0.1:5555".into()),
+            ready_adb_serials: vec!["127.0.0.1:5555".into()],
+            proc_restricted: true,
+        });
+        assert!(satisfied.is_none());
+    }
+
+    #[test]
+    fn package_not_found_is_distinguished_from_package_manager_errors() {
+        assert!(package_not_found_response(
+            "Error: package not found",
+            Some(1)
+        ));
+        assert!(package_not_found_response("unknown package", Some(1)));
+        assert!(package_not_found_response("", Some(1)));
+        assert!(!package_not_found_response("", Some(2)));
+        assert!(!package_not_found_response("Permission denied", Some(1)));
+        assert!(!package_not_found_response("daemon unavailable", Some(1)));
+    }
+
+    #[test]
+    fn preserves_explicit_share_link() {
+        let target = TargetConfig {
+            private_link: "https://www.roblox.com/share?code=abc".into(),
+            ..TargetConfig::default()
+        };
+        assert_eq!(target_link(&target).unwrap(), target.private_link);
+    }
+}

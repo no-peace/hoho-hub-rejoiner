@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "rules_version": 3,
+  "bad_text": [
+    "disconnected",
+    "disconnected from the game",
+    "disconnected from this experience",
+    "connection lost",
+    "lost connection",
+    "error code: 266",
+    "error code 266",
+    "error code: 268",
+    "error code 268",
+    "error 268",
+    "error code: 272",
+    "error code 272",
+    "error code: 277",
+    "error code 277",
+    "error 277",
+    "error code: 279",
+    "error code 279",
+    "error 279",
+    "error code: 529",
+    "error code 529",
+    "error code: 1026",
+    "error code 1026",
+    "please check your internet",
+    "roblox has stopped",
+    "left the game",
+    "kicked from",
+    "network error",
+    "unable to connect",
+    "failed to connect"
+  ],
+  "click_labels": [
+    "reconnect",
+    "retry",
+    "try again"
+  ]
+}

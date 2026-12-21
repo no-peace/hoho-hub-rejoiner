@@ -1,0 +1,1604 @@
+use crate::{
+    config::{AppConfig, GlobalConfig, TargetConfig},
+    control::ControlServer,
+    device::DeviceBackend,
+    fsutil,
+    paths::AppPaths,
+    ui,
+    webhook::WebhookClient,
+};
+use anyhow::{Context, Result};
+use serde::Serialize;
+use std::{
+    fs,
+    io::{self, IsTerminal, Write},
+    path::Path,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc::{self, Receiver, TryRecvError},
+        Arc,
+    },
+    thread,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+
+#[derive(Clone, Serialize)]
+struct TargetStatus {
+    name: String,
+    package: String,
+    experience: String,
+    enabled: bool,
+    state: String,
+    launches_started: u64,
+    consecutive_failures: u32,
+    last_error: String,
+}
+#[derive(Serialize)]
+struct Snapshot {
+    application: &'static str,
+    version: &'static str,
+    running: bool,
+    pid: u32,
+    updated_unix: u64,
+    started_unix: u64,
+    uptime_seconds: u64,
+    launches_started: u64,
+    targets: Vec<TargetStatus>,
+}
+struct Runtime {
+    target: TargetConfig,
+    backend: Arc<dyn DeviceBackend>,
+    state: TargetStatus,
+    session_probe: Option<Receiver<Result<crate::login_state::LoginState, String>>>,
+    last_session_probe: Option<Instant>,
+    session_probe_started_at: Option<Instant>,
+    session_probe_invalidated: bool,
+    last_session_observation: Option<crate::login_state::LoginState>,
+    last_session_observation_at: Option<Instant>,
+    session_disconnect_checks: u32,
+    session_recovery_until: Option<Instant>,
+    session_kick_count: u32,
+    last_kick_at: Option<Instant>,
+    session_kick_pending: bool,
+    session_kick_latched: bool,
+    terminal_failure_pending: bool,
+    terminal_failure_reason: String,
+    terminal_stopped: bool,
+    missed_checks: u32,
+    loading_until: Option<Instant>,
+    cooldown_until: Option<Instant>,
+    running_since: Option<Instant>,
+    pending_launch_accepted: bool,
+    pending_launch_was_cold: bool,
+    launch_on_start: bool,
+}
+
+pub fn run(
+    config: AppConfig,
+    paths: &AppPaths,
+    initial_target: Option<TargetConfig>,
+    backends: Vec<Box<dyn DeviceBackend>>,
+) -> Result<()> {
+    if backends.len() != config.targets.len() {
+        anyhow::bail!("The monitor needs exactly one device backend for each configured account.");
+    }
+    paths.ensure_directories()?;
+    let mut webhook = WebhookClient::new(config.global.webhook_url.clone(), Duration::from_secs(4));
+    let running = Arc::new(AtomicBool::new(true));
+    let _control_server = {
+        #[cfg(any(unix, windows))]
+        {
+            Some(ControlServer::start(paths, Arc::clone(&running))?)
+        }
+        #[cfg(not(any(unix, windows)))]
+        {
+            None::<ControlServer>
+        }
+    };
+    let signal_flag = Arc::clone(&running);
+    let monitor_thread = thread::current();
+    ctrlc::set_handler(move || {
+        signal_flag.store(false, Ordering::SeqCst);
+        monitor_thread.unpark();
+    })
+    .context("Could not install Ctrl+C handler")?;
+    // The control server acquires the single-instance lock before monitoring.
+    // A selected launch is queued for the monitor loop instead of performing
+    // device I/O here, so a temporary startup disconnect cannot abort monitoring.
+    let mut targets: Vec<Runtime> = config
+        .targets
+        .into_iter()
+        .zip(backends)
+        .map(|(target, backend)| {
+            let enabled = target.enabled;
+            let launch_on_start = initial_target
+                .as_ref()
+                .is_some_and(|initial| initial.name == target.name);
+            Runtime {
+                backend: Arc::from(backend),
+                state: TargetStatus {
+                    name: target.name.clone(),
+                    package: target.package.clone(),
+                    experience: "not checked".into(),
+                    enabled,
+                    state: if !enabled { "disabled" } else { "starting" }.into(),
+                    launches_started: 0,
+                    consecutive_failures: 0,
+                    last_error: String::new(),
+                },
+                target,
+                missed_checks: 0,
+                session_probe: None,
+                last_session_probe: None,
+                session_probe_started_at: None,
+                session_probe_invalidated: false,
+                last_session_observation: None,
+                last_session_observation_at: None,
+                session_disconnect_checks: 0,
+                session_recovery_until: None,
+                session_kick_count: 0,
+                last_kick_at: None,
+                session_kick_pending: false,
+                session_kick_latched: false,
+                terminal_failure_pending: false,
+                terminal_failure_reason: String::new(),
+                terminal_stopped: false,
+                loading_until: None,
+                cooldown_until: None,
+                running_since: None,
+                pending_launch_accepted: false,
+                pending_launch_was_cold: false,
+                launch_on_start,
+            }
+        })
+        .collect();
+
+    for runtime in &mut targets {
+        if !runtime.target.enabled {
+            continue;
+        }
+        match runtime
+            .backend
+            .is_package_installed(&runtime.target.package)
+        {
+            Ok(true) => {}
+            Ok(false) => {
+                runtime.state.state = "unavailable".into();
+                runtime.state.last_error =
+                    "Configured Roblox package is not installed on this device".into();
+                ui::warning(&format!(
+                    "{} · {}",
+                    runtime.state.name, runtime.state.last_error
+                ));
+            }
+            Err(error) => {
+                let detail = record_device_error(runtime, &config.global, &error);
+                ui::warning(&format!("{} · {detail}", runtime.state.name));
+                let _ = webhook.notify(
+                    "Device temporarily unavailable",
+                    &format!("{}\n{detail}", runtime.state.name),
+                    &format!("device-unavailable:{}", runtime.state.name),
+                );
+                let _ = append_event(paths, &format!("{}: {detail}", runtime.state.name));
+            }
+        }
+    }
+
+    ui::header("Hoho Rejoiner · Monitor", env!("CARGO_PKG_VERSION"));
+    println!(
+        "  Mode       Foreground · {}",
+        targets
+            .first()
+            .map(|runtime| runtime.backend.name())
+            .unwrap_or("no device")
+    );
+    println!(
+        "  Targets    {}",
+        targets.iter().filter(|item| item.target.enabled).count()
+    );
+    println!("  Stop       {}", stop_hint());
+    let ocr_enabled = crate::ocr::is_available();
+    let detection_summary = if ocr_enabled {
+        "Process checks + periodic Roblox error-screen checks (local OCR)"
+    } else {
+        "Process checks (install 'pkg install tesseract' for disconnect-screen OCR)"
+    };
+    println!("  Detection  {detection_summary}");
+    println!();
+    let enabled_count = targets.iter().filter(|item| item.target.enabled).count();
+    let start_webhook_body = if ocr_enabled {
+        format!(
+            "Monitoring {enabled_count} configured Roblox target(s) with process checks and periodic visual session inspection."
+        )
+    } else {
+        format!(
+            "Monitoring {enabled_count} configured Roblox target(s) with process checks for crash recovery."
+        )
+    };
+    let _ = webhook.notify("Monitor started", &start_webhook_body, "monitor-started");
+    let _ = append_event(
+        paths,
+        &format!("Monitor started; enabled targets: {enabled_count}"),
+    );
+
+    let started_at = Instant::now();
+    let started_unix = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    let mut last_status = Instant::now();
+    let mut last_snapshot = Instant::now();
+    let mut last_dashboard = String::new();
+    while running.load(Ordering::SeqCst) {
+        let now = Instant::now();
+        for runtime in &mut targets {
+            if !runtime.target.enabled || runtime.state.state == "unavailable" {
+                continue;
+            }
+            if runtime.terminal_stopped {
+                continue;
+            }
+            if runtime.state.state == "device unavailable"
+                && runtime
+                    .cooldown_until
+                    .is_some_and(|deadline| now < deadline)
+            {
+                continue;
+            }
+            if let Some(receiver) = runtime.session_probe.take() {
+                match receiver.try_recv() {
+                    Ok(Ok(observation)) => {
+                        if !session_probe_result_is_usable(
+                            runtime.session_probe_invalidated,
+                            runtime.session_probe_started_at,
+                            now,
+                        ) {
+                            // An interrupted or late result must not revive an expired observation.
+                            runtime.state.experience = if runtime.session_probe_invalidated {
+                                "unknown (visual probe invalidated by device error)".into()
+                            } else {
+                                "unknown (visual probe timed out)".into()
+                            };
+                            runtime.last_session_observation = None;
+                            runtime.last_session_observation_at = None;
+                            runtime.session_disconnect_checks = 0;
+                        } else {
+                            let (new_kick_observation, kick_latched) =
+                                kick_screen_transition(runtime.session_kick_latched, observation);
+                            runtime.session_kick_latched = kick_latched;
+                            runtime.state.experience = observation.label().to_owned();
+                            if observation == crate::login_state::LoginState::ExperienceActive
+                                && recovery_can_be_confirmed(
+                                    &runtime.state.state,
+                                    runtime.session_recovery_until.is_some(),
+                                )
+                            {
+                                runtime.state.state = "fixed".into();
+                                runtime.state.last_error.clear();
+                                runtime.session_recovery_until = None;
+                            }
+                            runtime.last_session_observation = Some(observation);
+                            runtime.last_session_observation_at = Some(now);
+                            match observation {
+                                crate::login_state::LoginState::ExperienceActive => {
+                                    runtime.session_disconnect_checks = 0;
+                                }
+                                crate::login_state::LoginState::ExperienceDisconnected
+                                | crate::login_state::LoginState::NetworkError => {
+                                    runtime.session_disconnect_checks =
+                                        runtime.session_disconnect_checks.saturating_add(1);
+                                }
+                                crate::login_state::LoginState::ExperienceKicked => {
+                                    runtime.session_disconnect_checks = 0;
+                                    if new_kick_observation {
+                                        runtime.session_kick_count =
+                                            runtime.session_kick_count.saturating_add(1);
+                                        runtime.last_kick_at = Some(now);
+                                        if kick_limit_reached(runtime.session_kick_count) {
+                                            runtime.terminal_failure_pending = true;
+                                            runtime.terminal_failure_reason = format!(
+                                                "Repeated experience kicks detected ({}/{})",
+                                                runtime.session_kick_count, SESSION_KICK_LIMIT
+                                            );
+                                        } else {
+                                            runtime.session_kick_pending = true;
+                                        }
+                                    }
+                                }
+                                crate::login_state::LoginState::ExperienceBanned => {
+                                    runtime.session_disconnect_checks = 0;
+                                    runtime.terminal_failure_pending = true;
+                                    runtime.terminal_failure_reason =
+                                        "An explicit experience ban was detected".into();
+                                }
+                                _ => runtime.session_disconnect_checks = 0,
+                            }
+                        }
+                        runtime.session_probe_started_at = None;
+                        runtime.session_probe_invalidated = false;
+                    }
+                    Ok(Err(_)) => {
+                        runtime.state.experience = if runtime.session_probe_invalidated {
+                            "unknown (visual probe invalidated by device error)".into()
+                        } else if session_probe_timed_out(runtime.session_probe_started_at, now) {
+                            "unknown (visual probe timed out)".into()
+                        } else {
+                            "unknown (visual probe unavailable)".into()
+                        };
+                        runtime.session_probe_started_at = None;
+                        runtime.session_probe_invalidated = false;
+                        runtime.last_session_observation = None;
+                        runtime.last_session_observation_at = None;
+                        runtime.session_disconnect_checks = 0;
+                    }
+                    Err(TryRecvError::Empty) => {
+                        if session_probe_timed_out(runtime.session_probe_started_at, now) {
+                            runtime.state.experience = "unknown (visual probe timed out)".into();
+                            runtime.last_session_observation = None;
+                            runtime.last_session_observation_at = None;
+                            runtime.session_disconnect_checks = 0;
+                        }
+                        // Keep the receiver while the worker is still running. This
+                        // bounds each target to one probe thread, even if ADB hangs.
+                        runtime.session_probe = Some(receiver);
+                    }
+                    Err(TryRecvError::Disconnected) => {
+                        runtime.state.experience =
+                            if session_probe_timed_out(runtime.session_probe_started_at, now) {
+                                "unknown (visual probe timed out)".into()
+                            } else {
+                                "unknown (visual probe stopped)".into()
+                            };
+                        runtime.session_probe_started_at = None;
+                        runtime.session_probe_invalidated = false;
+                        runtime.last_session_observation = None;
+                        runtime.last_session_observation_at = None;
+                        runtime.session_disconnect_checks = 0;
+                    }
+                }
+            }
+            {
+                if kick_window_expired(runtime.last_kick_at, now) {
+                    runtime.session_kick_count = 0;
+                    runtime.last_kick_at = None;
+                }
+
+                if runtime.terminal_failure_pending {
+                    runtime.terminal_failure_pending = false;
+                    runtime.terminal_stopped = true;
+                    let reason = runtime.terminal_failure_reason.clone();
+                    #[cfg(windows)]
+                    let stop_result = match runtime.target.mumu_vm_index {
+                        Some(vm_index) => crate::mumu::stop(vm_index),
+                        None => Err(anyhow::anyhow!(
+                            "This profile has no assigned MuMu VM to stop."
+                        )),
+                    };
+                    #[cfg(not(windows))]
+                    let stop_result: Result<()> = {
+                        let _ = runtime.backend.force_stop(&runtime.target.package);
+                        Ok(())
+                    };
+                    match stop_result {
+                        Ok(()) => {
+                            runtime.state.state = "stopped (experience restriction)".into();
+                            runtime.state.last_error = reason.clone();
+                            let detail = format!(
+                                "{} · VM {} stopped. {}",
+                                runtime.target.name,
+                                runtime
+                                    .target
+                                    .mumu_vm_index
+                                    .map_or_else(|| "unknown".into(), |vm| vm.to_string()),
+                                reason
+                            );
+                            let _ = webhook.notify(
+                                "Roblox experience restriction — MuMu stopped",
+                                &detail,
+                                &format!("terminal-stop:{}", runtime.target.name),
+                            );
+                            let _ = append_event(paths, &detail);
+                        }
+                        Err(error) => {
+                            runtime.state.state = "paused (VM stop failed)".into();
+                            runtime.state.last_error =
+                                format!("{reason}; MuMu shutdown failed: {error:#}");
+                            let detail = format!(
+                                "{} · {}. Automatic recovery is paused to avoid repeated joins.",
+                                runtime.target.name, runtime.state.last_error
+                            );
+                            let _ = webhook.notify(
+                                "Roblox restriction detected — VM shutdown failed",
+                                &detail,
+                                &format!("terminal-stop-failed:{}", runtime.target.name),
+                            );
+                            let _ = append_event(paths, &detail);
+                        }
+                    }
+                    continue;
+                }
+
+                if runtime.session_kick_pending {
+                    runtime.session_kick_pending = false;
+                    runtime.state.consecutive_failures =
+                        runtime.state.consecutive_failures.saturating_add(1);
+                    if let Err(error) = runtime.backend.force_stop(&runtime.target.package) {
+                        let detail = record_device_error(runtime, &config.global, &error);
+                        ui::warning(&format!("{} · {detail}", runtime.target.name));
+                        let _ = webhook.notify(
+                            "Could not reset Roblox after experience kick",
+                            &format!("{}\n{detail}", runtime.target.name),
+                            &format!("kick-force-stop-failed:{}", runtime.target.name),
+                        );
+                        let _ = append_event(paths, &format!("{}: {detail}", runtime.target.name));
+                        continue;
+                    }
+                    match runtime.backend.launch(&runtime.target) {
+                        Ok(()) => {
+                            runtime.session_probe_invalidated |= runtime.session_probe.is_some();
+                            runtime.last_session_observation = None;
+                            runtime.last_session_observation_at = None;
+                            runtime.session_recovery_until = Some(session_recovery_deadline(
+                                now,
+                                &config.global,
+                                runtime.state.consecutive_failures,
+                            ));
+                            runtime.loading_until = Some(
+                                now + Duration::from_secs(config.global.loading_timeout_seconds),
+                            );
+                            runtime.last_session_probe = Some(now);
+                            runtime.state.state = "rejoining".into();
+                            runtime.state.last_error = format!(
+                                "Experience kick detected; rejoin requested ({}/{})",
+                                runtime.session_kick_count, SESSION_KICK_LIMIT
+                            );
+                            let detail = format!(
+                                "{} ({}) was kicked from the experience. Rejoin request accepted; kick count {}/{}.",
+                                runtime.target.name,
+                                runtime.target.package,
+                                runtime.session_kick_count,
+                                SESSION_KICK_LIMIT
+                            );
+                            let _ = webhook.notify(
+                                "Roblox experience kick — rejoin requested",
+                                &detail,
+                                &format!("kick-rejoin:{}", runtime.target.name),
+                            );
+                            let _ = append_event(paths, &detail);
+                        }
+                        Err(error) => {
+                            runtime.session_recovery_until = Some(
+                                now + retry_delay(
+                                    &config.global,
+                                    runtime.state.consecutive_failures,
+                                ),
+                            );
+                            runtime.state.state = "cooldown".into();
+                            runtime.state.last_error =
+                                format!("Kick recovery launch request failed: {error:#}");
+                            let _ = append_event(
+                                paths,
+                                &format!("{}: {}", runtime.target.name, runtime.state.last_error),
+                            );
+                        }
+                    }
+                    // Do not run the process-absence recovery path in the same
+                    // iteration as a kick-triggered launch request.
+                    continue;
+                }
+            }
+            let recovering_from_device_error = runtime.state.state == "device unavailable";
+            let alive = match runtime.backend.is_process_running(&runtime.target.package) {
+                Ok(alive) => {
+                    if recovering_from_device_error {
+                        runtime.state.last_error.clear();
+                        runtime.cooldown_until = None;
+                    }
+                    alive
+                }
+                Err(error) => {
+                    runtime.running_since = None;
+                    let detail = record_device_error(runtime, &config.global, &error);
+                    ui::warning(&format!("{} · {detail}", runtime.target.name));
+                    let _ = webhook.notify(
+                        "Device temporarily unavailable",
+                        &format!("{}\n{detail}", runtime.target.name),
+                        &format!("device-unavailable:{}", runtime.target.name),
+                    );
+                    let _ = append_event(paths, &format!("{}: {detail}", runtime.target.name));
+                    continue;
+                }
+            };
+            if alive {
+                let running_since = *runtime.running_since.get_or_insert(now);
+                if healthy_session_stable(running_since, now)
+                    && (!ocr_enabled
+                        || healthy_session_can_reset_failures(runtime.last_session_observation))
+                {
+                    runtime.state.consecutive_failures = 0;
+                    runtime.state.last_error.clear();
+                }
+                runtime.launch_on_start = false;
+                if runtime.pending_launch_accepted {
+                    let previous_total = runtime.state.launches_started;
+                    runtime.state.launches_started = counted_launch_total(
+                        runtime.state.launches_started,
+                        runtime.pending_launch_was_cold,
+                        true,
+                        true,
+                    );
+                    if runtime.state.launches_started > previous_total {
+                        let detail = format!("{} ({}) was confirmed running after a cold launch request. Confirmed cold starts: {}.",
+                            runtime.target.name, runtime.target.package, runtime.state.launches_started);
+                        let _ = webhook.notify(
+                            "Cold start confirmed",
+                            &detail,
+                            &format!("cold-start:{}", runtime.target.package),
+                        );
+                        let _ = append_event(
+                            paths,
+                            &format!(
+                                "{}: confirmed cold start; counter {}",
+                                runtime.target.name, runtime.state.launches_started
+                            ),
+                        );
+                    }
+                    runtime.pending_launch_accepted = false;
+                    runtime.pending_launch_was_cold = false;
+                }
+                runtime.missed_checks = 0;
+                runtime.loading_until = None;
+                runtime.cooldown_until = None;
+                if runtime.state.experience == "not available (Roblox process absent)" {
+                    runtime.state.experience = if ocr_enabled {
+                        "checking Roblox screen".into()
+                    } else {
+                        "not checked".into()
+                    };
+                }
+                let session_recovery_paused = runtime.state.state.starts_with("paused");
+                {
+                    runtime.state.state = process_alive_state(&runtime.state.state).to_owned();
+                    if !session_recovery_paused
+                        && session_disconnect_confirmed(
+                            runtime.session_disconnect_checks,
+                            config.global.disconnect_confirmations,
+                        )
+                        && runtime
+                            .session_recovery_until
+                            .is_none_or(|deadline| now >= deadline)
+                    {
+                        if runtime.state.consecutive_failures
+                            >= config.global.max_consecutive_failures
+                        {
+                            runtime.state.state = "paused".into();
+                            runtime.state.last_error =
+                                "Session recovery paused after reaching the consecutive failure limit".into();
+                            runtime.session_recovery_until = Some(
+                                now + retry_delay(
+                                    &config.global,
+                                    runtime.state.consecutive_failures,
+                                ),
+                            );
+                        } else {
+                            runtime.state.consecutive_failures =
+                                runtime.state.consecutive_failures.saturating_add(1);
+                            let recovery = runtime
+                                .backend
+                                .force_stop(&runtime.target.package)
+                                .and_then(|_| runtime.backend.launch(&runtime.target));
+                            match recovery {
+                                Ok(()) => {
+                                    runtime.session_probe_invalidated |=
+                                        runtime.session_probe.is_some();
+                                    runtime.last_session_observation = None;
+                                    runtime.last_session_observation_at = None;
+                                    runtime.session_disconnect_checks = 0;
+                                    runtime.session_recovery_until =
+                                        Some(session_recovery_deadline(
+                                            now,
+                                            &config.global,
+                                            runtime.state.consecutive_failures,
+                                        ));
+                                    runtime.loading_until = Some(
+                                        now + Duration::from_secs(
+                                            config.global.loading_timeout_seconds,
+                                        ),
+                                    );
+                                    runtime.last_session_probe = Some(now);
+                                    runtime.state.state = "rejoining".into();
+                                    runtime.state.last_error = "Disconnect detected. Roblox restarted; verifying experience reconnect...".into();
+                                    let detail = format!("{} ({}) was restarted after a confirmed disconnect. Waiting for visual confirmation that the experience is active.", runtime.target.name, runtime.target.package);
+                                    let _ = webhook.notify(
+                                        "Roblox recovery started",
+                                        &detail,
+                                        &format!("session-rejoin:{}", runtime.target.package),
+                                    );
+                                    let _ = append_event(paths, &format!("{}: Roblox restarted after disconnect; awaiting experience verification", runtime.target.name));
+                                }
+                                Err(error) => {
+                                    runtime.session_recovery_until = Some(
+                                        now + retry_delay(
+                                            &config.global,
+                                            runtime.state.consecutive_failures,
+                                        ),
+                                    );
+                                    runtime.state.state = "cooldown".into();
+                                    runtime.state.last_error =
+                                        format!("Session rejoin request failed: {error:#}");
+                                    let _ = append_event(
+                                        paths,
+                                        &format!(
+                                            "{}: session rejoin request failed: {}",
+                                            runtime.target.name, runtime.state.last_error
+                                        ),
+                                    );
+                                }
+                            }
+                        }
+                    }
+                    if !session_recovery_paused {
+                        if runtime
+                            .session_recovery_until
+                            .is_some_and(|deadline| now < deadline)
+                        {
+                            runtime.state.state = "rejoining".into();
+                        } else if runtime.session_recovery_until.is_some() {
+                            runtime.session_recovery_until = None;
+                            if runtime.last_session_observation
+                                != Some(crate::login_state::LoginState::ExperienceActive)
+                            {
+                                runtime.state.state = "recovery unconfirmed".into();
+                                runtime.state.last_error = "Roblox restarted, but an active experience was not visually confirmed before the recovery timeout.".into();
+                            }
+                        }
+                    }
+                    if runtime
+                        .last_session_observation_at
+                        .is_some_and(|observed| session_observation_stale(Some(observed), now))
+                    {
+                        runtime.state.experience = "unknown (visual observation stale)".into();
+                        runtime.last_session_observation = None;
+                        runtime.last_session_observation_at = None;
+                        runtime.session_disconnect_checks = 0;
+                    }
+                    if ocr_enabled
+                        && session_probe_can_start(
+                            runtime.session_probe.is_some(),
+                            runtime.last_session_probe,
+                            now,
+                            Duration::from_secs(
+                                config.global.ocr_probe_interval_seconds.clamp(3, 300),
+                            ),
+                        )
+                    {
+                        let (sender, receiver) = mpsc::channel();
+                        let backend = Arc::clone(&runtime.backend);
+                        let package = runtime.target.package.clone();
+                        match thread::Builder::new()
+                            .name(format!("session-probe-{}", runtime.target.name))
+                            .spawn(move || {
+                                let result = backend
+                                    .login_state(&package)
+                                    .map_err(|error| format!("{error:#}"));
+                                let _ = sender.send(result);
+                            }) {
+                            Ok(_) => {
+                                runtime.session_probe = Some(receiver);
+                                runtime.last_session_probe = Some(now);
+                                runtime.session_probe_started_at = Some(now);
+                            }
+                            Err(error) => {
+                                runtime.state.experience =
+                                    "unknown (could not start visual probe)".into();
+                                runtime.state.last_error =
+                                    format!("Could not start session inspection: {error}");
+                            }
+                        }
+                    }
+                }
+                continue;
+            }
+            runtime.running_since = None;
+            runtime.state.experience = "not available (Roblox process absent)".into();
+            {
+                runtime.last_session_observation = None;
+                runtime.last_session_observation_at = None;
+                runtime.session_disconnect_checks = 0;
+                if !should_preserve_session_recovery_while_absent(runtime.loading_until, now) {
+                    runtime.session_recovery_until = None;
+                }
+                runtime.session_kick_latched = false;
+            }
+            if let Some(deadline) = runtime.loading_until {
+                if now < deadline {
+                    runtime.state.state =
+                        absent_loading_state(runtime.session_recovery_until.is_some()).to_owned();
+                    continue;
+                }
+                runtime.loading_until = None;
+                runtime.pending_launch_accepted = false;
+                runtime.pending_launch_was_cold = false;
+                runtime.state.consecutive_failures =
+                    runtime.state.consecutive_failures.saturating_add(1);
+                runtime.state.last_error =
+                    "Roblox process was not detected before the launch timeout".into();
+                runtime.state.state = "cooldown".into();
+                runtime.cooldown_until =
+                    Some(now + retry_delay(&config.global, runtime.state.consecutive_failures));
+                let detail = format!(
+                    "{} ({}) did not start before the verification timeout.",
+                    runtime.target.name, runtime.target.package
+                );
+                let _ = webhook.notify(
+                    "Launch verification timed out",
+                    &detail,
+                    &format!("stuck:{}", runtime.target.package),
+                );
+                let _ = append_event(
+                    paths,
+                    &format!("{}: launch verification timed out", runtime.target.name),
+                );
+                continue;
+            }
+            if let Some(deadline) = runtime.cooldown_until {
+                if now < deadline {
+                    runtime.state.state = "cooldown".into();
+                    continue;
+                }
+                runtime.cooldown_until = None;
+            }
+            let previous_state = runtime.state.state.clone();
+            runtime.missed_checks = runtime.missed_checks.saturating_add(1);
+            runtime.state.state = "suspect".into();
+            if !absence_threshold_reached(
+                runtime.missed_checks,
+                &config.global.strictness,
+                runtime.launch_on_start,
+            ) {
+                continue;
+            }
+            if runtime.state.consecutive_failures >= config.global.max_consecutive_failures {
+                runtime.state.state = "paused".into();
+                runtime.state.last_error =
+                    "Recovery paused after reaching the consecutive failure limit".into();
+                if previous_state != "paused" {
+                    let detail = format!(
+                        "{} ({}) reached the configured consecutive failure limit and is paused.",
+                        runtime.target.name, runtime.target.package
+                    );
+                    let _ = webhook.notify(
+                        "Recovery paused",
+                        &detail,
+                        &format!("paused:{}", runtime.target.package),
+                    );
+                    let _ = append_event(
+                        paths,
+                        &format!(
+                            "{}: recovery paused after consecutive failures",
+                            runtime.target.name
+                        ),
+                    );
+                }
+                continue;
+            }
+
+            // Re-check immediately before launch. Only a confirmed absent process
+            // can produce a counted cold-start request.
+            let was_running = match runtime.backend.is_process_running(&runtime.target.package) {
+                Ok(was_running) => was_running,
+                Err(error) => {
+                    let detail = record_device_error(runtime, &config.global, &error);
+                    ui::warning(&format!("{} · {detail}", runtime.target.name));
+                    let _ = webhook.notify(
+                        "Device temporarily unavailable",
+                        &format!("{}\n{detail}", runtime.target.name),
+                        &format!("device-unavailable:{}", runtime.target.name),
+                    );
+                    let _ = append_event(paths, &format!("{}: {detail}", runtime.target.name));
+                    continue;
+                }
+            };
+            if was_running {
+                runtime.state.state = "running".into();
+                runtime.missed_checks = 0;
+                continue;
+            }
+            let is_initial_launch = runtime.launch_on_start;
+            runtime.launch_on_start = false;
+            if is_initial_launch {
+                ui::info(&format!(
+                    "Opening saved experience '{}'...",
+                    runtime.target.name
+                ));
+            }
+            runtime.state.state = "launching".into();
+            match runtime.backend.launch(&runtime.target) {
+                Ok(()) => {
+                    runtime.pending_launch_accepted = true;
+                    runtime.pending_launch_was_cold = !was_running;
+                    runtime.missed_checks = 0;
+                    runtime.loading_until = Some(
+                        Instant::now() + Duration::from_secs(config.global.loading_timeout_seconds),
+                    );
+                    runtime.state.last_error.clear();
+                    ui::success(&format!(
+                        "{} · Android accepted cold-launch request",
+                        runtime.target.name
+                    ));
+                    let detail = format!("{} ({})\nAndroid accepted the launch request. A process observation is still required; this does not confirm a server join.", runtime.target.name, runtime.target.package);
+                    let _ = webhook.notify(
+                        "Launch request accepted",
+                        &detail,
+                        &format!("launch:{}", runtime.target.package),
+                    );
+                    let _ = append_event(
+                        paths,
+                        &format!(
+                            "{}: Android accepted a cold-launch request",
+                            runtime.target.name
+                        ),
+                    );
+                }
+                Err(error) => {
+                    runtime.state.consecutive_failures =
+                        runtime.state.consecutive_failures.saturating_add(1);
+                    runtime.missed_checks = 0;
+                    runtime.state.last_error = format!("{error:#}");
+                    runtime.state.state = "cooldown".into();
+                    runtime.cooldown_until = Some(
+                        Instant::now()
+                            + retry_delay(&config.global, runtime.state.consecutive_failures),
+                    );
+                    ui::warning(&format!(
+                        "{} · {}",
+                        runtime.target.name, runtime.state.last_error
+                    ));
+                    let detail = format!(
+                        "{} ({})\n{}",
+                        runtime.target.name, runtime.target.package, runtime.state.last_error
+                    );
+                    let _ = webhook.notify(
+                        "Launch request failed",
+                        &detail,
+                        &format!("launch-failed:{}", runtime.target.package),
+                    );
+                    let _ = append_event(
+                        paths,
+                        &format!(
+                            "{}: launch request failed: {}",
+                            runtime.target.name, runtime.state.last_error
+                        ),
+                    );
+                }
+            }
+        }
+
+        if last_status.elapsed() >= Duration::from_secs(1) {
+            let dashboard = status_text(&targets);
+            let status_changed = dashboard != last_dashboard;
+            if status_changed {
+                render_status(&dashboard, &last_dashboard);
+                last_dashboard = dashboard;
+            }
+            if should_write_snapshot(last_snapshot, Instant::now(), status_changed) {
+                write_snapshot(
+                    &paths.data_dir.join("status.json"),
+                    &targets,
+                    true,
+                    started_unix,
+                    started_at.elapsed().as_secs(),
+                )?;
+                last_snapshot = Instant::now();
+            }
+            last_status = Instant::now();
+        }
+        let interval = if targets.iter().any(|item| item.state.state == "suspect") {
+            config.global.suspect_poll_seconds
+        } else {
+            config.global.healthy_poll_seconds
+        };
+        thread::park_timeout(Duration::from_secs_f64(interval.clamp(0.2, 3600.0)));
+    }
+    write_snapshot(
+        &paths.data_dir.join("status.json"),
+        &targets,
+        false,
+        started_unix,
+        started_at.elapsed().as_secs(),
+    )?;
+    println!();
+    let total_launches: u64 = targets.iter().map(|item| item.state.launches_started).sum();
+    let _ = webhook.notify(
+        "Monitor stopped",
+        &format!("Session ended. Confirmed cold starts: {total_launches}."),
+        "monitor-stopped",
+    );
+    let _ = append_event(
+        paths,
+        &format!("Monitor stopped; confirmed cold starts: {total_launches}"),
+    );
+    ui::success("Monitoring stopped.");
+    Ok(())
+}
+
+fn append_event(paths: &AppPaths, message: &str) -> Result<()> {
+    let path = paths.log_dir.join("rejoiner.log");
+    if fs::metadata(&path)
+        .map(|metadata| metadata.len() > 1_048_576)
+        .unwrap_or(false)
+    {
+        let backup = paths.log_dir.join("rejoiner.log.1");
+        if backup.exists() {
+            fs::remove_file(&backup)?;
+        }
+        fs::rename(&path, &backup)?;
+    }
+    let timestamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    let mut file = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)?;
+    writeln!(file, "[{timestamp}] {message}")?;
+    file.flush()?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+    }
+    Ok(())
+}
+
+fn required_absence_checks(strictness: &str) -> u32 {
+    match strictness {
+        "fast" => 1,
+        "aggressive" => 2,
+        "conservative" => 4,
+        _ => 3,
+    }
+}
+
+fn absence_threshold_reached(missed_checks: u32, strictness: &str, launch_on_start: bool) -> bool {
+    launch_on_start || missed_checks >= required_absence_checks(strictness)
+}
+fn retry_delay(config: &GlobalConfig, failures: u32) -> Duration {
+    let exponent = failures.saturating_sub(1).min(12) as i32;
+    let scaled = config.recovery_cooldown_seconds as f64 * config.backoff_multiplier.powi(exponent);
+    Duration::from_secs(
+        scaled
+            .min(config.max_backoff_seconds as f64)
+            .max(1.0)
+            .round() as u64,
+    )
+}
+
+fn session_recovery_deadline(now: Instant, config: &GlobalConfig, failures: u32) -> Instant {
+    let loading_grace = Duration::from_secs(config.loading_timeout_seconds);
+    now + loading_grace.saturating_add(retry_delay(config, failures))
+}
+
+const MIN_HEALTHY_SESSION: Duration = Duration::from_secs(25);
+
+fn healthy_session_stable(running_since: Instant, now: Instant) -> bool {
+    now.saturating_duration_since(running_since) >= MIN_HEALTHY_SESSION
+}
+
+const STATUS_SNAPSHOT_INTERVAL: Duration = Duration::from_secs(5);
+
+#[cfg(test)]
+const SESSION_PROBE_INTERVAL: Duration = Duration::from_secs(12);
+const SESSION_PROBE_TIMEOUT: Duration = Duration::from_secs(45);
+const SESSION_OBSERVATION_MAX_AGE: Duration = Duration::from_secs(45);
+const SESSION_KICK_LIMIT: u32 = 3;
+const SESSION_KICK_RESET_WINDOW: Duration = Duration::from_secs(600);
+
+fn session_probe_timed_out(started: Option<Instant>, now: Instant) -> bool {
+    started.is_some_and(|started| now.saturating_duration_since(started) >= SESSION_PROBE_TIMEOUT)
+}
+
+fn session_probe_result_is_usable(
+    invalidated: bool,
+    started: Option<Instant>,
+    now: Instant,
+) -> bool {
+    !invalidated && !session_probe_timed_out(started, now)
+}
+
+fn session_observation_stale(observed: Option<Instant>, now: Instant) -> bool {
+    observed.is_some_and(|observed| {
+        now.saturating_duration_since(observed) >= SESSION_OBSERVATION_MAX_AGE
+    })
+}
+
+fn session_disconnect_confirmed(checks: u32, required: u32) -> bool {
+    checks >= required.max(1)
+}
+
+fn kick_screen_transition(
+    was_latched: bool,
+    observation: crate::login_state::LoginState,
+) -> (bool, bool) {
+    match observation {
+        crate::login_state::LoginState::ExperienceKicked => (!was_latched, true),
+        crate::login_state::LoginState::Unknown => (false, was_latched),
+        _ => (false, false),
+    }
+}
+
+fn kick_limit_reached(count: u32) -> bool {
+    count >= SESSION_KICK_LIMIT
+}
+
+fn kick_window_expired(last: Option<Instant>, now: Instant) -> bool {
+    last.is_some_and(|last| now.saturating_duration_since(last) >= SESSION_KICK_RESET_WINDOW)
+}
+
+fn session_probe_due(last_probe: Option<Instant>, now: Instant, interval: Duration) -> bool {
+    last_probe.is_none_or(|last| now.saturating_duration_since(last) >= interval)
+}
+
+fn session_probe_can_start(
+    in_flight: bool,
+    last_probe: Option<Instant>,
+    now: Instant,
+    interval: Duration,
+) -> bool {
+    !in_flight && session_probe_due(last_probe, now, interval)
+}
+
+fn should_write_snapshot(last_written: Instant, now: Instant, status_changed: bool) -> bool {
+    status_changed || now.saturating_duration_since(last_written) >= STATUS_SNAPSHOT_INTERVAL
+}
+
+fn record_device_error(
+    runtime: &mut Runtime,
+    config: &GlobalConfig,
+    error: &anyhow::Error,
+) -> String {
+    runtime.state.consecutive_failures = runtime.state.consecutive_failures.saturating_add(1);
+    runtime.missed_checks = 0;
+    let detail = format!("Device connection unavailable: {error:#}");
+    runtime.state.last_error = detail.clone();
+    runtime.state.state = "device unavailable".into();
+    {
+        runtime.session_probe_invalidated |= runtime.session_probe.is_some();
+        runtime.state.experience = "unknown (device unavailable)".into();
+        runtime.last_session_observation = None;
+        runtime.last_session_observation_at = None;
+        runtime.session_disconnect_checks = 0;
+    }
+    runtime.cooldown_until =
+        Some(Instant::now() + retry_delay(config, runtime.state.consecutive_failures));
+    detail
+}
+
+fn counted_launch_total(
+    current: u64,
+    was_closed_before_request: bool,
+    request_accepted: bool,
+    process_confirmed: bool,
+) -> u64 {
+    if was_closed_before_request && request_accepted && process_confirmed {
+        current.saturating_add(1)
+    } else {
+        current
+    }
+}
+
+fn stop_hint() -> &'static str {
+    #[cfg(target_os = "android")]
+    {
+        "Ctrl+C to stop · or run rejoiner stop from another Termux session"
+    }
+    #[cfg(windows)]
+    {
+        "Ctrl+C to stop · or run rejoiner stop from another terminal"
+    }
+    #[cfg(all(unix, not(target_os = "android")))]
+    {
+        "Ctrl+C to stop · or run rejoiner stop from another terminal"
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        "Ctrl+C to stop"
+    }
+}
+
+fn healthy_session_can_reset_failures(observation: Option<crate::login_state::LoginState>) -> bool {
+    observation == Some(crate::login_state::LoginState::ExperienceActive)
+}
+
+fn recovery_can_be_confirmed(state: &str, has_recovery_deadline: bool) -> bool {
+    has_recovery_deadline || matches!(state, "rejoining" | "recovery unconfirmed")
+}
+
+fn should_preserve_session_recovery_while_absent(
+    loading_until: Option<Instant>,
+    now: Instant,
+) -> bool {
+    loading_until.is_some_and(|deadline| now < deadline)
+}
+
+fn absent_loading_state(has_session_recovery: bool) -> &'static str {
+    if has_session_recovery {
+        "rejoining"
+    } else {
+        "launching"
+    }
+}
+
+fn process_alive_state(current: &str) -> &'static str {
+    if current.starts_with("paused") {
+        if current == "paused (VM stop failed)" {
+            "paused (VM stop failed)"
+        } else {
+            "paused"
+        }
+    } else if current == "fixed" {
+        "fixed"
+    } else if current == "recovery unconfirmed" {
+        "recovery unconfirmed"
+    } else {
+        "running"
+    }
+}
+
+fn needs_attention(state: &str) -> bool {
+    matches!(
+        state,
+        "recovery unconfirmed"
+            | "cooldown"
+            | "unavailable"
+            | "device unavailable"
+            | "paused"
+            | "paused (VM stop failed)"
+            | "stopped (experience restriction)"
+    )
+}
+
+fn status_text(targets: &[Runtime]) -> String {
+    let total = targets
+        .iter()
+        .filter(|runtime| runtime.target.enabled)
+        .count();
+    let fixed = targets
+        .iter()
+        .filter(|runtime| runtime.state.state == "fixed")
+        .count();
+    let recovering = targets
+        .iter()
+        .filter(|runtime| runtime.state.state == "rejoining")
+        .count();
+    let failed = targets
+        .iter()
+        .filter(|runtime| needs_attention(&runtime.state.state))
+        .count();
+    let mut lines = vec![format!(
+        "HOHO REJOINER v{}  |  BULK MONITOR",
+        env!("CARGO_PKG_VERSION")
+    )];
+    lines.push(format!(
+        "Accounts: {total}   Fixed: {fixed}   Recovering: {recovering}   Needs attention: {failed}"
+    ));
+    lines.push(String::new());
+    lines.push(format!(
+        "{:<20} {:<14} {:>8}  {}",
+        "ACCOUNT", "STATUS", "LAUNCHES", "EXPERIENCE"
+    ));
+    lines.push("--------------------------------------------------------------------------".into());
+    for runtime in targets.iter().filter(|runtime| runtime.target.enabled) {
+        let state = &runtime.state;
+        let display_state = match state.state.as_str() {
+            "fixed" => "FIXED",
+            "recovery unconfirmed" => "NOT FIXED",
+            "rejoining" => "RECOVERING",
+            "cooldown" => "RETRY WAIT",
+            "unavailable" => "OFFLINE",
+            other => other,
+        };
+        let experience = if state.state == "fixed" {
+            "Active experience"
+        } else if state.state == "rejoining" {
+            "Verifying reconnect"
+        } else if state.state == "recovery unconfirmed" {
+            "Reconnect unconfirmed"
+        } else if !state.experience.is_empty() {
+            state.experience.as_str()
+        } else {
+            "Waiting for status"
+        };
+        lines.push(format!(
+            "{:<20.20} {:<14.14} {:>8}  {}",
+            state.name, display_state, state.launches_started, experience
+        ));
+        if !state.last_error.is_empty() && state.state != "rejoining" && state.state != "fixed" {
+            lines.push(format!(
+                "  ! {}",
+                state.last_error.chars().take(110).collect::<String>()
+            ));
+        }
+    }
+    lines.push(String::new());
+    lines.push("Ctrl+C: stop monitor   |   rejoiner stop: stop from another terminal".into());
+    lines.join("\n")
+}
+fn render_status(dashboard: &str, previous: &str) {
+    let mut stdout = io::stdout();
+    if stdout.is_terminal() {
+        // Clear and redraw at the same cursor position in interactive terminals.
+        let _ = write!(stdout, "\x1b[2J\x1b[H{dashboard}\x1b[J");
+    } else {
+        // IDE output panes and redirected logs cannot redraw. Emit only changed rows
+        // instead of appending the entire dashboard on every state transition.
+        let old: Vec<&str> = previous.lines().collect();
+        for (index, line) in dashboard.lines().enumerate() {
+            if old.get(index).copied() != Some(line) {
+                let _ = writeln!(stdout, "{line}");
+            }
+        }
+    }
+    let _ = stdout.flush();
+}
+fn write_snapshot(
+    path: &Path,
+    targets: &[Runtime],
+    running: bool,
+    started_unix: u64,
+    uptime_seconds: u64,
+) -> Result<()> {
+    let total = targets.iter().map(|item| item.state.launches_started).sum();
+    let snapshot = Snapshot {
+        application: "Hoho Rejoiner",
+        version: env!("CARGO_PKG_VERSION"),
+        running,
+        pid: std::process::id(),
+        updated_unix: SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs(),
+        started_unix,
+        uptime_seconds,
+        launches_started: total,
+        targets: targets.iter().map(|item| item.state.clone()).collect(),
+    };
+    let temp = path.with_extension(format!("{}.tmp", std::process::id()));
+    fs::write(&temp, serde_json::to_vec_pretty(&snapshot)?)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&temp, fs::Permissions::from_mode(0o600))?;
+    }
+    fsutil::atomic_replace(&temp, path)
+        .with_context(|| format!("Could not update status snapshot {}", path.display()))?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #[cfg(windows)]
+    use super::{
+        absent_loading_state, healthy_session_can_reset_failures, kick_screen_transition,
+        process_alive_state, recovery_can_be_confirmed, session_probe_due,
+        should_preserve_session_recovery_while_absent, SESSION_PROBE_INTERVAL,
+        SESSION_PROBE_TIMEOUT,
+    };
+    use super::{
+        counted_launch_total, healthy_session_stable, needs_attention, required_absence_checks,
+        retry_delay, should_write_snapshot, MIN_HEALTHY_SESSION,
+    };
+    use crate::config::GlobalConfig;
+    use std::time::{Duration, Instant};
+
+    #[cfg(windows)]
+    #[test]
+    fn only_positive_active_experience_evidence_resets_failure_history() {
+        use crate::login_state::LoginState::{ExperienceActive, Loading, Unknown};
+
+        assert!(healthy_session_can_reset_failures(Some(ExperienceActive)));
+        assert!(!healthy_session_can_reset_failures(Some(Loading)));
+        assert!(!healthy_session_can_reset_failures(Some(Unknown)));
+        assert!(!healthy_session_can_reset_failures(None));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn session_recovery_survives_brief_process_absence_during_restart() {
+        let now = Instant::now();
+        assert!(should_preserve_session_recovery_while_absent(
+            Some(now + Duration::from_secs(30)),
+            now
+        ));
+        assert!(!should_preserve_session_recovery_while_absent(
+            Some(now),
+            now
+        ));
+        assert!(!should_preserve_session_recovery_while_absent(None, now));
+        assert_eq!(absent_loading_state(true), "rejoining");
+        assert_eq!(absent_loading_state(false), "launching");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn active_experience_can_confirm_recovery_after_the_timeout_was_reported() {
+        assert!(recovery_can_be_confirmed("rejoining", false));
+        assert!(recovery_can_be_confirmed("recovery unconfirmed", false));
+        assert!(recovery_can_be_confirmed("cooldown", true));
+        assert!(!recovery_can_be_confirmed("running", false));
+        assert!(!recovery_can_be_confirmed("fixed", false));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn alive_process_preserves_terminal_recovery_states() {
+        assert_eq!(
+            process_alive_state("recovery unconfirmed"),
+            "recovery unconfirmed"
+        );
+        assert_eq!(process_alive_state("fixed"), "fixed");
+        assert_eq!(process_alive_state("paused"), "paused");
+        assert_eq!(
+            process_alive_state("paused (VM stop failed)"),
+            "paused (VM stop failed)"
+        );
+        assert_eq!(process_alive_state("rejoining"), "running");
+    }
+
+    #[test]
+    fn bulk_attention_count_covers_unavailable_and_paused_profiles() {
+        for state in [
+            "recovery unconfirmed",
+            "cooldown",
+            "unavailable",
+            "device unavailable",
+            "paused",
+            "paused (VM stop failed)",
+            "stopped (experience restriction)",
+        ] {
+            assert!(needs_attention(state), "{state} should need attention");
+        }
+        assert!(!needs_attention("running"));
+        assert!(!needs_attention("fixed"));
+        assert!(!needs_attention("rejoining"));
+    }
+
+    #[test]
+    fn accepted_cold_launch_increments_counter() {
+        assert_eq!(counted_launch_total(4, true, true, true), 5);
+    }
+    #[test]
+    fn already_running_target_does_not_increment_counter() {
+        assert_eq!(counted_launch_total(4, false, true, true), 4);
+    }
+    #[test]
+    fn rejected_launch_does_not_increment_counter() {
+        assert_eq!(counted_launch_total(4, true, false, true), 4);
+    }
+    #[test]
+    fn accepted_intent_without_observed_process_does_not_increment_counter() {
+        assert_eq!(counted_launch_total(4, true, true, false), 4);
+    }
+    #[test]
+    fn strictness_controls_absence_hysteresis() {
+        assert_eq!(required_absence_checks("fast"), 1);
+        assert_eq!(required_absence_checks("aggressive"), 2);
+        assert_eq!(required_absence_checks("balanced"), 3);
+        assert_eq!(required_absence_checks("conservative"), 4);
+    }
+
+    #[test]
+    fn queued_initial_launch_bypasses_absence_hysteresis() {
+        assert!(super::absence_threshold_reached(0, "conservative", true));
+    }
+
+    #[test]
+    fn normal_recovery_still_obeys_absence_hysteresis() {
+        assert!(!super::absence_threshold_reached(2, "balanced", false));
+        assert!(super::absence_threshold_reached(3, "balanced", false));
+    }
+    #[test]
+    fn retry_delay_uses_exponential_backoff_and_respects_cap() {
+        let config = GlobalConfig {
+            recovery_cooldown_seconds: 10,
+            backoff_multiplier: 2.0,
+            max_backoff_seconds: 25,
+            ..GlobalConfig::default()
+        };
+        assert_eq!(retry_delay(&config, 1), Duration::from_secs(10));
+        assert_eq!(retry_delay(&config, 2), Duration::from_secs(20));
+        assert_eq!(retry_delay(&config, 3), Duration::from_secs(25));
+    }
+
+    #[test]
+    fn failure_counter_resets_only_after_twenty_five_continuous_healthy_seconds() {
+        let running_since = Instant::now();
+        assert!(!healthy_session_stable(
+            running_since,
+            running_since + MIN_HEALTHY_SESSION - Duration::from_secs(1)
+        ));
+        assert!(healthy_session_stable(
+            running_since,
+            running_since + MIN_HEALTHY_SESSION
+        ));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_single_disconnect_observation_does_not_trigger_recovery() {
+        assert!(!super::session_disconnect_confirmed(0, 2));
+        assert!(!super::session_disconnect_confirmed(1, 2));
+        assert!(super::session_disconnect_confirmed(2, 2));
+        assert!(super::session_disconnect_confirmed(1, 1));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn one_or_two_kicks_do_not_stop_the_vm_but_the_third_does() {
+        assert!(!super::kick_limit_reached(0));
+        assert!(!super::kick_limit_reached(1));
+        assert!(!super::kick_limit_reached(2));
+        assert!(super::kick_limit_reached(3));
+        assert!(super::kick_limit_reached(4));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn persistent_kick_screen_is_not_counted_again_after_unknown_observations() {
+        use crate::login_state::LoginState::{ExperienceKicked, Loading, Unknown};
+
+        assert_eq!(
+            kick_screen_transition(false, ExperienceKicked),
+            (true, true)
+        );
+        assert_eq!(kick_screen_transition(true, Unknown), (false, true));
+        assert_eq!(
+            kick_screen_transition(true, ExperienceKicked),
+            (false, true)
+        );
+        assert_eq!(kick_screen_transition(true, Loading), (false, false));
+        assert_eq!(
+            kick_screen_transition(false, ExperienceKicked),
+            (true, true)
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn kick_counter_window_expires_after_ten_minutes() {
+        let now = Instant::now();
+        assert!(!super::kick_window_expired(
+            Some(now),
+            now + Duration::from_secs(599)
+        ));
+        assert!(super::kick_window_expired(
+            Some(now),
+            now + Duration::from_secs(600)
+        ));
+        assert!(!super::kick_window_expired(
+            None,
+            now + Duration::from_secs(900)
+        ));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn accepted_session_rejoin_waits_for_loading_grace_then_exponential_backoff() {
+        let config = GlobalConfig {
+            loading_timeout_seconds: 90,
+            recovery_cooldown_seconds: 12,
+            backoff_multiplier: 2.0,
+            max_backoff_seconds: 25,
+            ..GlobalConfig::default()
+        };
+        let now = Instant::now();
+        assert_eq!(
+            super::session_recovery_deadline(now, &config, 1) - now,
+            Duration::from_secs(102)
+        );
+        assert_eq!(
+            super::session_recovery_deadline(now, &config, 2) - now,
+            Duration::from_secs(114)
+        );
+        assert_eq!(
+            super::session_recovery_deadline(now, &config, 3) - now,
+            Duration::from_secs(115)
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn device_error_invalidates_an_in_flight_session_probe_result() {
+        let now = Instant::now();
+        assert!(!super::session_probe_result_is_usable(true, Some(now), now));
+        assert!(!super::session_probe_result_is_usable(
+            false,
+            Some(now),
+            now + SESSION_PROBE_TIMEOUT
+        ));
+        assert!(super::session_probe_result_is_usable(
+            false,
+            Some(now),
+            now + Duration::from_secs(1)
+        ));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn stalled_session_probe_times_out_and_old_observations_expire() {
+        let now = Instant::now();
+        assert!(!super::session_probe_timed_out(
+            Some(now),
+            now + Duration::from_secs(44)
+        ));
+        assert!(super::session_probe_timed_out(
+            Some(now),
+            now + Duration::from_secs(45)
+        ));
+        assert!(!super::session_observation_stale(None, now));
+        assert!(!super::session_observation_stale(
+            Some(now),
+            now + Duration::from_secs(44)
+        ));
+        assert!(super::session_observation_stale(
+            Some(now),
+            now + Duration::from_secs(45)
+        ));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn visual_session_probe_runs_immediately_then_at_a_slow_interval() {
+        let now = Instant::now();
+        assert!(session_probe_due(None, now, SESSION_PROBE_INTERVAL));
+        assert!(!session_probe_due(
+            Some(now),
+            now + SESSION_PROBE_INTERVAL - Duration::from_secs(1),
+            SESSION_PROBE_INTERVAL,
+        ));
+        assert!(session_probe_due(
+            Some(now),
+            now + SESSION_PROBE_INTERVAL,
+            SESSION_PROBE_INTERVAL,
+        ));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn timed_out_probe_worker_blocks_replacement_until_it_finishes() {
+        let now = Instant::now();
+        assert!(!super::session_probe_can_start(
+            true,
+            Some(now),
+            now + SESSION_PROBE_TIMEOUT * 4,
+            SESSION_PROBE_INTERVAL,
+        ));
+        assert!(super::session_probe_can_start(
+            false,
+            Some(now),
+            now + SESSION_PROBE_INTERVAL,
+            SESSION_PROBE_INTERVAL,
+        ));
+    }
+
+    #[test]
+    fn status_snapshot_is_written_on_change_or_five_second_heartbeat() {
+        let last_written = Instant::now();
+        assert!(!should_write_snapshot(
+            last_written,
+            last_written + Duration::from_secs(4),
+            false
+        ));
+        assert!(should_write_snapshot(
+            last_written,
+            last_written + Duration::from_secs(5),
+            false
+        ));
+        assert!(should_write_snapshot(
+            last_written,
+            last_written + Duration::from_secs(1),
+            true
+        ));
+    }
+}

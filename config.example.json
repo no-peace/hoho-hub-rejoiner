@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "global": {
+    "strictness": "balanced",
+    "healthy_poll_seconds": 1.5,
+    "suspect_poll_seconds": 0.6,
+    "loading_timeout_seconds": 90,
+    "recovery_cooldown_seconds": 12,
+    "max_backoff_seconds": 3600,
+    "max_consecutive_failures": 5,
+    "backoff_multiplier": 1.6,
+    "webhook_url": ""
+  },
+  "targets": [
+    {
+      "name": "Roblox Main",
+      "package": "com.roblox.client",
+      "enabled": true,
+      "place_id": "1234567890",
+      "access_code": "",
+      "job_id": "",
+      "private_link": ""
+    }
+  ]
+}

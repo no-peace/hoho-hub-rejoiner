@@ -1,0 +1,229 @@
+package com.hohohub.rejoiner
+
+import android.content.Context
+import java.net.URI
+
+data class RejoinConfig(
+    val packageName: String = "com.roblox.client",
+    val placeId: String = "",
+    val privateLink: String = "",
+    val webhookUrl: String = "",
+    val useRoot: Boolean = false,
+    val enabled: Boolean = false,
+    val autoUpdate: Boolean = true,
+    val ocrIntervalSeconds: Int = 12,
+    val absenceCheckSeconds: Int = 6,
+    val rejoinCooldownSeconds: Int = 10,
+    val confirmChecks: Int = 2,
+)
+
+data class DetectionRules(
+    val rulesVersion: Int,
+    val badText: List<String>,
+    val clickLabels: List<String>,
+)
+
+object ConfigStore {
+    private const val PREFS = "hoho_rejoiner"
+    private const val RULES_SEP = "\n"
+    private val packagePattern = Regex("^[A-Za-z][A-Za-z0-9_]*(?:\\.[A-Za-z][A-Za-z0-9_]*)+$")
+    private val placePattern = Regex("^[0-9]{1,20}$")
+
+    val DEFAULT_BAD_TEXT = listOf(
+        "disconnected",
+        "disconnected from the game",
+        "disconnected from this experience",
+        "connection lost",
+        "lost connection",
+        "error code: 266",
+        "error code 266",
+        "error code: 268",
+        "error code 268",
+        "error 268",
+        "error code: 272",
+        "error code 272",
+        "error code: 277",
+        "error code 277",
+        "error 277",
+        "error code: 279",
+        "error code 279",
+        "error 279",
+        "error code: 529",
+        "error code 529",
+        "error code: 1026",
+        "error code 1026",
+        "please check your internet",
+        "roblox has stopped",
+        "left the game",
+        "kicked from",
+        "network error",
+        "unable to connect",
+        "failed to connect"
+    )
+
+    val DEFAULT_CLICK_LABELS = listOf(
+        "reconnect",
+        "retry",
+        "try again"
+    )
+
+    fun load(ctx: Context): RejoinConfig {
+        val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        return RejoinConfig(
+            packageName = p.getString("package", "com.roblox.client") ?: "com.roblox.client",
+            placeId = p.getString("place_id", "") ?: "",
+            privateLink = p.getString("private_link", "") ?: "",
+            webhookUrl = p.getString("webhook", "") ?: "",
+            useRoot = p.getBoolean("use_root", false),
+            enabled = p.getBoolean("enabled", false),
+            autoUpdate = p.getBoolean("auto_update", true),
+            ocrIntervalSeconds = p.getInt("ocr_interval_s", 12).coerceIn(3, 120),
+            absenceCheckSeconds = p.getInt("absence_check_s", 6).coerceIn(2, 60),
+            rejoinCooldownSeconds = p.getInt("rejoin_cooldown_s", 10).coerceIn(3, 120),
+            confirmChecks = p.getInt("confirm_checks", 2).coerceIn(1, 3),
+        )
+    }
+
+    fun save(ctx: Context, cfg: RejoinConfig) {
+        validate(cfg)
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString("package", cfg.packageName.trim())
+            .putString("place_id", cfg.placeId.trim())
+            .putString("private_link", cfg.privateLink.trim())
+            .putString("webhook", cfg.webhookUrl.trim())
+            .putBoolean("use_root", cfg.useRoot)
+            .putBoolean("enabled", cfg.enabled)
+            .putBoolean("auto_update", cfg.autoUpdate)
+            .putInt("ocr_interval_s", cfg.ocrIntervalSeconds)
+            .putInt("absence_check_s", cfg.absenceCheckSeconds)
+            .putInt("rejoin_cooldown_s", cfg.rejoinCooldownSeconds)
+            .putInt("confirm_checks", cfg.confirmChecks)
+            .apply()
+    }
+
+    fun setAutoUpdate(ctx: Context, enabled: Boolean) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putBoolean("auto_update", enabled)
+            .apply()
+    }
+
+    fun loadRules(ctx: Context): DetectionRules {
+        val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val version = p.getInt("rules_version", 3)
+        val rawBad = p.getString("rules_bad_text", null)
+        val rawClick = p.getString("rules_click_labels", null)
+        val bad = rawBad?.split(RULES_SEP)?.map { it.trim() }?.filter { it.isNotEmpty() }
+            ?.takeIf { it.isNotEmpty() } ?: DEFAULT_BAD_TEXT
+        val click = rawClick?.split(RULES_SEP)?.map { it.trim() }?.filter { it.isNotEmpty() }
+            ?.takeIf { it.isNotEmpty() } ?: DEFAULT_CLICK_LABELS
+        return DetectionRules(version, bad, click)
+    }
+
+    fun saveRules(ctx: Context, rules: DetectionRules) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putInt("rules_version", rules.rulesVersion)
+            .putString("rules_bad_text", rules.badText.joinToString(RULES_SEP))
+            .putString("rules_click_labels", rules.clickLabels.joinToString(RULES_SEP))
+            .apply()
+    }
+
+    fun lastUpdateCheckMs(ctx: Context): Long =
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getLong("last_update_check_ms", 0L)
+
+    fun recordUpdateCheckMs(ctx: Context, nowMs: Long = System.currentTimeMillis()) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putLong("last_update_check_ms", nowMs)
+            .apply()
+    }
+
+    fun validate(cfg: RejoinConfig) {
+        require(cfg.packageName.trim().length <= 255 && packagePattern.matches(cfg.packageName.trim())) {
+            "Enter a valid Android package name, for example com.roblox.client."
+        }
+        require(cfg.placeId.isBlank() || placePattern.matches(cfg.placeId.trim())) {
+            "Place ID must contain only numbers."
+        }
+        require(cfg.privateLink.isNotBlank() || cfg.placeId.isNotBlank()) {
+            "Enter a Place ID or a Roblox share/private-server link."
+        }
+        require(cfg.privateLink.isBlank() || cfg.placeId.isBlank()) {
+            "Use either a Place ID or a Roblox link, not both."
+        }
+        if (cfg.privateLink.isNotBlank()) {
+            val uri = try { URI(cfg.privateLink.trim()) } catch (_: Exception) {
+                throw IllegalArgumentException("The Roblox link is not a valid URL.")
+            }
+            val host = uri.host?.lowercase().orEmpty()
+            val validHttps = uri.scheme.equals("https", true) &&
+                (host == "roblox.com" || host.endsWith(".roblox.com")) &&
+                uri.path.isNotBlank() && uri.userInfo == null &&
+                (uri.port == -1 || uri.port == 443) && uri.fragment == null
+            val validRoblox = uri.scheme.equals("roblox", true) &&
+                uri.host == "experiences" && uri.path == "/start" &&
+                uri.query?.split("&")?.any { it.matches(Regex("placeId=[0-9]{1,20}")) } == true
+            require(validHttps || validRoblox) {
+                "Use an HTTPS Roblox link or a roblox:// link."
+            }
+        }
+        if (cfg.webhookUrl.isNotBlank()) {
+            val uri = try { URI(cfg.webhookUrl.trim()) } catch (_: Exception) {
+                throw IllegalArgumentException("The Discord webhook URL is invalid.")
+            }
+            val host = uri.host?.lowercase().orEmpty()
+            require(uri.scheme.equals("https", true) &&
+                (host == "discord.com" || host == "discordapp.com") &&
+                uri.path.matches(Regex("^/api/webhooks/[0-9]+/[A-Za-z0-9._-]+/?$")) &&
+                uri.userInfo == null && (uri.port == -1 || uri.port == 443) &&
+                uri.query == null && uri.fragment == null) {
+                "Webhook must be a Discord HTTPS webhook URL."
+            }
+        }
+        require(cfg.ocrIntervalSeconds in 3..120) {
+            "Screen scan interval must be between 3 and 120 seconds."
+        }
+        require(cfg.absenceCheckSeconds in 2..60) {
+            "Crash check interval must be between 2 and 60 seconds."
+        }
+        require(cfg.rejoinCooldownSeconds in 3..120) {
+            "Rejoin cooldown must be between 3 and 120 seconds."
+        }
+        require(cfg.confirmChecks in 1..3) {
+            "Confirmation checks must be 1, 2, or 3."
+        }
+    }
+
+    /**
+     * Extracts a public Place ID from a standard Roblox game URL such as
+     * https://www.roblox.com/games/2753915549/Blox-Fruits (when it is not a
+     * private-server link), so Roblox joins the experience directly instead
+     * of stopping on the game details page.
+     */
+    private fun extractPublicGamePlaceId(rawUrl: String): String? {
+        val uri = try { URI(rawUrl.trim()) } catch (_: Exception) { return null }
+        if (!uri.scheme.equals("https", true)) return null
+        val host = uri.host?.lowercase().orEmpty()
+        if (host != "roblox.com" && !host.endsWith(".roblox.com")) return null
+        val query = uri.rawQuery.orEmpty()
+        if (query.contains("privateServerLinkCode=", ignoreCase = true) ||
+            query.contains("linkCode=", ignoreCase = true) ||
+            query.contains("code=", ignoreCase = true)
+        ) {
+            return null
+        }
+        val match = Regex("^/games/([0-9]{1,20})(?:/.*)?$").matchEntire(uri.path.orEmpty())
+        return match?.groupValues?.getOrNull(1)
+    }
+
+    fun buildDeeplink(cfg: RejoinConfig): String {
+        validate(cfg)
+        if (cfg.privateLink.isNotBlank()) {
+            val trimmed = cfg.privateLink.trim()
+            val publicPlaceId = extractPublicGamePlaceId(trimmed)
+            if (publicPlaceId != null) {
+                return "roblox://experiences/start?placeId=$publicPlaceId"
+            }
+            return trimmed
+        }
+        return "roblox://experiences/start?placeId=${cfg.placeId.trim()}"
+    }
+}
