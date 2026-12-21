@@ -11,6 +11,8 @@ data class RejoinConfig(
     val useRoot: Boolean = false,
     val enabled: Boolean = false,
     val autoUpdate: Boolean = true,
+    val showOverlay: Boolean = true,
+    val keepFloatingWindow: Boolean = false,
     val ocrIntervalSeconds: Int = 12,
     val absenceCheckSeconds: Int = 6,
     val rejoinCooldownSeconds: Int = 10,
@@ -77,6 +79,8 @@ object ConfigStore {
             useRoot = p.getBoolean("use_root", false),
             enabled = p.getBoolean("enabled", false),
             autoUpdate = p.getBoolean("auto_update", true),
+            showOverlay = p.getBoolean("show_overlay", true),
+            keepFloatingWindow = p.getBoolean("keep_floating_window", false),
             ocrIntervalSeconds = p.getInt("ocr_interval_s", 12).coerceIn(3, 120),
             absenceCheckSeconds = p.getInt("absence_check_s", 6).coerceIn(2, 60),
             rejoinCooldownSeconds = p.getInt("rejoin_cooldown_s", 10).coerceIn(3, 120),
@@ -94,6 +98,8 @@ object ConfigStore {
             .putBoolean("use_root", cfg.useRoot)
             .putBoolean("enabled", cfg.enabled)
             .putBoolean("auto_update", cfg.autoUpdate)
+            .putBoolean("show_overlay", cfg.showOverlay)
+            .putBoolean("keep_floating_window", cfg.keepFloatingWindow)
             .putInt("ocr_interval_s", cfg.ocrIntervalSeconds)
             .putInt("absence_check_s", cfg.absenceCheckSeconds)
             .putInt("rejoin_cooldown_s", cfg.rejoinCooldownSeconds)
@@ -101,9 +107,36 @@ object ConfigStore {
             .apply()
     }
 
+    fun setEnabled(ctx: Context, enabled: Boolean) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putBoolean("enabled", enabled)
+            .apply()
+    }
+
     fun setAutoUpdate(ctx: Context, enabled: Boolean) {
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putBoolean("auto_update", enabled)
+            .apply()
+    }
+
+    fun loadOverlayPosition(ctx: Context): Pair<Int, Int> {
+        val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        return Pair(p.getInt("overlay_x", 16), p.getInt("overlay_y", 140))
+    }
+
+    fun saveOverlayPosition(ctx: Context, x: Int, y: Int) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putInt("overlay_x", x)
+            .putInt("overlay_y", y)
+            .apply()
+    }
+
+    fun loadOverlayMinimized(ctx: Context): Boolean =
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("overlay_minimized", false)
+
+    fun saveOverlayMinimized(ctx: Context, minimized: Boolean) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putBoolean("overlay_minimized", minimized)
             .apply()
     }
 

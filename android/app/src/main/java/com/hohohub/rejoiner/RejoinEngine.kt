@@ -1,8 +1,11 @@
 package com.hohohub.rejoiner
 
+import android.app.ActivityOptions
 import android.content.Context
 import android.content.Intent
+import android.graphics.Rect
 import android.net.Uri
+import android.os.Build
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -23,10 +26,35 @@ object RejoinEngine {
     }
 
     /**
+     * Computes a compact top-right floating window rectangle for Freeform-capable
+     * Android devices when the user prefers launching Roblox in a floating window.
+     */
+    fun defaultFloatingBounds(ctx: Context): Rect {
+        val dm = ctx.resources.displayMetrics
+        val w = dm.widthPixels.coerceAtLeast(360)
+        val h = dm.heightPixels.coerceAtLeast(640)
+        val margin = (16 * dm.density).toInt()
+        val topOffset = (80 * dm.density).toInt()
+        val boxW = (w * 0.50f).toInt().coerceAtLeast(240)
+        val boxH = (h * 0.38f).toInt().coerceAtLeast(240)
+        val left = (w - boxW - margin).coerceAtLeast(0)
+        val top = topOffset.coerceAtMost((h - boxH).coerceAtLeast(0))
+        return Rect(left, top, left + boxW, top + boxH)
+    }
+
+    /**
      * Safe to call from the main thread: root work is dispatched to IO and
      * Android activity launch is performed on Main.
+     *
+     * When [launchBounds] is provided on Android 7+, passes it via
+     * ActivityOptions.setLaunchBounds() so Freeform/floating-window devices
+     * reopen Roblox inside its floating rectangle without hijacking full screen.
      */
-    suspend fun launchDeeplink(ctx: Context, cfg: RejoinConfig): Boolean {
+    suspend fun launchDeeplink(
+        ctx: Context,
+        cfg: RejoinConfig,
+        launchBounds: Rect? = null,
+    ): Boolean {
         return try {
             ConfigStore.validate(cfg)
             if (cfg.useRoot) {
@@ -35,18 +63,42 @@ object RejoinEngine {
             }
 
             val link = ConfigStore.buildDeeplink(cfg)
+            val effectiveBounds = when {
+                launchBounds != null && !launchBounds.isEmpty -> launchBounds
+                cfg.keepFloatingWindow -> defaultFloatingBounds(ctx)
+                else -> null
+            }
+
             withContext(Dispatchers.Main) {
+                val optionsBundle = if (effectiveBounds != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    try {
+                        ActivityOptions.makeBasic().setLaunchBounds(effectiveBounds).toBundle()
+                    } catch (_: Exception) {
+                        null
+                    }
+                } else {
+                    null
+                }
+
                 val intent = Intent(Intent.ACTION_VIEW, Uri.parse(link)).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     setPackage(cfg.packageName)
                 }
                 try {
-                    ctx.startActivity(intent)
-                } catch (_: Exception) {
-                    val fallback = Intent(Intent.ACTION_VIEW, Uri.parse(link)).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    if (optionsBundle != null) {
+                        ctx.startActivity(intent, optionsBundle)
+                    } else {
+                        ctx.startActivity(intent)
                     }
-                    ctx.startActivity(fallback)
+                } catch (_: Exception) {
+                    try {
+                        ctx.startActivity(intent)
+                    } catch (_: Exception) {
+                        val fallback = Intent(Intent.ACTION_VIEW, Uri.parse(link)).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        ctx.startActivity(fallback)
+                    }
                 }
             }
             markRejoin()

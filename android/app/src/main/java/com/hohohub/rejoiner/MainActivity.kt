@@ -41,22 +41,17 @@ class MainActivity : AppCompatActivity() {
             requestBatteryUnrestricted()
         }
 
+        binding.btnOverlay.setOnClickListener {
+            requestOverlayPermission()
+        }
+
         binding.btnToggleMonitoring.setOnClickListener {
             val current = ConfigStore.load(this)
             if (current.enabled) {
-                val paused = current.copy(enabled = false)
-                try {
-                    ConfigStore.save(this, paused)
-                } catch (_: IllegalArgumentException) {
-                    // Fallback: still allow pausing even if stored config was edited.
-                    getSharedPreferences("hoho_rejoiner", Context.MODE_PRIVATE)
-                        .edit()
-                        .putBoolean("enabled", false)
-                        .apply()
-                }
-                RejoinAccessibilityService.notifyMonitoringChanged(enabled = false)
+                ConfigStore.setEnabled(this, false)
+                RejoinAccessibilityService.notifyMonitoringChanged(enabled = false, reason = "Stopped")
                 refreshStatus()
-                appendLog("Monitoring paused")
+                appendLog("Monitoring stopped")
                 return@setOnClickListener
             }
 
@@ -93,7 +88,13 @@ class MainActivity : AppCompatActivity() {
             }
 
             ConfigStore.save(this, next)
-            RejoinAccessibilityService.notifyMonitoringChanged(enabled = true)
+            // Mark cooldown before waking the service so the monitor loop does not
+            // fire a duplicate relaunch while this initial launch is opening Roblox.
+            RejoinEngine.markRejoin()
+            RejoinAccessibilityService.notifyMonitoringChanged(
+                enabled = true,
+                reason = "Opening Roblox…",
+            )
             refreshStatus(force = next.useRoot)
             appendLog("Monitoring enabled — opening ${next.packageName}")
 
@@ -103,6 +104,11 @@ class MainActivity : AppCompatActivity() {
                 val ok = RejoinEngine.launchDeeplink(this@MainActivity, next)
                 binding.btnToggleMonitoring.isEnabled = true
                 refreshStatus()
+                if (ok) {
+                    RejoinAccessibilityService.notifyHudEvent("Roblox launched")
+                } else {
+                    RejoinAccessibilityService.notifyHudEvent("Launch failed", recovering = true)
+                }
                 appendLog(
                     if (ok) "Launched ${next.packageName} into saved experience"
                     else "Monitoring enabled, but initial launch failed; check target settings"
@@ -145,12 +151,12 @@ class MainActivity : AppCompatActivity() {
             try {
                 ConfigStore.save(this, cfg)
                 if (cfg.enabled) {
-                    RejoinAccessibilityService.instance?.wakeMonitorLoop()
+                    RejoinAccessibilityService.notifyMonitoringChanged(enabled = true)
                 }
                 refreshStatus(force = cfg.useRoot)
                 refreshUpdateSummary()
                 appendLog(
-                    "Saved ${cfg.packageName} (OCR ${cfg.ocrIntervalSeconds}s, crash ${cfg.absenceCheckSeconds}s, cooldown ${cfg.rejoinCooldownSeconds}s, checks ${cfg.confirmChecks})"
+                    "Saved ${cfg.packageName} (OCR ${cfg.ocrIntervalSeconds}s, crash ${cfg.absenceCheckSeconds}s, cooldown ${cfg.rejoinCooldownSeconds}s, checks ${cfg.confirmChecks}, HUD ${if (cfg.showOverlay) "On" else "Off"})"
                 )
                 Toast.makeText(this, "Configuration saved", Toast.LENGTH_SHORT).show()
             } catch (e: IllegalArgumentException) {
@@ -194,15 +200,27 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        RejoinAccessibilityService.noteUiInteraction()
+        RejoinAccessibilityService.onExternalStateChanged = { _, note ->
+            runOnUiThread {
+                refreshStatus()
+                if (!note.isNullOrBlank()) {
+                    appendLog(note)
+                }
+            }
+        }
         refreshStatus()
         refreshUpdateSummary()
         resumePendingUpdateIfPermitted()
     }
 
+    override fun onPause() {
+        RejoinAccessibilityService.onExternalStateChanged = null
+        super.onPause()
+    }
+
     override fun onUserInteraction() {
         super.onUserInteraction()
-        RejoinAccessibilityService.noteUiInteraction()
+        RejoinAccessibilityService.noteUserEditing()
     }
 
     private fun readConfigFromUi(enabled: Boolean): RejoinConfig? {
@@ -226,6 +244,8 @@ class MainActivity : AppCompatActivity() {
             useRoot = binding.checkUseRoot.isChecked,
             enabled = enabled,
             autoUpdate = binding.checkAutoUpdate.isChecked,
+            showOverlay = binding.checkShowOverlay.isChecked,
+            keepFloatingWindow = binding.checkKeepFloating.isChecked,
             ocrIntervalSeconds = ocrS,
             absenceCheckSeconds = absenceS,
             rejoinCooldownSeconds = cooldownS,
@@ -263,6 +283,8 @@ class MainActivity : AppCompatActivity() {
         binding.inputConfirmChecks.setText(cfg.confirmChecks.toString())
         binding.checkUseRoot.isChecked = cfg.useRoot
         binding.checkAutoUpdate.isChecked = cfg.autoUpdate
+        binding.checkShowOverlay.isChecked = cfg.showOverlay
+        binding.checkKeepFloating.isChecked = cfg.keepFloatingWindow
         binding.btnToggleMonitoring.text =
             if (cfg.enabled) "Stop monitoring" else "Start monitoring"
     }
@@ -279,6 +301,7 @@ class MainActivity : AppCompatActivity() {
         val a11yEnabled = isAccessibilityEnabled()
         val serviceConnected = RejoinAccessibilityService.instance != null
         val batteryUnrestricted = isBatteryUnrestricted()
+        val overlayAllowed = isOverlayAllowed()
         val nextStep = when {
             !robloxInstalled ->
                 "Install Roblox (${cfg.packageName}) or update the Android package name below."
@@ -290,6 +313,8 @@ class MainActivity : AppCompatActivity() {
                 "Toggle Hoho Rejoiner off and back on in Accessibility settings so the service connects."
             !batteryUnrestricted ->
                 "Recommended: Tap 'Step 2 · Allow Unrestricted Battery' so Android does not stop monitoring."
+            !overlayAllowed ->
+                "Recommended: Tap 'Step 3 · Allow Display Over Other Apps' for the status HUD & reliable Android 10-15 background relaunches."
             !cfg.enabled ->
                 "Tap 'Start monitoring' above to open Roblox and start watching."
             else ->
@@ -308,6 +333,8 @@ class MainActivity : AppCompatActivity() {
             append(if (serviceConnected) "Connected" else "Not connected")
             append("\nBattery: ")
             append(if (batteryUnrestricted) "Unrestricted" else "Optimized (recommended to allow unrestricted)")
+            append("\nDisplay over other apps: ")
+            append(if (overlayAllowed) "Allowed" else "Not granted (recommended for HUD & relaunch)")
             append("\nSpeed: ")
             append("OCR ${cfg.ocrIntervalSeconds}s · Crash ${cfg.absenceCheckSeconds}s · Cooldown ${cfg.rejoinCooldownSeconds}s · Checks ${cfg.confirmChecks}")
             append("\n\nNext step: ")
@@ -384,6 +411,27 @@ class MainActivity : AppCompatActivity() {
             true
         } catch (_: Exception) {
             false
+        }
+    }
+
+    private fun isOverlayAllowed(): Boolean {
+        return Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(this)
+    }
+
+    private fun requestOverlayPermission() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
+        if (Settings.canDrawOverlays(this)) {
+            Toast.makeText(this, "Display over other apps is already allowed", Toast.LENGTH_SHORT).show()
+            return
+        }
+        try {
+            val intent = Intent(
+                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                Uri.parse("package:$packageName")
+            )
+            startActivity(intent)
+        } catch (_: Exception) {
+            startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION))
         }
     }
 

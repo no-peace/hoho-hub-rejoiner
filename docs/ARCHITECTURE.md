@@ -3,7 +3,7 @@
 Hoho Rejoiner ships two independent applications from one repository:
 
 1. **Rust CLI (`rejoiner`, `v0.1.0`)** — runs on Windows (controlling MuMuPlayer VMs or ADB devices) and on Android/Termux (Root or Non-Root via Wireless Debugging).
-2. **Android APK (`com.hohohub.rejoiner`, `v0.6.0`)** — standalone Android Accessibility app with on-device ML Kit OCR, crash auto-relaunch, and GitHub auto-updates.
+2. **Android APK (`com.hohohub.rejoiner`, `v0.6.1`)** — standalone Android Accessibility app with on-device window-scoped ML Kit OCR, draggable floating status HUD, fast event-driven crash auto-relaunch, floating-window support, and GitHub auto-updates.
 
 The CLI and APK do not share runtime state. Do not run both against the same Roblox package at the same time.
 
@@ -62,11 +62,13 @@ The CLI and APK do not share runtime state. Do not run both against the same Rob
 
 | Class | Responsibility |
 | :--- | :--- |
-| `MainActivity.kt` | Setup UI, readiness banner, Speed & Timing presets/fields, immediate Roblox launch on Start Monitoring, and update UI |
-| `RejoinAccessibilityService.kt` | Foreground AccessibilityService (`specialUse` on API 34+): native tree check, wakeable periodic ML Kit OCR loop, OCR-coordinate Reconnect tapping, and Leave/Crash auto-relaunch |
-| `ScreenOcrHelper.kt` | Low-memory on-device OCR via `AccessibilityService.takeScreenshot()` (downscaled `<= 960px`, immediate buffer/bitmap recycling, idle ML Kit release) with optional root `screencap` fallback |
-| `RejoinEngine.kt` | Deeplink launch (`roblox://experiences/start?placeId=...` or private link), cooldown gating, optional root force-stop, and Discord webhook POST |
-| `ConfigStore.kt` | `SharedPreferences` config, validation, public `/games/<id>` URL normalization, and cached live detection rules |
+| `MainActivity.kt` | Setup UI, readiness banner (Accessibility, Battery, Display Over Other Apps), Speed & Timing presets, Floating HUD/Window options, immediate launch on Start, and update UI |
+| `RejoinAccessibilityService.kt` | Foreground AccessibilityService (`specialUse` on API 34+, active only while monitoring): native tree check, event-driven crash wake-up, floating-window tracking, periodic ML Kit OCR, OCR-coordinate Reconnect tapping, and clean notification/HUD teardown on Stop |
+| `StatusOverlayManager.kt` | Lightweight native-View floating status HUD (`TYPE_APPLICATION_OVERLAY` with `TYPE_ACCESSIBILITY_OVERLAY` fallback): live status dot, last 4 log lines, drag-to-move, Minimize pill, and one-tap Stop |
+| `MonitorActionReceiver.kt` | Non-exported `BroadcastReceiver` handling the foreground notification's **Stop monitoring** action |
+| `ScreenOcrHelper.kt` | Low-memory on-device ML Kit OCR: window-scoped capture (`takeScreenshotOfWindow` on API 34+, bounds-cropped capture on API 30–33) when Roblox is floating, downscaled `<= 960px`, immediate buffer/bitmap recycling, idle ML Kit release, and optional root `screencap` fallback |
+| `RejoinEngine.kt` | Deeplink launch (`roblox://experiences/start?placeId=...` or private link) with optional `ActivityOptions.setLaunchBounds()` for floating windows, cooldown gating, optional root force-stop, and Discord webhook POST |
+| `ConfigStore.kt` | `SharedPreferences` config, validation, public `/games/<id>` URL normalization, HUD position/minimized state, and cached live detection rules |
 | `RootHelper.kt` | Optional off-UI-thread `libsu` force-stop/screencap/silent-install and `RootBeer` indicator check |
 | `GitHubUpdater.kt` & `UpdateInstallReceiver.kt` | Silent `updates/rules.json` sync + SHA-256 verified in-app APK upgrades via `PackageInstaller.Session` |
 

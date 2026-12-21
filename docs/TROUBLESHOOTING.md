@@ -32,9 +32,20 @@ Android blocks Accessibility for sideloaded APKs until unlocked once:
 - Tap **Check & install update now** to pull the latest `updates/rules.json` patterns (no APK reinstall needed).
 - Check your **Speed & Timing** settings — **Fast** scans every `6s` with `1` check; **Balanced** scans every `12s` with `2` checks.
 
+### Roblox does not relaunch after closing on Android 10–15 (APK)
+
+Modern Android and OEM ROMs (MIUI/HyperOS, ColorOS/OxygenOS, One UI, Vivo) block background activity launches unless overlay permission is granted:
+1. Tap **Step 3 · Allow Display Over Other Apps** inside Hoho Rejoiner and enable it.
+2. On Xiaomi/HyperOS, Vivo, or OPPO/Realme phones, also check **Settings → Apps → Hoho Rejoiner → Permissions / Other permissions** and allow **Display pop-up windows while running in the background**.
+3. Confirm your chosen preset (for example **Fast**) was saved by checking the `Speed:` line in the top readiness box.
+
 ### Android stops the APK in the background
 
 Tap **Step 2 · Allow Unrestricted Battery** inside Hoho Rejoiner and lock the app in your OEM's recents/background settings if your phone vendor kills background Accessibility services aggressively.
+
+### Stopping monitoring and clearing the notification / HUD
+
+Tap **Stop monitoring** inside the app, tap **■** on the floating status HUD, or tap **Stop monitoring** on the active notification. Both the foreground notification and floating HUD disappear immediately.
 
 ---
 

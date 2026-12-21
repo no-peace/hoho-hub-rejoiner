@@ -2,6 +2,14 @@
 
 All notable changes to Hoho Rejoiner are documented here.
 
+## Android APK [0.6.1] — 2026-12-21
+
+- **Draggable, minimizable Floating Status HUD (`StatusOverlayManager.kt`):** Lightweight native-View overlay (`TYPE_APPLICATION_OVERLAY` with `TYPE_ACCESSIBILITY_OVERLAY` fallback, ~1–2 MB RAM) displaying live status (`Running`, `Floating`, `Working`, `Waiting`), the last 4 timestamped events, a **Minimize (`—`)** pill toggle, and a one-tap **Stop (`■`)** button.
+- **Clean notification lifecycle (`RejoinAccessibilityService.kt`, `MonitorActionReceiver.kt`):** Starts the foreground notification (with a built-in **Stop monitoring** action) **only** while monitoring is enabled and removes both the notification and HUD immediately on Stop (`stopForeground(STOP_FOREGROUND_REMOVE)`).
+- **Fast crash relaunch & Android 10–15 BAL reliability:** Declared `SYSTEM_ALERT_WINDOW` with a new **Step 3 · Allow Display Over Other Apps** button in `MainActivity`, added event-driven wake-up when Roblox leaves the screen (2–5s Fast crash relaunch vs. ~50–60s in `v0.6.0`), and prevented back-stack reveal of `MainActivity` from pausing automatic crash recovery unless the user actively interacted with the app.
+- **Floating-window Roblox support:** Detects floating/pop-up Roblox windows while the user continues using other apps, switches OCR to **window-scoped capture** (`AccessibilityService.takeScreenshotOfWindow` on Android 14+, bounds-cropped capture on Android 11–13) with screen-coordinate offset mapping for **Reconnect** taps, and preserves floating bounds via `ActivityOptions.setLaunchBounds()` on crash relaunches.
+- **Build hygiene:** Trimmed trailing `\r` in `scripts/build-apk-wsl.sh` output arguments and auto-detected local `.hoho-rejoiner-signing/signing.env`.
+
 ## [0.1.0] — 2026-12-21
 
 Initial public release: **Rust CLI `v0.1.0`** (Windows x64 + Android/Termux ARM64, ARMv7, x86, x86_64) and **Android APK `v0.6.0`**.

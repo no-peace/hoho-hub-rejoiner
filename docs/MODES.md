@@ -2,7 +2,7 @@
 
 | Mode | Runtime | Crash / Exit Recovery | Disconnect-Screen OCR | Root Needed |
 | :--- | :--- | :--- | :--- | :--- |
-| **1. Android APK (`v0.6.0`)** | Standalone Android app (`com.hohohub.rejoiner`) | Yes (absence auto-relaunch) | Yes — bundled ML Kit via `AccessibilityService.takeScreenshot()` (Android 11+) | No (optional force-stop) |
+| **1. Android APK (`v0.6.1`)** | Standalone Android app (`com.hohohub.rejoiner`) | Yes (event-driven wake-up + floating bounds) | Yes — window-scoped bundled ML Kit OCR (Android 11+) | No (optional force-stop) |
 | **2. Windows + MuMuPlayer (`v0.1.0`)** | Rust CLI host controller | Yes (per-VM ADB) | Yes — native Windows OCR (`Windows.Media.Ocr`) + UIAutomator fallback | No |
 | **3. Android Termux — Non-Root (`v0.1.0`)** | Rust CLI + Wireless Debugging (`adb`) | Yes (ADB over localhost/Wi-Fi) | Optional — local `tesseract` (`pkg install -y tesseract`) | No |
 | **4. Android Termux — Rooted (`v0.1.0`)** | Rust CLI local backend (`su`) | Yes (`pidof`/`ps` + `am`) | Optional — local `tesseract` (`pkg install -y tesseract`) | Yes |
@@ -11,9 +11,9 @@ macOS and desktop Linux are not supported device-controller runtimes.
 
 ## 1. Android APK (`com.hohohub.rejoiner`)
 
-- **Immediate start:** Tapping **Start monitoring** validates/saves your current inputs, verifies Accessibility is connected, wakes the service, and immediately launches Roblox into your saved Place ID or URL.
-- **Disconnect detection:** Combines Accessibility tree checks with periodic low-memory on-device ML Kit OCR (screenshots downscaled `<= 960px` and recycled immediately). On non-root devices, it taps the OCR-located **Reconnect** / **Retry** button first and falls back to a full deeplink relaunch.
-- **Crash/exit auto-relaunch:** Relaunches Roblox automatically if it disappears from the screen for the configured number of checks (paused during Android Settings or brief in-app editing).
+- **Immediate start & floating HUD:** Tapping **Start monitoring** validates/saves your settings, attaches the draggable, minimizable on-screen status HUD and active notification (with a built-in **Stop monitoring** action), and immediately launches Roblox into your saved Place ID or URL. Stopping monitoring removes both the notification and HUD immediately.
+- **Floating-window Roblox support & window-scoped OCR:** Combines Accessibility tree checks with periodic low-memory on-device ML Kit OCR (`<= 960px`, recycled immediately). When Roblox runs in a floating/pop-up window while you use other apps, OCR captures **only** Roblox's window (`takeScreenshotOfWindow` on Android 14+, bounds-cropped capture on Android 11–13), offsets **Reconnect** taps into the floating window, and preserves floating bounds via `ActivityOptions.setLaunchBounds()` on crash relaunches.
+- **Fast crash/exit auto-relaunch:** Wakes immediately when Roblox leaves the screen (using `SYSTEM_ALERT_WINDOW` for Android 10–15 background launch reliability) and relaunches automatically while pausing cleanly during Android Settings or brief in-app edits.
 - **Updates:** Syncs `updates/rules.json` silently with no APK reinstall, and checks GitHub Releases for SHA-256 verified in-app updates.
 - Supports one Roblox package per installation. Do not run alongside the Termux CLI on the same package.
 

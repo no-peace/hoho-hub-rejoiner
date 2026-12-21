@@ -19,20 +19,22 @@ Best choice for most Android users. Works on Android 7.0+ (on-device disconnect-
 
 ### Install & First-Time Setup
 
-1. Download **`rejoiner-android-apk-v0.6.0.apk`** from the [Releases page](https://github.com/no-peace/hoho-hub-rejoiner/releases) and install it on your phone.
+1. Download the latest **`rejoiner-android-apk-v*.apk`** (`v0.6.1`) from the [Releases page](https://github.com/no-peace/hoho-hub-rejoiner/releases) and install it on your phone.
 2. Open **Hoho Rejoiner**.
 3. Under **YOUR ROBLOX TARGET**:
    - Keep **Android package** as `com.roblox.client` (or enter your cloned Roblox package name).
    - Enter **either** a numeric **Place ID** (example: `2753915549`) **or** a Roblox game URL / share link / private-server link (not both). Standard public game URLs are automatically converted to direct experience joins.
-4. Under **SPEED & TIMING**:
+4. Under **SPEED & TIMING** and **FLOATING HUD & WINDOW**:
    - Tap a preset (**Fast**, **Balanced**, or **Low RAM**) or edit the 4 labeled number boxes directly.
+   - Keep **Show on-screen status HUD** checked for live status logs, Minimize, and one-tap Stop (optionally check **Prefer launching Roblox in a floating window** on Freeform-capable devices).
    - Leave **Use root to force-stop Roblox** unchecked unless your phone is rooted and you want optional root force-stop.
 5. Tap **Save settings**.
 6. Tap **Step 1 · Enable Accessibility** and turn on **Hoho Rejoiner**.
    - **Android 13–15 "Restricted setting" fix:** If the Hoho Rejoiner toggle is greyed out, open **Settings → Apps → Hoho Rejoiner → 3-dot menu (⋮) in the top right → Allow restricted settings**, authenticate, then return to Accessibility and turn it on.
-7. Return to Hoho Rejoiner and tap **Step 2 · Allow Unrestricted Battery** so Android does not pause monitoring in the background.
-8. Confirm the top readiness card shows `Accessibility: Enabled` and `Monitoring service: Connected`.
-9. Tap **Start monitoring** — the app immediately opens Roblox into your saved experience and watches for disconnects (Error Codes 266, 268, 272, 277, 279, 529, 1026) and crashes automatically.
+7. Tap **Step 2 · Allow Unrestricted Battery** so Android does not pause monitoring in the background.
+8. Tap **Step 3 · Allow Display Over Other Apps** so the draggable status HUD works and Android 10–15 allows reliable background Roblox relaunches.
+9. Confirm the top readiness card shows `Accessibility: Enabled`, `Monitoring service: Connected`, and `Display over other apps: Allowed`.
+10. Tap **Start monitoring** — the app immediately opens Roblox into your saved experience, shows the floating status HUD + active notification (with a built-in **Stop monitoring** action), and watches for disconnects (Error Codes 266, 268, 272, 277, 278, 279, 529, 1026) and crashes automatically. Stopping monitoring clears both the notification and HUD immediately.
 
 ### Updating & Uninstalling the APK
 

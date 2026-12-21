@@ -4,6 +4,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd -- "$SCRIPT_DIR/.." && pwd)"
 OUTPUT_REL="${1:-dist/apk}"
+OUTPUT_REL="${OUTPUT_REL%$'\r'}"
 TOOLS="${ANDROID_APK_TOOLS:-$HOME/Android/apk-tools}"
 
 if [[ "$OUTPUT_REL" = /* ]]; then

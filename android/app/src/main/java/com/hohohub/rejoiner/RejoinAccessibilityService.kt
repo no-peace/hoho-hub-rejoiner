@@ -6,15 +6,18 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.Path
+import android.graphics.Rect
 import android.os.Build
 import android.os.PowerManager
 import android.util.Log
 import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import androidx.core.app.NotificationCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -22,6 +25,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -30,12 +34,23 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
 
 /**
- * Watches configured Roblox packages for disconnect / error screens using two layers:
+ * Watches configured Roblox packages for disconnect / error screens and crashes:
  *  1. Fast, throttled Accessibility tree checks (for native Android dialogs).
- *  2. Low-memory periodic on-device OCR via AccessibilityService.takeScreenshot()
- *     (for in-game Roblox modals rendered inside native SurfaceViews).
+ *  2. Low-memory periodic on-device OCR (window-scoped when Roblox is in a floating
+ *     window so other apps and our status HUD are never scanned).
+ *  3. Event-driven wake-up when Roblox leaves the screen for fast crash relaunch.
+ *  4. Clean foreground notification + draggable floating status HUD shown ONLY
+ *     while monitoring is enabled (immediately removed on Stop).
  */
 class RejoinAccessibilityService : AccessibilityService() {
+
+    private data class TargetWindowInfo(
+        val displayId: Int,
+        val windowId: Int,
+        val bounds: Rect,
+        val isFloating: Boolean,
+        val isFocused: Boolean,
+    )
 
     companion object {
         private const val TAG = "HohoA11y"
@@ -43,7 +58,8 @@ class RejoinAccessibilityService : AccessibilityService() {
         private const val CHANNEL_ID = "rejoiner_monitor"
         private const val EVENT_THROTTLE_MS = 1_500L
         private const val OCR_INTERVAL_IDLE_MS = 15_000L
-        private const val UI_INTERACTION_GRACE_MS = 12_000L
+        private const val FLOATING_TRANSITION_SETTLE_MS = 1_500L
+        private const val USER_EDIT_GRACE_MS = 6_000L
         private val SETUP_PACKAGES = setOf(
             "com.android.settings",
             "com.android.packageinstaller",
@@ -53,17 +69,43 @@ class RejoinAccessibilityService : AccessibilityService() {
         )
 
         @Volatile var instance: RejoinAccessibilityService? = null
-        @Volatile private var lastUiInteractionMs: Long = 0L
+        @Volatile var onExternalStateChanged: ((Boolean, String?) -> Unit)? = null
+        @Volatile private var lastUserEditMs: Long = 0L
 
-        fun noteUiInteraction() {
-            lastUiInteractionMs = System.currentTimeMillis()
+        fun noteUserEditing() {
+            lastUserEditMs = System.currentTimeMillis()
         }
 
-        fun notifyMonitoringChanged(enabled: Boolean) {
+        fun notifyMonitoringChanged(enabled: Boolean, reason: String? = null) {
             if (enabled) {
-                lastUiInteractionMs = 0L
+                lastUserEditMs = 0L
             }
+            val svc = instance ?: return
+            svc.syncMonitorUiState(enabled, reason)
+            svc.wakeMonitorLoop()
+        }
+
+        fun notifyHudEvent(message: String, recovering: Boolean = false) {
+            val svc = instance ?: return
+            val state = if (recovering) {
+                StatusOverlayManager.State.RECOVERING
+            } else {
+                StatusOverlayManager.State.STARTING
+            }
+            svc.reportStatus(state, message)
+        }
+
+        /**
+         * Stops monitoring immediately from the Floating Status HUD or the
+         * foreground notification's Stop button.
+         */
+        fun stopMonitoringFromExternal(context: Context) {
+            val appCtx = context.applicationContext
+            Log.i(TAG, "Monitoring stopped externally (HUD or notification)")
+            ConfigStore.setEnabled(appCtx, false)
+            instance?.syncMonitorUiState(enabled = false, reason = "Stopped")
             instance?.wakeMonitorLoop()
+            onExternalStateChanged?.invoke(false, "Monitoring stopped")
         }
     }
 
@@ -74,12 +116,17 @@ class RejoinAccessibilityService : AccessibilityService() {
     private var lastActionWasTap = false
     private var recoveryInProgress = false
     private var scanInProgress = false
+    private var foregroundActive = false
+    @Volatile private var wasTargetVisible = false
+    @Volatile private var lastFloatingBounds: Rect? = null
     @Volatile private var activePackage: String? = null
     @Volatile private var activeDisplayId: Int = Display.DEFAULT_DISPLAY
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val wakeChannel = Channel<Unit>(Channel.CONFLATED)
     private var ocrLoopJob: Job? = null
+    private var statusOverlay: StatusOverlayManager? = null
+    private var lastReportedSummary: String? = null
 
     fun wakeMonitorLoop() {
         wakeChannel.trySend(Unit)
@@ -94,9 +141,13 @@ class RejoinAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
-        startAsForeground()
+        statusOverlay = StatusOverlayManager(this) {
+            stopMonitoringFromExternal(this)
+        }
+        val cfg = ConfigStore.load(this)
+        syncMonitorUiState(cfg.enabled, if (cfg.enabled) "Monitoring active" else null)
         startPeriodicOcrLoop()
-        Log.i(TAG, "Accessibility service connected (tree + screen OCR active)")
+        Log.i(TAG, "Accessibility service connected (enabled=${cfg.enabled})")
     }
 
     override fun onDestroy() {
@@ -104,6 +155,9 @@ class RejoinAccessibilityService : AccessibilityService() {
         ocrLoopJob?.cancel()
         ocrLoopJob = null
         wakeChannel.close()
+        statusOverlay?.hide()
+        statusOverlay = null
+        stopForegroundNotification()
         ScreenOcrHelper.release()
         serviceScope.cancel()
         super.onDestroy()
@@ -111,9 +165,52 @@ class RejoinAccessibilityService : AccessibilityService() {
 
     override fun onInterrupt() {}
 
+    private fun syncMonitorUiState(enabled: Boolean, reason: String? = null) {
+        serviceScope.launch {
+            if (enabled) {
+                val cfg = ConfigStore.load(this@RejoinAccessibilityService)
+                val initialText = reason ?: "Monitoring started"
+                startOrUpdateForegroundNotification(initialText)
+                if (cfg.showOverlay) {
+                    statusOverlay?.show(initialText)
+                    statusOverlay?.update(StatusOverlayManager.State.STARTING, initialText)
+                } else {
+                    statusOverlay?.hide()
+                }
+            } else {
+                wasTargetVisible = false
+                consecutiveBad = 0
+                consecutiveOcrBad = 0
+                consecutiveAbsent = 0
+                lastActionWasTap = false
+                lastReportedSummary = null
+                ScreenOcrHelper.release()
+                statusOverlay?.hide()
+                stopForegroundNotification()
+            }
+        }
+    }
+
+    private fun reportStatus(state: StatusOverlayManager.State, hudText: String) {
+        val cfg = ConfigStore.load(this)
+        if (!cfg.enabled) return
+        if (cfg.showOverlay) {
+            statusOverlay?.show()
+            statusOverlay?.update(state, hudText)
+        } else {
+            statusOverlay?.hide()
+        }
+        if (hudText != lastReportedSummary) {
+            lastReportedSummary = hudText
+            startOrUpdateForegroundNotification(hudText)
+        }
+    }
+
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
         val pkg = event.packageName?.toString()
+        val type = event.eventType
+
         if (!pkg.isNullOrBlank()) {
             activePackage = pkg
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -133,9 +230,21 @@ class RejoinAccessibilityService : AccessibilityService() {
 
         val cfg = ConfigStore.load(this)
         if (!cfg.enabled) return
+
+        // Fast event-driven wake-up when the foreground window changes away from Roblox
+        // (for example, Roblox closed or crashed to Home or back to Hoho Rejoiner).
+        if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+            !pkg.isNullOrBlank() &&
+            pkg != cfg.packageName &&
+            wasTargetVisible &&
+            !isPausedForSetupOrEdit()
+        ) {
+            wakeMonitorLoop()
+            return
+        }
+
         if (pkg != cfg.packageName) return
 
-        val type = event.eventType
         if (type != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
             type != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
         ) return
@@ -191,6 +300,9 @@ class RejoinAccessibilityService : AccessibilityService() {
                 if (!currentConfig.enabled || currentConfig.packageName != pkg) return@launch
 
                 Log.i(TAG, "Bad UI tree detected on $pkg - attempting recovery")
+                withContext(Dispatchers.Main.immediate) {
+                    reportStatus(StatusOverlayManager.State.RECOVERING, "Dialog found -> tapping btn")
+                }
                 val clicked = !currentConfig.useRoot && clickByLabels(snapshot, rules.clickLabels)
                 if (clicked) {
                     withContext(Dispatchers.Main.immediate) {
@@ -205,7 +317,14 @@ class RejoinAccessibilityService : AccessibilityService() {
 
                 val latestConfig = ConfigStore.load(this@RejoinAccessibilityService)
                 if (!latestConfig.enabled || latestConfig.packageName != pkg) return@launch
-                val launched = RejoinEngine.launchDeeplink(this@RejoinAccessibilityService, latestConfig)
+                withContext(Dispatchers.Main.immediate) {
+                    reportStatus(StatusOverlayManager.State.RECOVERING, "Dialog found -> relaunching")
+                }
+                val launched = RejoinEngine.launchDeeplink(
+                    this@RejoinAccessibilityService,
+                    latestConfig,
+                    launchBounds = lastFloatingBounds,
+                )
                 if (!launched) Log.w(TAG, "Automatic rejoin request failed")
             } catch (e: Exception) {
                 Log.w(TAG, "Accessibility recovery task failed", e)
@@ -222,22 +341,36 @@ class RejoinAccessibilityService : AccessibilityService() {
     }
 
     /**
-     * Low-memory periodic screen OCR monitor. Only scans when monitoring is enabled
-     * and the target Roblox package is visible; frees ML Kit native buffers when idle.
+     * Low-memory periodic screen OCR & crash monitor.
+     * Supports both fullscreen Roblox and floating/pop-up Roblox windows while
+     * the user continues using other apps.
      */
     private fun startPeriodicOcrLoop() {
         ocrLoopJob?.cancel()
         ocrLoopJob = serviceScope.launch {
-            waitOrWake(2_000L)
+            waitOrWake(1_500L)
             while (isActive) {
                 val cfg = ConfigStore.load(this@RejoinAccessibilityService)
                 if (!cfg.enabled) {
+                    wasTargetVisible = false
                     consecutiveOcrBad = 0
                     consecutiveAbsent = 0
                     lastActionWasTap = false
                     ScreenOcrHelper.release()
+                    statusOverlay?.hide()
+                    stopForegroundNotification()
                     waitOrWake(OCR_INTERVAL_IDLE_MS)
                     continue
+                }
+
+                // Keep foreground notification & overlay in sync with live settings.
+                if (!foregroundActive) {
+                    startOrUpdateForegroundNotification("Watching Roblox…")
+                }
+                if (cfg.showOverlay) {
+                    statusOverlay?.show()
+                } else {
+                    statusOverlay?.hide()
                 }
 
                 if (!isScreenInteractive()) {
@@ -253,21 +386,36 @@ class RejoinAccessibilityService : AccessibilityService() {
                 val absenceDelayMs = cfg.absenceCheckSeconds.coerceIn(2, 60) * 1_000L
                 val requiredChecks = cfg.confirmChecks.coerceIn(1, 3)
 
-                val robloxDisplay = findTargetDisplayId(cfg.packageName)
-                if (robloxDisplay == null) {
+                val targetWin = findTargetWindow(cfg.packageName)
+                if (targetWin == null) {
+                    val justDisappeared = wasTargetVisible
+                    wasTargetVisible = false
                     consecutiveOcrBad = 0
                     lastActionWasTap = false
                     ScreenOcrHelper.release()
 
-                    val withinUiGrace =
-                        System.currentTimeMillis() - lastUiInteractionMs < UI_INTERACTION_GRACE_MS
-                    if (withinUiGrace || isSetupPackageFocused()) {
+                    // Do not yank the user away while they are inside Android Settings
+                    // or actively touching Hoho Rejoiner to edit settings.
+                    if (isPausedForSetupOrEdit()) {
                         consecutiveAbsent = 0
+                        reportStatus(StatusOverlayManager.State.WAITING, "Paused while in settings")
                         waitOrWake(absenceDelayMs)
                         continue
                     }
 
+                    // Brief settle pause when Roblox just left the screen so switching
+                    // Roblox into a floating window doesn't trigger a false relaunch.
+                    if (justDisappeared) {
+                        delay(FLOATING_TRANSITION_SETTLE_MS)
+                        val recheckWin = findTargetWindow(cfg.packageName)
+                        if (recheckWin != null) {
+                            wasTargetVisible = true
+                            continue
+                        }
+                    }
+
                     if (recoveryInProgress || !RejoinEngine.canRejoinNow(cfg.rejoinCooldownSeconds)) {
+                        reportStatus(StatusOverlayManager.State.WAITING, "Cooldown active…")
                         waitOrWake(absenceDelayMs)
                         continue
                     }
@@ -278,6 +426,10 @@ class RejoinAccessibilityService : AccessibilityService() {
                         "Target ${cfg.packageName} not visible (absence check $consecutiveAbsent/$requiredChecks)"
                     )
                     if (consecutiveAbsent < requiredChecks) {
+                        reportStatus(
+                            StatusOverlayManager.State.WAITING,
+                            "Roblox closed ($consecutiveAbsent/$requiredChecks)",
+                        )
                         waitOrWake(absenceDelayMs)
                         continue
                     }
@@ -286,17 +438,32 @@ class RejoinAccessibilityService : AccessibilityService() {
                     consecutiveAbsent = 0
                     try {
                         val latestCfg = ConfigStore.load(this@RejoinAccessibilityService)
-                        if (latestCfg.enabled && !isSetupPackageFocused()) {
+                        if (latestCfg.enabled && !isPausedForSetupOrEdit()) {
+                            val boundsToUse = lastFloatingBounds
+                            val modeTag = if (boundsToUse != null || latestCfg.keepFloatingWindow) {
+                                "floating"
+                            } else {
+                                "normal"
+                            }
                             Log.i(
                                 TAG,
-                                "Target ${latestCfg.packageName} absent (check $requiredChecks/$requiredChecks) - relaunching"
+                                "Target ${latestCfg.packageName} absent (check $requiredChecks/$requiredChecks) - relaunching ($modeTag)"
+                            )
+                            reportStatus(
+                                StatusOverlayManager.State.RECOVERING,
+                                "Roblox closed -> relaunching",
                             )
                             val launched = RejoinEngine.launchDeeplink(
                                 this@RejoinAccessibilityService,
                                 latestCfg,
+                                launchBounds = boundsToUse,
                             )
                             if (!launched) {
                                 Log.w(TAG, "Automatic absence relaunch failed")
+                                reportStatus(
+                                    StatusOverlayManager.State.ISSUE,
+                                    "Launch blocked (allow overlay)",
+                                )
                             }
                         }
                     } catch (e: Exception) {
@@ -304,11 +471,18 @@ class RejoinAccessibilityService : AccessibilityService() {
                     } finally {
                         recoveryInProgress = false
                     }
-                    waitOrWake(healthyDelayMs)
+                    waitOrWake((cfg.rejoinCooldownSeconds * 1_000L).coerceAtLeast(6_000L))
                     continue
                 }
 
+                // Target Roblox window is visible (fullscreen OR floating window!).
+                wasTargetVisible = true
                 consecutiveAbsent = 0
+                if (targetWin.isFloating) {
+                    lastFloatingBounds = Rect(targetWin.bounds)
+                } else {
+                    lastFloatingBounds = null
+                }
 
                 if (recoveryInProgress || !RejoinEngine.canRejoinNow(cfg.rejoinCooldownSeconds)) {
                     waitOrWake(suspectDelayMs)
@@ -318,8 +492,11 @@ class RejoinAccessibilityService : AccessibilityService() {
                 val rules = ConfigStore.loadRules(this@RejoinAccessibilityService)
                 val ocr = ScreenOcrHelper.scanScreen(
                     service = this@RejoinAccessibilityService,
-                    displayId = robloxDisplay,
+                    displayId = targetWin.displayId,
                     allowRootFallback = cfg.useRoot,
+                    windowId = targetWin.windowId,
+                    windowBounds = targetWin.bounds,
+                    isFloating = targetWin.isFloating,
                 )
 
                 val matchedRule = ocr?.fullText?.let { text ->
@@ -329,6 +506,11 @@ class RejoinAccessibilityService : AccessibilityService() {
                 if (matchedRule == null) {
                     consecutiveOcrBad = 0
                     lastActionWasTap = false
+                    if (targetWin.isFloating) {
+                        reportStatus(StatusOverlayManager.State.FLOATING, "Roblox floating · OK")
+                    } else {
+                        reportStatus(StatusOverlayManager.State.RUNNING, "Roblox running · OK")
+                    }
                     waitOrWake(healthyDelayMs)
                     continue
                 }
@@ -336,10 +518,14 @@ class RejoinAccessibilityService : AccessibilityService() {
                 consecutiveOcrBad++
                 Log.i(
                     TAG,
-                    "Screen OCR detected '$matchedRule' on display=$robloxDisplay (check $consecutiveOcrBad/$requiredChecks)"
+                    "Screen OCR detected '$matchedRule' on display=${targetWin.displayId} floating=${targetWin.isFloating} (check $consecutiveOcrBad/$requiredChecks)"
                 )
 
                 if (consecutiveOcrBad < requiredChecks) {
+                    reportStatus(
+                        StatusOverlayManager.State.RECOVERING,
+                        "Popup check $consecutiveOcrBad/$requiredChecks…",
+                    )
                     waitOrWake(suspectDelayMs)
                     continue
                 }
@@ -355,11 +541,8 @@ class RejoinAccessibilityService : AccessibilityService() {
                     val latestCfg = ConfigStore.load(this@RejoinAccessibilityService)
                     if (!latestCfg.enabled) continue
 
-                    // On non-root, try tapping the OCR-located Reconnect/Retry button first.
-                    // Prefer exact short button labels (<= 20 chars) so body sentences like
-                    // "please check your internet connection and try again." are never tapped.
-                    // If that didn't clear the popup on the previous cycle, or root mode is on,
-                    // perform a full deeplink relaunch (with root force-stop if enabled).
+                    // On non-root, tap the OCR-located button inside Roblox's window first.
+                    // Prefer exact short button labels (<= 20 chars) so body sentences are never tapped.
                     val buttonBox = if (!latestCfg.useRoot && !lastActionWasTap) {
                         ocr.boxes.firstOrNull { box ->
                             box.text.length <= 20 &&
@@ -375,9 +558,17 @@ class RejoinAccessibilityService : AccessibilityService() {
                     if (buttonBox != null) {
                         Log.i(
                             TAG,
-                            "Tapping OCR button '${buttonBox.text}' at (${buttonBox.centerX.toInt()},${buttonBox.centerY.toInt()}) on display=$robloxDisplay"
+                            "Tapping OCR button '${buttonBox.text}' at (${buttonBox.centerX.toInt()},${buttonBox.centerY.toInt()}) on display=${targetWin.displayId} floating=${targetWin.isFloating}"
                         )
-                        val tapped = dispatchTapAt(buttonBox.centerX, buttonBox.centerY, robloxDisplay)
+                        reportStatus(
+                            StatusOverlayManager.State.RECOVERING,
+                            "Popup -> tapping button",
+                        )
+                        val tapped = dispatchTapAt(
+                            buttonBox.centerX,
+                            buttonBox.centerY,
+                            targetWin.displayId,
+                        )
                         if (tapped) {
                             lastActionWasTap = true
                             RejoinEngine.markRejoin()
@@ -391,10 +582,25 @@ class RejoinAccessibilityService : AccessibilityService() {
                     }
 
                     lastActionWasTap = false
-                    Log.i(TAG, "Screen OCR confirmed '$matchedRule' - launching rejoin for ${latestCfg.packageName}")
-                    val launched = RejoinEngine.launchDeeplink(this@RejoinAccessibilityService, latestCfg)
+                    Log.i(
+                        TAG,
+                        "Screen OCR confirmed '$matchedRule' - launching rejoin for ${latestCfg.packageName}"
+                    )
+                    reportStatus(
+                        StatusOverlayManager.State.RECOVERING,
+                        "Popup -> relaunching game",
+                    )
+                    val launched = RejoinEngine.launchDeeplink(
+                        this@RejoinAccessibilityService,
+                        latestCfg,
+                        launchBounds = lastFloatingBounds,
+                    )
                     if (!launched) {
                         Log.w(TAG, "Automatic OCR rejoin launch failed")
+                        reportStatus(
+                            StatusOverlayManager.State.ISSUE,
+                            "Relaunch blocked (allow overlay)",
+                        )
                     }
                 } catch (e: Exception) {
                     Log.w(TAG, "OCR recovery error", e)
@@ -408,11 +614,16 @@ class RejoinAccessibilityService : AccessibilityService() {
     }
 
     /**
-     * Locates the Android display currently hosting [targetPackage].
-     * Supports multi-display environments (such as MuMu Player 15) as well as standard phones.
+     * Locates the visible application window hosting [targetPackage] across all displays,
+     * including floating / pop-up windows while another app has focus.
+     * Filters out non-application and tiny/zero-size zombie windows.
      */
-    private fun findTargetDisplayId(targetPackage: String): Int? {
+    private fun findTargetWindow(targetPackage: String): TargetWindowInfo? {
+        val dm = resources.displayMetrics
+        val screenW = dm.widthPixels.coerceAtLeast(320)
+        val screenH = dm.heightPixels.coerceAtLeast(480)
         var sawAnyWindow = false
+
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 val perDisplay = windowsOnAllDisplays
@@ -421,26 +632,50 @@ class RejoinAccessibilityService : AccessibilityService() {
                     val winList = perDisplay.valueAt(i) ?: continue
                     for (win in winList) {
                         sawAnyWindow = true
+                        if (win.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
                         val root = try { win.root } catch (_: Exception) { null }
                         val pkg = try { root?.packageName?.toString() } catch (_: Exception) { null }
                         try { root?.recycle() } catch (_: Exception) { }
-                        if (pkg == targetPackage) {
-                            activePackage = targetPackage
-                            activeDisplayId = displayId
-                            return displayId
-                        }
+                        if (pkg != targetPackage) continue
+
+                        val bounds = Rect()
+                        win.getBoundsInScreen(bounds)
+                        if (bounds.width() < 50 || bounds.height() < 50) continue
+
+                        val isFloating = isWindowFloating(bounds, screenW, screenH, displayId)
+                        activePackage = targetPackage
+                        activeDisplayId = displayId
+                        return TargetWindowInfo(
+                            displayId = displayId,
+                            windowId = win.id,
+                            bounds = bounds,
+                            isFloating = isFloating,
+                            isFocused = win.isFocused,
+                        )
                     }
                 }
             } else {
                 for (win in windows) {
                     sawAnyWindow = true
+                    if (win.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
                     val root = try { win.root } catch (_: Exception) { null }
                     val pkg = try { root?.packageName?.toString() } catch (_: Exception) { null }
                     try { root?.recycle() } catch (_: Exception) { }
-                    if (pkg == targetPackage) {
-                        activePackage = targetPackage
-                        return Display.DEFAULT_DISPLAY
-                    }
+                    if (pkg != targetPackage) continue
+
+                    val bounds = Rect()
+                    win.getBoundsInScreen(bounds)
+                    if (bounds.width() < 50 || bounds.height() < 50) continue
+
+                    val isFloating = isWindowFloating(bounds, screenW, screenH, Display.DEFAULT_DISPLAY)
+                    activePackage = targetPackage
+                    return TargetWindowInfo(
+                        displayId = Display.DEFAULT_DISPLAY,
+                        windowId = win.id,
+                        bounds = bounds,
+                        isFloating = isFloating,
+                        isFocused = win.isFocused,
+                    )
                 }
             }
             if (sawAnyWindow) {
@@ -452,35 +687,60 @@ class RejoinAccessibilityService : AccessibilityService() {
         } catch (e: Exception) {
             Log.d(TAG, "Window inspection fallback", e)
         }
-        return if (activePackage == targetPackage) activeDisplayId else null
+        return null
     }
 
-    private fun isSetupPackageFocused(): Boolean {
+    private fun isWindowFloating(bounds: Rect, screenW: Int, screenH: Int, displayId: Int): Boolean {
+        // Multi-display emulators (such as MuMu Display #2/#3) run fullscreen apps on a
+        // secondary display whose dimensions may differ from Display #0; treat windows
+        // starting at (0,0) on secondary displays as fullscreen unless clearly inset.
+        if (displayId != Display.DEFAULT_DISPLAY && bounds.left == 0 && bounds.top == 0) {
+            return false
+        }
+        val maxDim = maxOf(screenW, screenH).toFloat()
+        val minDim = minOf(screenW, screenH).toFloat()
+        val winMax = maxOf(bounds.width(), bounds.height()).toFloat()
+        val winMin = minOf(bounds.width(), bounds.height()).toFloat()
+        return winMax < maxDim * 0.90f || winMin < minDim * 0.90f
+    }
+
+    private fun isPausedForSetupOrEdit(): Boolean {
+        val recentlyEditedOurUi =
+            System.currentTimeMillis() - lastUserEditMs < USER_EDIT_GRACE_MS
+        var sawFocused = false
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 val perDisplay = windowsOnAllDisplays
                 for (i in 0 until perDisplay.size()) {
                     val winList = perDisplay.valueAt(i) ?: continue
                     for (win in winList) {
-                        if (!win.isFocused) continue
+                        if (!win.isFocused || win.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
+                        sawFocused = true
                         val root = try { win.root } catch (_: Exception) { null }
                         val pkg = try { root?.packageName?.toString() } catch (_: Exception) { null }
                         try { root?.recycle() } catch (_: Exception) { }
-                        if (pkg != null && pkg in SETUP_PACKAGES) return true
+                        if (pkg != null && (pkg in SETUP_PACKAGES || (pkg == packageName && recentlyEditedOurUi))) {
+                            return true
+                        }
                     }
                 }
             } else {
                 for (win in windows) {
-                    if (!win.isFocused) continue
+                    if (!win.isFocused || win.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
+                    sawFocused = true
                     val root = try { win.root } catch (_: Exception) { null }
                     val pkg = try { root?.packageName?.toString() } catch (_: Exception) { null }
                     try { root?.recycle() } catch (_: Exception) { }
-                    if (pkg != null && pkg in SETUP_PACKAGES) return true
+                    if (pkg != null && (pkg in SETUP_PACKAGES || (pkg == packageName && recentlyEditedOurUi))) {
+                        return true
+                    }
                 }
             }
         } catch (_: Exception) {
         }
-        return activePackage in SETUP_PACKAGES
+        if (sawFocused) return false
+        val pkg = activePackage
+        return pkg != null && (pkg in SETUP_PACKAGES || (pkg == packageName && recentlyEditedOurUi))
     }
 
     private fun isScreenInteractive(): Boolean {
@@ -633,41 +893,76 @@ class RejoinAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun startAsForeground() {
+    private fun startOrUpdateForegroundNotification(statusLine: String) {
+        if (!ConfigStore.load(this).enabled) {
+            stopForegroundNotification()
+            return
+        }
         try {
+            val nm = getSystemService(NotificationManager::class.java)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                val nm = getSystemService(NotificationManager::class.java)
                 val ch = NotificationChannel(
                     CHANNEL_ID,
                     getString(R.string.notification_channel),
                     NotificationManager.IMPORTANCE_LOW
                 )
-                nm.createNotificationChannel(ch)
+                nm?.createNotificationChannel(ch)
             }
-            val pi = PendingIntent.getActivity(
-                this, 0,
+            val openAppPi = PendingIntent.getActivity(
+                this,
+                0,
                 Intent(this, MainActivity::class.java),
                 PendingIntent.FLAG_IMMUTABLE
             )
+            val stopIntent = Intent(this, MonitorActionReceiver::class.java).apply {
+                action = MonitorActionReceiver.ACTION_STOP_MONITORING
+                setPackage(packageName)
+            }
+            val stopPi = PendingIntent.getBroadcast(
+                this,
+                1,
+                stopIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
             val notif: Notification = NotificationCompat.Builder(this, CHANNEL_ID)
                 .setContentTitle(getString(R.string.notification_title))
-                .setContentText(getString(R.string.notification_text))
+                .setContentText(statusLine)
                 .setSmallIcon(android.R.drawable.ic_media_play)
-                .setContentIntent(pi)
+                .setContentIntent(openAppPi)
+                .addAction(android.R.drawable.ic_media_pause, "Stop monitoring", stopPi)
                 .setOngoing(true)
+                .setOnlyAlertOnce(true)
                 .setPriority(NotificationCompat.PRIORITY_LOW)
                 .build()
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                startForeground(
-                    NOTIF_ID,
-                    notif,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-                )
+
+            if (!foregroundActive) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    startForeground(
+                        NOTIF_ID,
+                        notif,
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                    )
+                } else {
+                    startForeground(NOTIF_ID, notif)
+                }
+                foregroundActive = true
             } else {
-                startForeground(NOTIF_ID, notif)
+                nm?.notify(NOTIF_ID, notif)
             }
         } catch (e: Exception) {
-            Log.w(TAG, "startForeground skipped: $e")
+            Log.w(TAG, "startOrUpdateForegroundNotification skipped: $e")
+        }
+    }
+
+    private fun stopForegroundNotification() {
+        try {
+            if (foregroundActive) {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                foregroundActive = false
+            }
+            getSystemService(NotificationManager::class.java)?.cancel(NOTIF_ID)
+        } catch (e: Exception) {
+            Log.w(TAG, "stopForegroundNotification skipped: $e")
         }
     }
 }

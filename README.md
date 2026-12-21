@@ -28,13 +28,13 @@ Complete step-by-step instructions (install commands, first-time setup, speed pr
 
 ### 1. Android App (APK) — No PC, No Root, No Termux
 
-1. Download and install **`rejoiner-android-apk-v0.6.0.apk`** from [Releases](https://github.com/no-peace/hoho-hub-rejoiner/releases).
+1. Download and install the latest **`rejoiner-android-apk-v*.apk`** from [Releases](https://github.com/no-peace/hoho-hub-rejoiner/releases).
 2. Open **Hoho Rejoiner**, keep Android package `com.roblox.client` (or enter your cloned Roblox package), and enter **either** a numeric **Place ID** (example: `2753915549`) **or** a Roblox game / share / private-server link.
-3. Pick a **Speed & Timing** preset (**Fast**, **Balanced**, or **Low RAM**) and tap **Save settings**.
+3. Pick a **Speed & Timing** preset (**Fast**, **Balanced**, or **Low RAM**), keep **Show on-screen status HUD** checked, and tap **Save settings**.
 4. Tap **Step 1 · Enable Accessibility** and enable **Hoho Rejoiner**.
    - **Android 13–15 note:** If the toggle is greyed out as *"Restricted setting"*, open **Settings → Apps → Hoho Rejoiner → 3-dot menu (⋮) → Allow restricted settings**, then return and enable Accessibility.
-5. Tap **Step 2 · Allow Unrestricted Battery** so Android does not pause monitoring.
-6. Tap **Start monitoring** — the app immediately opens Roblox into your saved experience and watches for disconnects (Error Codes 266, 268, 272, 277, 279, 529, 1026) and crashes automatically.
+5. Tap **Step 2 · Allow Unrestricted Battery** and **Step 3 · Allow Display Over Other Apps** (enables the draggable status HUD and prevents Android 10–15 from blocking background relaunches).
+6. Tap **Start monitoring** — the app immediately opens Roblox into your saved experience, shows the minimizable status HUD + active notification (with one-tap Stop), and automatically supports Roblox in floating/pop-up windows while you use other apps.
 
 Full details: [Android APK Guide](android/README.md)
 
