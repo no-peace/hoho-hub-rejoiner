@@ -1,121 +1,196 @@
-# Installation and upgrades
+# Installation & Setup Guide (All 4 Types)
 
-Hoho Rejoiner ships as two platform-specific builds from one Rust codebase:
+Pick the section below that matches your device. End users install prebuilt binaries or the Android APK — you do **not** need Rust, Cargo, Git, Android Studio, or a compiler.
 
-- **Android / Termux:** runs directly on the Android device, with optional root support.
-- **Windows:** runs on the PC and controls MuMuPlayer instances through MuMu's CLI and ADB.
+| Type | Best For | Jump To |
+| :--- | :--- | :--- |
+| **1. Android App (APK)** | Phone-only users — easiest setup, no PC, no root, no Termux | [1. Android App (APK)](#1-android-app-apk--no-pc-no-root-no-termux) |
+| **2. Windows PC + MuMuPlayer** | Running 1 or more Roblox accounts on Windows | [2. Windows PC + MuMuPlayer](#2-windows-pc--mumuplayer) |
+| **3. Android Phone (Non-Root) — Termux** | Phone-only CLI using Android 11–15 Wireless Debugging | [3. Android Phone (Non-Root) — Termux + Wireless Debugging](#3-android-phone-non-root--termux--wireless-debugging) |
+| **4. Android Phone (Rooted) — Termux** | Rooted phones or rooted emulators using Termux CLI | [4. Android Phone (Rooted) — Termux CLI](#4-android-phone-rooted--termux-cli) |
 
-End users install prebuilt binaries. They do not need Rust, Cargo, Git, Clang, the Android NDK, or a compiler.
+> **Important:** Do **not** run the Android APK monitor and the Termux CLI monitor at the same time on the same Roblox package.
 
-> **Current release status (2026-12-18):** The stable channel is disabled and no matching GitHub Release is published. Both public installers intentionally refuse installation until the maintainer publishes the required assets and enables the manifest. Local source builds are available to maintainers; this is not yet a public stable download.
+---
 
-## Android / Termux
+## 1. Android App (APK) — No PC, No Root, No Termux
 
-Install the official Termux app, then run:
+Best choice for most Android users. Works on Android 7.0+ (on-device disconnect-screen OCR works automatically without root on Android 11+).
 
-```sh
-pkg install curl
-curl -fsSL https://raw.githubusercontent.com/no-peace/hoho-hub-rejoiner/main/install.sh | bash
-```
+### Install & First-Time Setup
 
-The installer detects the Android ABI, reads the flat `updates/stable.env` release manifest, and stops immediately when the maintainer has disabled the stable channel. The Rust self-updater continues to read `updates/stable.json` for compatibility with already-installed builds; a Rust unit test verifies that both manifests contain identical values. When enabled, it downloads the matching binary from the configured stable GitHub Release, verifies SHA-256 and the executable version, then replaces the installed binary. If an installation attempt fails after the previous executable has been moved, the exit handler attempts to restore it. The installer does not build from source or overwrite the account configuration.
+1. Download **`rejoiner-android-apk-v0.6.0.apk`** from the [Releases page](https://github.com/no-peace/hoho-hub-rejoiner/releases) and install it on your phone.
+2. Open **Hoho Rejoiner**.
+3. Under **YOUR ROBLOX TARGET**:
+   - Keep **Android package** as `com.roblox.client` (or enter your cloned Roblox package name).
+   - Enter **either** a numeric **Place ID** (example: `2753915549`) **or** a Roblox game URL / share link / private-server link (not both). Standard public game URLs are automatically converted to direct experience joins.
+4. Under **SPEED & TIMING**:
+   - Tap a preset (**Fast**, **Balanced**, or **Low RAM**) or edit the 4 labeled number boxes directly.
+   - Leave **Use root to force-stop Roblox** unchecked unless your phone is rooted and you want optional root force-stop.
+5. Tap **Save settings**.
+6. Tap **Step 1 · Enable Accessibility** and turn on **Hoho Rejoiner**.
+   - **Android 13–15 "Restricted setting" fix:** If the Hoho Rejoiner toggle is greyed out, open **Settings → Apps → Hoho Rejoiner → 3-dot menu (⋮) in the top right → Allow restricted settings**, authenticate, then return to Accessibility and turn it on.
+7. Return to Hoho Rejoiner and tap **Step 2 · Allow Unrestricted Battery** so Android does not pause monitoring in the background.
+8. Confirm the top readiness card shows `Accessibility: Enabled` and `Monitoring service: Connected`.
+9. Tap **Start monitoring** — the app immediately opens Roblox into your saved experience and watches for disconnects (Error Codes 266, 268, 272, 277, 279, 529, 1026) and crashes automatically.
 
-Supported Android ABIs are published only when matching release assets exist (versioned as `rejoiner-android-<abi>-v<version>`):
+### Updating & Uninstalling the APK
 
-- ARM64: `rejoiner-android-aarch64-v0.1.0`
-- ARMv7: `rejoiner-android-armv7-v0.1.0`
-- x86: `rejoiner-android-i686-v0.1.0`
-- x86_64: `rejoiner-android-x86_64-v0.1.0`
+- **Updates:** Leave **Auto-update from GitHub** checked (default) or tap **Check & install update now**. Live error-screen rules sync silently with no reinstall; full app updates verify SHA-256 and install in-app.
+- **Uninstall:** Uninstall **Hoho Rejoiner** normally from Android Settings → Apps.
 
-Optional in Termux for in-game disconnect-screen OCR (in addition to crash/exit recovery):
+---
 
-```sh
-pkg install -y tesseract
-```
+## 2. Windows PC + MuMuPlayer
 
-If the current stable release does not contain the matching asset, installation stops with an error instead of downloading the wrong architecture.
-
-After installation:
-
-```sh
-rejoiner setup
-rejoiner doctor
-rejoiner start
-```
-
-Root is optional. Non-root mode uses Android's supported launch mechanisms and does not pretend it can force-stop apps when Android denies that permission.
-
-## Windows / MuMuPlayer
-
-Open PowerShell and run:
+Open **PowerShell** and run:
 
 ```powershell
 irm https://raw.githubusercontent.com/no-peace/hoho-hub-rejoiner/main/install-windows.ps1 | iex
 ```
 
-The installer reads `updates/stable.json` first and refuses to install while `enabled` is false. When the channel is enabled, it requires a published GitHub Release matching the manifest tag, verifies the Windows x64 asset against `SHA256SUMS.txt`, checks the executable version, and installs it under:
+*(Alternatively, download **`rejoiner-windows-x86_64-v0.1.0.exe`** directly from the [Releases page](https://github.com/no-peace/hoho-hub-rejoiner/releases).)*
 
-```text
-%LOCALAPPDATA%\\Programs\\HohoRejoiner
+The installer reads `updates/stable.json`, verifies the Windows x64 binary's SHA-256 checksum against `SHA256SUMS.txt`, checks `--version`, installs it under `%LOCALAPPDATA%\Programs\HohoRejoiner`, and adds that folder to your user `PATH`. **Close and reopen PowerShell** after installation so `rejoiner` is recognized.
+
+### First-Time MuMu Setup
+
+1. Install **MuMuPlayer** and create one emulator instance per Roblox account.
+2. Open Roblox manually in each instance and sign into each account through Roblox's normal login screen.
+3. Run `rejoiner` to open the menu (or run `rejoiner setup` directly) and add an account profile for each instance.
+4. Inspect live MuMu instances and assign each account to its VM index:
+   ```powershell
+   rejoiner mumu list
+   rejoiner target mumu "Account 1" 0
+   rejoiner target list
+   ```
+5. Verify readiness and start monitoring:
+   ```powershell
+   rejoiner doctor
+   rejoiner start --all
+   ```
+
+Each enabled Windows account must have a distinct MuMu VM (or ADB serial for non-MuMu devices via `rejoiner adb connect HOST:PORT` + `rejoiner target device "Profile" SERIAL`). Rejoiner resolves live ADB endpoints from MuMu's inventory automatically and uses native Windows OCR (`Windows.Media.Ocr`) to detect disconnect, network-error, kick, and ban screens.
+
+---
+
+## 3. Android Phone (Non-Root) — Termux + Wireless Debugging
+
+Install the official **Termux** app (F-Droid or GitHub build — not the outdated Play Store build), then run:
+
+```sh
+pkg update && pkg install -y curl android-tools tesseract
+curl -fsSL https://raw.githubusercontent.com/no-peace/hoho-hub-rejoiner/main/install.sh | bash
 ```
 
-It adds that directory to the current user's PATH. Open a new terminal after installation.
+- `android-tools` (`adb`) is required on non-root Android 10–15 so Rejoiner can inspect Roblox safely over Wireless Debugging.
+- `tesseract` is optional — it enables low-memory on-device OCR for in-game disconnect modals (Error Codes 266, 268, 272, 277, 279, 529, 1026). Without it, crash/exit recovery still works.
 
-### First-time MuMu setup
+The installer detects your Android CPU architecture, verifies SHA-256 against `SHA256SUMS.txt`, checks `--version`, and installs `rejoiner` into `$PREFIX/bin/rejoiner` without touching your saved configuration.
 
-1. Install MuMuPlayer and create one emulator instance per Roblox account.
-2. Open Roblox manually in each instance and sign into the intended account through Roblox's normal login UI.
-3. In Rejoiner, open **Manage Accounts** and add an account for each instance.
-4. Select **Assign MuMu instance** and choose the corresponding VM index.
-5. Confirm the account/game/instance mapping with `rejoiner target list`.
-6. Run `rejoiner mumu list` to inspect live MuMu inventory.
-7. Start monitoring with `rejoiner start --all`.
+Supported Android ABIs (versioned as `rejoiner-android-<abi>-v<version>`):
 
-Each enabled Windows account must have a distinct MuMu VM or ADB device assignment. Rejoiner resolves the ADB endpoint from MuMu's current inventory; it does not assume fixed port numbers.
+- ARM64 (most modern phones): `rejoiner-android-aarch64-v0.1.0`
+- ARMv7 (older 32-bit phones): `rejoiner-android-armv7-v0.1.0`
+- x86: `rejoiner-android-i686-v0.1.0`
+- x86_64: `rejoiner-android-x86_64-v0.1.0`
 
-Useful commands:
+### First-Time Non-Root Setup (Android 11–15)
 
-```powershell
-rejoiner
-rejoiner mumu list
-rejoiner mumu endpoints
-rejoiner target list
-rejoiner start --all
-rejoiner status
-rejoiner stop
-rejoiner doctor
-```
+1. Open **Settings → About phone** and tap **Build number** 7 times to unlock Developer options.
+2. Connect to Wi-Fi, open **Settings → Developer options**, and turn ON **Wireless debugging**, then tap **Wireless debugging** to open its details screen.
+3. Put **Settings (Wireless debugging)** and **Termux** in **Split Screen** (or a floating window) so the pairing code stays visible.
+4. In Settings, tap **Pair device with pairing code** and note the `IP:PAIR_PORT` and 6-digit code.
+5. In Termux, pair once:
+   ```sh
+   rejoiner adb pair IP:PAIR_PORT
+   ```
+   *(Enter the 6-digit pairing code when prompted.)*
+6. Close the pairing dialog and read the **main `IP:MAIN_PORT`** shown on the Wireless debugging screen (the port is different from the pairing port).
+7. Create your account profile, connect ADB, assign the device, verify, and start:
+   ```sh
+   rejoiner setup
+   rejoiner adb connect IP:MAIN_PORT
+   rejoiner target device "Main Phone" IP:MAIN_PORT
+   rejoiner doctor
+   rejoiner start
+   ```
+8. *(Optional)* Run `termux-wake-lock` and set Termux battery usage to **Unrestricted**.
+9. **After a phone reboot:** Android assigns a new Wireless Debugging port. You do **not** need to pair again — just run `rejoiner adb connect IP:NEW_PORT`, `rejoiner target device "Main Phone" IP:NEW_PORT`, and `rejoiner start`.
 
-Rejoiner can start an assigned stopped MuMu VM, wait for Android boot completion, connect to that instance's ADB endpoint, verify Roblox is installed, launch the saved destination, and monitor the Roblox process independently. It does not silently log into Roblox or copy authentication sessions between instances.
+See also: [Non-Root Android Setup Guide](NON-ROOT-ANDROID-GUIDE.md)
 
-## Account configuration and migration
+---
 
-The configuration is stored outside the executable and is preserved across upgrades.
+## 4. Android Phone (Rooted) — Termux CLI
 
-- Android: `$HOME/.config/hoho-rejoiner/config.json`
-- Windows: `%APPDATA%\\hoho-rejoiner\\config.json`
+If your phone or Android emulator is rooted:
 
-The setup process can import the original Python `roblox_rejoin_noroot_config.json` accounts and game catalogue where compatible. It does not import anti-idle behavior or forced-restart settings.
+1. Install **Termux** (F-Droid or GitHub build), then install Hoho Rejoiner and optional `tesseract` (for disconnect-screen OCR):
+   ```sh
+   pkg update && pkg install -y curl tesseract
+   curl -fsSL https://raw.githubusercontent.com/no-peace/hoho-hub-rejoiner/main/install.sh | bash
+   ```
+2. Grant superuser (`su`) permission to Termux when prompted by Magisk / KernelSU / your root manager.
+3. Create your profile, check readiness, and start monitoring:
+   ```sh
+   rejoiner setup
+   rejoiner doctor
+   rejoiner start
+   ```
 
-Private-server links, access codes, and Job IDs are preserved in the account configuration. Keep the configuration file private; it may contain account-specific destination links.
+---
 
-## Updates
+## Speed & Timing Presets (All Types)
 
-The application checks the GitHub stable manifest no more than once per 24 hours. The maintainer controls whether a new stable version is offered by editing `updates/stable.json`:
+Every version defaults to **Balanced** and lets you switch to faster detection or lower RAM/CPU usage anytime:
 
-- `enabled: false`: clients do not offer the new update, and both the Termux and Windows installers refuse to install from the stable channel.
-- `enabled: true`: clients compare the configured version/tag with their installed version and ask before installing. The matching published release and required platform assets must already exist.
+- **CLI (Windows, Non-Root Termux, Rooted Termux):**
+  ```sh
+  rejoiner config speed fast          # fastest reaction (0.8s poll, 6s OCR, 1 check, 5s cooldown)
+  rejoiner config speed balanced      # default
+  rejoiner config speed conservative  # lowest CPU/RAM usage
+  ```
+  Or open `rejoiner` → **Settings → Speed**.
+- **Android APK:** Tap **Fast**, **Balanced**, or **Low RAM** under **SPEED & TIMING** (or edit the 4 labeled boxes), then tap **Save settings**.
 
-The matching GitHub Release must be published with the correct platform assets and `SHA256SUMS.txt` before enabling the switch. Users can also run `rejoiner update` for a manual check.
+---
+
+## Account Configuration & Migration
+
+Your configuration is stored outside the executable and preserved across upgrades:
+
+- **Android / Termux:** `$HOME/.config/hoho-rejoiner/config.json`
+- **Windows:** `%APPDATA%\hoho-rejoiner\config.json`
+
+`rejoiner setup` can also import compatible accounts from the legacy Python `roblox_rejoin_noroot_config.json` file. Keep `config.json` private because it may contain private-server links or a Discord webhook URL.
+
+---
+
+## Updating & Uninstalling
+
+### Updating
+
+- **Windows / Termux CLI:** Run `rejoiner update` (or accept the automatic once-per-24h prompt when a new stable release is published). Binaries are SHA-256 verified before replacing the installed command.
+- **Android APK:** Leave **Auto-update from GitHub** enabled or tap **Check & install update now**. Live disconnect-rule updates (`updates/rules.json`) apply silently without reinstalling; full app updates verify SHA-256 and install in-app.
+
+### Uninstalling
+
+- **Windows / Termux CLI:** Run:
+  ```sh
+  rejoiner uninstall
+  ```
+  This stops any running monitor, removes the binary, clears config/logs/state/cache, and removes PATH or shell alias entries.
+- **Android APK:** Uninstall **Hoho Rejoiner** normally from Android Settings → Apps.
+
+---
 
 ## Troubleshooting
 
-- `rejoiner doctor`: inspect the installation and platform capabilities.
-- `rejoiner mumu list`: inspect the current MuMu VM inventory.
-- `rejoiner adb list`: inspect ADB-connected devices.
-- If a MuMu instance was cloned, verify its Roblox account manually before assigning it. Cloning can copy the source instance's app data and existing login state.
-- If an Android ABI is missing from a release, wait for the maintainer to publish that architecture; do not install a different ABI's executable.
+- Run `rejoiner doctor` (CLI) or check the top **DEVICE READINESS** card (APK) first.
+- On Windows, run `rejoiner mumu list` and `rejoiner adb list` to inspect VM and ADB state.
+- On Android 13–15, if the APK's Accessibility toggle is greyed out, enable **Allow restricted settings** in **Settings → Apps → Hoho Rejoiner → ⋮**.
+- On non-root Termux, remember that Android assigns a new Wireless Debugging port after a phone reboot (`rejoiner adb connect IP:NEW_PORT` + `rejoiner target device`).
+- Foreground monitoring is the default on Android; enable **Unrestricted** battery usage (and `termux-wake-lock` in Termux) so OEM power managers do not pause monitoring.
 
-## Android background behavior
-
-Foreground monitoring is the supported default. Android and OEM battery managers may stop background processes. Battery-unrestricted settings and a Termux wake lock may improve reliability but cannot guarantee continuous operation. Termux:Boot is optional and not required for normal use.
+See [Troubleshooting](TROUBLESHOOTING.md) for detailed fixes.

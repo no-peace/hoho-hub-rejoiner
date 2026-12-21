@@ -26,7 +26,8 @@ A source build or unit test is not the same as device verification. The device-t
 - Uses an authenticated local control channel for monitor coordination and stop requests.
 - Uses repeated absence checks, launch verification, cooldowns, exponential backoff, and bounded retries.
 
-The Termux monitor cannot identify a disconnect/kick/ban overlay while the Roblox process remains present. Windows + MuMu has a separate visual error-screen inspection path.
+- Supports optional low-memory local OCR (`tesseract`, `pkg install -y tesseract`) on both rooted (`su -c screencap`) and non-root Wireless Debugging (`adb exec-out screencap`) setups to detect in-game disconnect, kick, and ban modals while Roblox stays alive. Without `tesseract`, it falls back cleanly to process-based crash/exit recovery.
+- Supports configurable speed presets (`rejoiner config speed fast|balanced|conservative`).
 
 ## Windows / MuMu controller
 
@@ -71,7 +72,12 @@ Roblox sign-in is manual. Rejoiner does not request, collect, or store Roblox us
 
 ## Android APK
 
-The APK has a consent-based AccessibilityService that inspects UI elements exposed by Android Accessibility and may click recognized reconnect controls. It is best-effort: game-rendered text, some dialogs, and OEM-specific surfaces may not expose useful nodes. The APK supports one configured Roblox package and must not be run alongside the CLI monitor against that same package.
+The standalone Android APK (`com.hohohub.rejoiner`) uses an AccessibilityService combining three layers:
+- Native Accessibility tree inspection for standard Android dialogs.
+- Low-memory on-device ML Kit OCR via `AccessibilityService.takeScreenshot()` (Android 11+, no root needed; optional root `screencap` fallback on Android 7–10) to read in-game Roblox `SurfaceView` error modals and tap **Reconnect** before falling back to a full deeplink relaunch.
+- Automatic Leave/Crash absence relaunch and immediate Roblox launch when tapping **Start monitoring**.
+
+The APK supports one configured Roblox package and must not be run alongside the CLI monitor against that same package.
 
 ## Detection semantics
 

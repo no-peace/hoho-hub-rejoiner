@@ -1,176 +1,157 @@
 # Hoho Rejoiner
 
-Hoho Rejoiner is a device-side Roblox experience recovery utility. It supports **any Roblox experience** configured by Place ID, public game URL, private-server link, or private-server access code.
+Hoho Rejoiner automatically detects Roblox crashes, exits, and disconnect screens and rejoins your saved experience. It works with **any Roblox game** using a numeric Place ID, public game URL, share link, private-server link, or access code.
 
-The repository contains two separate applications:
+**Latest Release:** [`v0.1.0`](https://github.com/no-peace/hoho-hub-rejoiner/releases) — CLI `v0.1.0` (Windows + Android/Termux) & Android APK `v0.6.0`
+**License:** MIT
 
-- **Rust CLI/controller** — runs locally in Android/Termux or on Windows. On Windows it manages MuMuPlayer instances and uses ADB to control their Android environments.
-- **Android APK** — a separate app with best-effort Accessibility-based disconnect-screen observation. It has an independent version and lifecycle; APK work is outside the current Windows/login-recovery workstream.
+---
 
-**Rust CLI version:** `0.1.0` (development series)
-**Android APK version:** `0.6.0` (independent)
-**Executable:** `rejoiner`
-**Rust MSRV:** 1.88
+## Which Version Should I Use?
 
-## Current support
+Pick the option that matches your device. You do **not** need Rust, Android Studio, or a compiler — prebuilt files are on the [Releases page](https://github.com/no-peace/hoho-hub-rejoiner/releases).
 
-| Runtime | Status | Notes |
-|---|---|---|
-| Android / Termux CLI | Primary runtime | Local package/process monitoring and launch recovery; root not required |
-| Windows + MuMuPlayer | Implemented controller | VM discovery/start/stop, per-account VM assignment, ADB readiness/reconnect, and independent account monitor runtimes; continue to treat live Roblox session behavior as device-test dependent |
-| Windows + explicit ADB serial | Supported backend path | For a device already reachable through ADB; MuMu assignment is preferred for MuMu-managed instances |
-| Android APK | Separate product | Accessibility-based UI detection; not integrated with the Rust CLI monitor |
+| Type | Best For | Requirements | Download / Install |
+| :--- | :--- | :--- | :--- |
+| **1. Android App (APK)** | Phone-only users (easiest setup, no terminal) | Android 7.0+ (Android 11+ for screen OCR), no root needed | `rejoiner-android-apk-v0.6.0.apk` from [Releases](https://github.com/no-peace/hoho-hub-rejoiner/releases) |
+| **2. Windows PC + MuMuPlayer** | Running 1 or more Roblox accounts on PC | Windows 10/11 x64 + MuMuPlayer (or ADB device) | PowerShell installer or `rejoiner-windows-x86_64-v0.1.0.exe` |
+| **3. Android Termux (Non-Root)** | Phone-only CLI without root | Termux + Android 11–15 Wireless Debugging (`android-tools`, optional `tesseract`) | Termux installer (`install.sh`) |
+| **4. Android Termux (Rooted)** | Rooted Android phones or rooted emulators | Termux + root manager (`su`, optional `tesseract`) | Termux installer (`install.sh`) |
 
-The project does not use CI/GitHub Actions. Verification is performed locally and on available devices.
+> **Important:** Do **not** run the Android APK monitor and the Termux CLI monitor at the same time on the same Roblox package.
 
-## What it does
+---
 
-- Stores multiple named game/account profiles for any Roblox experience.
-- Supports Place IDs, public game URLs, private/share-server links, and private-server access-code profiles.
-- Provides guided setup, validation, profile selection, and profile management.
-- Detects Roblox process presence and requests a launch when the configured recovery policy determines it is absent.
-- Verifies cold launches by observing the process appear; launch acceptance alone is not counted as a confirmed cold start.
-- Uses configurable polling, repeated absence checks, cooldowns, exponential backoff, and bounded retries.
-- Supports optional Discord event notifications with bounded requests and duplicate suppression.
-- Writes operational logs, status snapshots, and diagnostic reports.
-- On Windows, discovers MuMu instances and their current ADB endpoints from MuMu inventory rather than guessing ports.
-- Assigns each Windows account to a distinct MuMu VM and monitors separate devices independently.
-- Reconnects to a refreshed MuMu ADB endpoint after recoverable transport failures.
-- On Windows, `rejoiner login status ACCOUNT` performs read-only inspection of the assigned device's Roblox UI. It never starts MuMu or enters credentials, and reports `Unknown` when evidence is insufficient.
+## Quick Setup by Type
 
-## Detection and recovery limits
+Complete step-by-step instructions (install commands, first-time setup, speed presets, updates, and uninstall) are in **[Installation & Setup Guide](docs/INSTALLATION.md)**.
 
-The Windows/MuMu Rust monitor combines primary Roblox process checks with periodic visual session inspection. It captures the Android display actually hosting Roblox, runs Windows-native OCR, and uses UIAutomator as a fallback. Visual checks run asynchronously every 15 seconds so they do not block the fast process poll.
+### 1. Android App (APK) — No PC, No Root, No Termux
 
-The Windows monitor checks the primary Roblox process and periodically inspects the Roblox screen for explicit disconnect, network-error, kick, and ban evidence. Disconnect/network errors require two consecutive observations before recovery. An accepted Android launch intent is only a request; it is not proof that Roblox rejoined. The monitor reports **FIXED** only after positive visual evidence of an active experience. If that evidence is not observed before the recovery deadline, it reports **NOT FIXED**; a later positive observation can still confirm recovery. Process presence, Loading, Home, Unknown, stale observations, and ADB/device errors are not treated as proof of an active experience.
+1. Download and install **`rejoiner-android-apk-v0.6.0.apk`** from [Releases](https://github.com/no-peace/hoho-hub-rejoiner/releases).
+2. Open **Hoho Rejoiner**, keep Android package `com.roblox.client` (or enter your cloned Roblox package), and enter **either** a numeric **Place ID** (example: `2753915549`) **or** a Roblox game / share / private-server link.
+3. Pick a **Speed & Timing** preset (**Fast**, **Balanced**, or **Low RAM**) and tap **Save settings**.
+4. Tap **Step 1 · Enable Accessibility** and enable **Hoho Rejoiner**.
+   - **Android 13–15 note:** If the toggle is greyed out as *"Restricted setting"*, open **Settings → Apps → Hoho Rejoiner → 3-dot menu (⋮) → Allow restricted settings**, then return and enable Accessibility.
+5. Tap **Step 2 · Allow Unrestricted Battery** so Android does not pause monitoring.
+6. Tap **Start monitoring** — the app immediately opens Roblox into your saved experience and watches for disconnects (Error Codes 266, 268, 272, 277, 279, 529, 1026) and crashes automatically.
 
-An explicit experience ban, or three distinct kick-screen transitions within ten minutes, stops only the assigned MuMu VM and prevents automatic restart. The kick detector retains its latch across inconclusive visual probes so one persistent kick screen is not counted repeatedly. Loading, Home, Unknown, stale observations, and ADB/device errors do not trigger VM shutdown. A user-reported test suggested that disconnect recovery worked, but a reproducible live validation record for the current recovery flow is still outstanding. Kick/ban shutdown behavior has local classifier/state-machine tests but still needs controlled live validation. The APK's separate best-effort AccessibilityService is not used by the Rust monitor and has no state bridge into it.
+Full details: [Android APK Guide](android/README.md)
 
-## Install
+### 2. Windows PC + MuMuPlayer
 
-**Release status (2026-12-18):** The stable channel is disabled and no matching GitHub Release is published yet. The public installers intentionally stop until the release assets are published and the maintainer enables the stable manifest. See [Installation and upgrades](docs/INSTALLATION.md).
+1. Install using the one-line PowerShell command in [Installation & Setup Guide](docs/INSTALLATION.md#2-windows-pc--mumuplayer), or download **`rejoiner-windows-x86_64-v0.1.0.exe`** directly from [Releases](https://github.com/no-peace/hoho-hub-rejoiner/releases).
+2. Close and reopen PowerShell so `rejoiner` is available on your `PATH`.
+3. In **MuMuPlayer**, create one VM per Roblox account, open Roblox in each VM, and sign in manually.
+4. Configure and start monitoring:
+   ```powershell
+   rejoiner setup
+   rejoiner mumu list
+   rejoiner target mumu "Account 1" 0
+   rejoiner doctor
+   rejoiner start --all
+   ```
+   - Discovers live MuMu ADB endpoints automatically (never guesses ports).
+   - Uses native Windows OCR (`Windows.Media.Ocr`) to detect disconnect, network-error, kick, and ban screens.
 
-### Android / Termux
+### 3. Android Phone (Non-Root) — Termux + Wireless Debugging
 
-Use the supported Termux installation procedure in [Installation and upgrades](docs/INSTALLATION.md). The installer uses the Termux package/tooling model; it does not run the upstream `rustup` installer.
+1. Install **Termux** from F-Droid or GitHub (avoid the outdated Play Store build).
+2. Install dependencies (`pkg update && pkg install -y curl android-tools tesseract`) and run the Termux installer from [Installation & Setup Guide](docs/INSTALLATION.md#3-android-phone-non-root--termux--wireless-debugging).
+   - `tesseract` is optional — it enables in-game disconnect-screen OCR; without it, crash/exit recovery still works.
+3. Turn on **Developer options → Wireless debugging**, open **Settings** and **Termux** in **Split Screen**, tap **Pair device with pairing code**, and run:
+   ```bash
+   rejoiner adb pair IP:PAIR_PORT
+   ```
+4. Close the pairing dialog, read the **main IP:PORT** on the Wireless debugging screen, connect, assign your account, and start:
+   ```bash
+   rejoiner setup
+   rejoiner adb connect IP:MAIN_PORT
+   rejoiner target device "Main Phone" IP:MAIN_PORT
+   rejoiner doctor
+   rejoiner start
+   ```
 
-### Windows / MuMuPlayer
+Full walkthrough (including reconnecting after a phone reboot): [Non-Root Android Guide](docs/NON-ROOT-ANDROID-GUIDE.md)
 
-Use the Windows installer documented in [Installation and upgrades](docs/INSTALLATION.md). Create and sign into each MuMu instance manually before assigning it. Rejoiner does not copy Roblox sessions or sign into Roblox automatically.
+### 4. Android Phone (Rooted) — Termux CLI
 
-## Quick start
+1. Install **Termux** (F-Droid or GitHub build), install `curl` and optional `tesseract` (`pkg update && pkg install -y curl tesseract`), and run the Termux installer from [Installation & Setup Guide](docs/INSTALLATION.md#4-android-phone-rooted--termux-cli).
+2. Grant root permission when your root manager prompts, then configure and start:
+   ```bash
+   rejoiner setup
+   rejoiner doctor
+   rejoiner start
+   ```
 
-After installing, create profiles:
+---
 
-```sh
-rejoiner doctor
-rejoiner setup
-rejoiner target list
-```
+## Key Features & Commands
 
-Android / Termux:
-
-```sh
-rejoiner start
-```
-
-Windows:
-
-```powershell
-rejoiner mumu list
-rejoiner
-# Add accounts in Manage Accounts and assign a MuMu instance to each.
-rejoiner start --all
-```
-
-Useful commands:
+- **Speed Presets:** Tune recovery speed vs. RAM/CPU usage anytime:
+  - CLI: `rejoiner config speed fast` / `balanced` / `conservative` (or **Settings → Speed** in the menu).
+  - Android APK: **Fast** / **Balanced** / **Low RAM** buttons + labeled timing fields.
+- **Auto-Updates:**
+  - CLI: `rejoiner update` downloads SHA-256 verified stable releases from GitHub.
+  - Android APK: Checks GitHub Releases in-app (SHA-256 verified) and silently syncs `updates/rules.json` for new Roblox error messages without needing a new APK.
+- **Clean Uninstall:**
+  - Windows / Termux CLI: `rejoiner uninstall` removes the binary, config/logs/state, and PATH/alias entries.
+  - Android APK: Uninstall normally from Android Settings.
 
 | Command | Purpose |
-|---|---|
-| `rejoiner` | Open the interactive menu on a terminal |
-| `rejoiner setup` | Add or replace profiles through guided setup |
-| `rejoiner start` | Select one profile and monitor it |
-| `rejoiner start --target NAME` | Start one named profile |
-| `rejoiner start --all` | Monitor all enabled profiles on distinct devices |
-| `rejoiner stop` | Request graceful monitor shutdown |
-| `rejoiner restart` | Restart the foreground monitor |
-| `rejoiner status` | Show monitor status |
-| `rejoiner status --json` | Machine-readable status |
-| `rejoiner doctor` | Check platform/device readiness |
-| `rejoiner paths` | Print resolved storage paths |
-| `rejoiner target list` | List configured profiles |
-| `rejoiner target add` | Add a profile |
-| `rejoiner target remove NAME` | Remove a profile after confirmation |
-| `rejoiner target enable/disable NAME` | Change profile state |
-| `rejoiner test TARGET` | Send one manual launch request |
+| :--- | :--- |
+| `rejoiner` | Open the interactive menu |
+| `rejoiner setup` | Guided profile and destination setup |
+| `rejoiner start` / `start --target NAME` / `start --all` | Start monitoring one or all profiles |
+| `rejoiner stop` / `rejoiner restart` | Stop or restart the active monitor |
+| `rejoiner status` (`--json`) | Show monitor status |
+| `rejoiner config speed <fast\|balanced\|conservative>` | Apply a speed preset (or custom timing flags) |
+| `rejoiner doctor` | Check device, ADB, OCR, and package readiness |
+| `rejoiner guide` | Print built-in setup guides in the terminal |
+| `rejoiner target list` / `add` / `remove` / `enable` / `disable` | Manage account profiles |
+| `rejoiner target mumu NAME VM_INDEX` | Assign a MuMu VM (Windows) |
+| `rejoiner target device NAME SERIAL` | Assign an ADB / Wireless Debugging endpoint |
+| `rejoiner adb list` / `pair` / `connect` | Manage ADB / Wireless Debugging devices |
+| `rejoiner mumu list` / `start` / `stop` / `endpoints` | Manage MuMuPlayer VMs (Windows) |
+| `rejoiner test TARGET` | Send one manual Roblox launch request |
 | `rejoiner logs` | View recent operational logs |
-| `rejoiner update` | Check for a published stable update |
-| `rejoiner version` | Show the installed version |
+| `rejoiner update` | Check and install stable GitHub releases |
+| `rejoiner uninstall` | Cleanly remove Hoho Rejoiner from the device |
 
-Windows-only commands:
+---
 
-```powershell
-rejoiner mumu list
-rejoiner mumu start VM_INDEX
-rejoiner mumu stop VM_INDEX
-rejoiner mumu endpoints
-rejoiner adb list
-rejoiner adb connect HOST:PORT
-rejoiner target mumu "Account name" VM_INDEX
-rejoiner target device "Profile name" SERIAL
-```
+## Data, Privacy & Safety Boundaries
 
-`rejoiner login status ACCOUNT` requires the assigned device to already be running and performs read-only inspection with no input. Its likely-logged-in label is a UI indication, not proof of a server session. Roblox sign-in is manual; Rejoiner does not request, collect, or store Roblox usernames or passwords. Do not send passwords, cookies, recovery codes, or 2FA codes to anyone.
-
-## Data and privacy
-
-Use `rejoiner paths` to inspect the exact resolved paths. Defaults:
-
-- Termux configuration: `$HOME/.config/hoho-rejoiner/config.json`
-- Termux logs/reports: `$HOME/.local/state/hoho-rejoiner/`
-- Windows configuration: `%APPDATA%\hoho-rejoiner\config.json`
-- Windows logs/reports: `%LOCALAPPDATA%\HohoRejoiner\State\hoho-rejoiner\`
-
-The JSON configuration may contain private-server URLs/access codes and a Discord webhook URL. Treat it as sensitive. See [Storage map](docs/STORAGE.md) and [Security model](docs/SECURITY.md).
+- **Local config paths** (`rejoiner paths` prints exact locations):
+  - Termux: `$HOME/.config/hoho-rejoiner/config.json`
+  - Windows: `%APPDATA%\hoho-rejoiner\config.json`
+- Treat `config.json` as private (it may contain private-server links or a Discord webhook URL).
+- All screenshots and OCR text are processed strictly on-device and discarded immediately — nothing is uploaded.
+- **What Hoho Rejoiner never does:** no anti-AFK macros, no gameplay automation, no Roblox password/cookie extraction or session copying, and no CAPTCHA/2FA bypass. Roblox sign-in is always manual.
 
 ## Documentation
 
-Start at the [documentation index](docs/README.md).
+- [Installation & Setup Guide (All 4 Types)](docs/INSTALLATION.md)
+- [Non-Root Android Setup Guide](docs/NON-ROOT-ANDROID-GUIDE.md)
+- [Android APK Guide](android/README.md)
+- [Configuration Reference](docs/CONFIGURATION.md)
+- [Runtime Modes & Platform Support](docs/MODES.md)
+- [MuMu Windows Controller](docs/MUMU-WINDOWS-CONTROLLER.md)
+- [Troubleshooting](docs/TROUBLESHOOTING.md)
+- [Security Model](docs/SECURITY.md) & [Storage Map](docs/STORAGE.md)
+- [Development](docs/DEVELOPMENT.md) & [Releasing](docs/RELEASING.md)
 
-- [Architecture](docs/ARCHITECTURE.md) — modules, platform boundaries, and runtime flow.
-- [Storage map](docs/STORAGE.md) — where configuration, logs, reports, and runtime files live.
-- [Security](docs/SECURITY.md) — secret handling and prohibited automation.
-- [Architecture decisions](docs/decisions/README.md) — why major implementation and security choices were made.
-- [Installation](docs/INSTALLATION.md) and [configuration](docs/CONFIGURATION.md).
-- [Runtime modes](docs/MODES.md), [MuMu controller](docs/MUMU-WINDOWS-CONTROLLER.md), and [troubleshooting](docs/TROUBLESHOOTING.md).
-- [Development](docs/DEVELOPMENT.md), [versioning](docs/VERSIONING.md), [releasing](docs/RELEASING.md), and [roadmap](docs/PLAN.md).
-- [Device testing record](docs/DEVICE-TESTING-AND-MUMU-ADB.md) and [historical audit archive](docs/audit/README.md).
-- [Windows + MuMu recovery-first release plan](docs/WINDOWS-MUMU-RECOVERY-RELEASE-PLAN.md) — kick/ban policy, VM-scoped shutdown, sign-in automation, and the three release tracks.
+## Build & Verify Locally
 
-## Build and verify locally
-
-Requirements: Rust 1.88 or newer. On the Windows host, MuMu Player and its ADB executable are needed for live MuMu testing. On Termux, use the Termux-packaged Rust toolchain.
+Requirements: Rust 1.88+ (Windows host or Termux Rust toolchain).
 
 ```sh
 cargo fmt --check
-cargo check --locked
 cargo test --locked
-cargo clippy --locked -- -D warnings
+cargo clippy --locked --all-targets -- -D warnings
 bash -n install.sh
 bash -n uninstall.sh
 ```
-
-For Windows-specific source and runtime checks, build and run the commands on Windows. A successful compile/test suite does not replace a live device test. **Do not run CI or GitHub Actions.**
-
-## Scope and safety
-
-- No game-specific assumptions; any Roblox experience can be configured.
-- No anti-AFK, macros, synthetic taps, movement, or gameplay input.
-- No cookie/session-token extraction, private app-database copying, or session injection.
-- No CAPTCHA bypass or 2FA automation.
-- Roblox sign-in remains user-controlled.
-- Do not claim a successful server join from process presence or launch acceptance.
-- Do not run the APK and CLI monitor against the same Roblox package simultaneously.
 
 ## License
 

@@ -17,7 +17,9 @@ A historical audit or plan snapshot is not proof that a feature is still missing
 
 ## User documentation
 
-- [Installation and upgrades](INSTALLATION.md)
+- [Installation and Setup Guide (All 4 Types)](INSTALLATION.md)
+- [Non-Root Android Setup Guide](NON-ROOT-ANDROID-GUIDE.md)
+- [Android APK Guide](../android/README.md)
 - [Configuration](CONFIGURATION.md)
 - [Runtime modes and platform support](MODES.md)
 - [Troubleshooting](TROUBLESHOOTING.md)

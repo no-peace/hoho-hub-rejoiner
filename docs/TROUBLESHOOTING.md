@@ -32,7 +32,22 @@ Process inspection can be restricted or vary by Android version. Rejoiner uses `
 
 ### Roblox shows a disconnect/kick screen while the app remains open
 
-The Rust CLI detects process presence only. It cannot inspect the Roblox screen or identify every in-app disconnect overlay. The APK has a separate best-effort AccessibilityService, but it is not connected to the CLI monitor.
+- **Windows CLI:** Uses native Windows OCR (`Windows.Media.Ocr`) automatically to detect disconnect, network-error, kick, and ban screens. Make sure an English OCR language pack is available in Windows.
+- **Android / Termux CLI (Root & Non-Root):** Install `tesseract` (`pkg install -y tesseract`) so Rejoiner can scan Roblox error screens automatically. Without `tesseract`, Termux CLI runs in process-only crash-recovery mode.
+- **Android APK:** On Android 11+, bundled ML Kit OCR reads in-game disconnect modals automatically via `AccessibilityService.takeScreenshot()`. Confirm `Accessibility: Enabled` and `Monitoring service: Connected` in the app.
+
+### Android 13–15 says "Restricted setting" when enabling Accessibility (APK)
+
+Android restricts Accessibility for sideloaded APKs until explicitly unlocked once:
+1. Open **Settings → Apps → Hoho Rejoiner**.
+2. Tap the **3-dot menu (⋮)** in the top-right corner → tap **Allow restricted settings** and authenticate.
+3. Return to **Settings → Accessibility → Hoho Rejoiner** and enable it.
+
+### Non-root Termux says ADB device is offline after a phone reboot
+
+Android assigns a new Wireless Debugging port on every reboot. You do **not** need to pair again:
+1. Turn ON **Developer options → Wireless debugging** and read the new `IP:PORT`.
+2. Run `rejoiner adb connect IP:NEW_PORT` and `rejoiner target device "Main Phone" IP:NEW_PORT`, then `rejoiner start`.
 
 ### Android stops monitoring in the background
 
