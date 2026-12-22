@@ -19,7 +19,7 @@ Best choice for most Android users. Works on Android 7.0+ (on-device disconnect-
 
 ### Install & First-Time Setup
 
-1. Download the latest **`rejoiner-android-apk-v*.apk`** (`v0.6.5`) from the [Releases page](https://github.com/no-peace/hoho-hub-rejoiner/releases) and install it on your phone.
+1. Download the latest **`rejoiner-android-apk-v*.apk`** (`v0.6.6`) from the [Releases page](https://github.com/no-peace/hoho-hub-rejoiner/releases) and install it on your phone.
 2. Open **Hoho Rejoiner**.
 3. Under **YOUR ROBLOX TARGET**:
    - Keep **Android package** as `com.roblox.client` (or enter your cloned Roblox package name).

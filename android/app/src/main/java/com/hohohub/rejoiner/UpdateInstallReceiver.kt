@@ -57,6 +57,8 @@ class UpdateInstallReceiver : BroadcastReceiver() {
             }
 
             PackageInstaller.STATUS_SUCCESS -> {
+                ConfigStore.clearPendingUpdate(context)
+                GitHubUpdater.cleanupStaleUpdateApks(context)
                 Log.i(TAG, "In-app update installed successfully")
                 Toast.makeText(
                     context,
@@ -66,6 +68,7 @@ class UpdateInstallReceiver : BroadcastReceiver() {
             }
 
             PackageInstaller.STATUS_FAILURE_ABORTED -> {
+                GitHubUpdater.cleanupStaleUpdateApks(context)
                 Log.i(TAG, "Update installation cancelled by user")
                 Toast.makeText(
                     context,
@@ -75,6 +78,7 @@ class UpdateInstallReceiver : BroadcastReceiver() {
             }
 
             else -> {
+                GitHubUpdater.cleanupStaleUpdateApks(context)
                 Log.w(TAG, "Update installation failed (status=$status): $message")
                 val detail = message?.takeIf { it.isNotBlank() } ?: "status $status"
                 Toast.makeText(

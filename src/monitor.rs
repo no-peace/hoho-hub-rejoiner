@@ -63,6 +63,8 @@ struct Runtime {
     last_kick_at: Option<Instant>,
     session_kick_pending: bool,
     session_kick_latched: bool,
+    /// Timestamps of automatic recoveries (disconnect, loading stall, kick rejoin, process-absence relaunch) in the rolling window.
+    recent_recovery_timestamps: Vec<Instant>,
     terminal_failure_pending: bool,
     terminal_failure_reason: String,
     terminal_stopped: bool,
@@ -144,6 +146,7 @@ pub fn run(
                 last_kick_at: None,
                 session_kick_pending: false,
                 session_kick_latched: false,
+                recent_recovery_timestamps: Vec::new(),
                 terminal_failure_pending: false,
                 terminal_failure_reason: String::new(),
                 terminal_stopped: false,
@@ -511,6 +514,26 @@ pub fn run(
 
                 if runtime.session_kick_pending {
                     runtime.session_kick_pending = false;
+                    if !try_record_recovery(&mut runtime.recent_recovery_timestamps, now) {
+                        runtime.state.enabled = false;
+                        runtime.state.state = "stopped (recovery limit)".into();
+                        runtime.state.last_error = format!(
+                            "Automatic recovery limit exceeded (>{MAX_RECOVERIES_IN_WINDOW} relaunches in 15 minutes)"
+                        );
+                        let detail = format!(
+                            "{} ({}): relaunched more than {} times within 15 minutes after experience kicks/disconnects. Monitoring stopped for this target.",
+                            runtime.target.name,
+                            runtime.target.package,
+                            MAX_RECOVERIES_IN_WINDOW
+                        );
+                        let _ = webhook.notify(
+                            "Recovery limit exceeded — monitoring stopped",
+                            &detail,
+                            &format!("recovery-limit:{}", runtime.target.name),
+                        );
+                        let _ = append_event(paths, &detail);
+                        continue;
+                    }
                     runtime.state.consecutive_failures =
                         runtime.state.consecutive_failures.saturating_add(1);
                     let stop_check = match runtime.backend.force_stop(&runtime.target.package) {
@@ -699,6 +722,24 @@ pub fn run(
                                     ),
                                 );
                             }
+                        } else if !try_record_recovery(&mut runtime.recent_recovery_timestamps, now) {
+                            runtime.state.enabled = false;
+                            runtime.state.state = "stopped (recovery limit)".into();
+                            runtime.state.last_error = format!(
+                                "Automatic recovery limit exceeded (>{MAX_RECOVERIES_IN_WINDOW} relaunches in 15 minutes)"
+                            );
+                            let detail = format!(
+                                "{} ({}): relaunched more than {} times within 15 minutes (disconnect/loading stall). Monitoring stopped for this target.",
+                                runtime.target.name,
+                                runtime.target.package,
+                                MAX_RECOVERIES_IN_WINDOW
+                            );
+                            let _ = webhook.notify(
+                                "Recovery limit exceeded — monitoring stopped",
+                                &detail,
+                                &format!("recovery-limit:{}", runtime.target.name),
+                            );
+                            let _ = append_event(paths, &detail);
                         } else {
                             runtime.state.consecutive_failures =
                                 runtime.state.consecutive_failures.saturating_add(1);
@@ -924,6 +965,27 @@ pub fn run(
                 continue;
             }
 
+            if !try_record_recovery(&mut runtime.recent_recovery_timestamps, now) {
+                runtime.state.enabled = false;
+                runtime.state.state = "stopped (recovery limit)".into();
+                runtime.state.last_error = format!(
+                    "Automatic recovery limit exceeded (>{MAX_RECOVERIES_IN_WINDOW} relaunches in 15 minutes)"
+                );
+                let detail = format!(
+                    "{} ({}): relaunched more than {} times within 15 minutes (process absence). Monitoring stopped for this target.",
+                    runtime.target.name,
+                    runtime.target.package,
+                    MAX_RECOVERIES_IN_WINDOW
+                );
+                let _ = webhook.notify(
+                    "Recovery limit exceeded — monitoring stopped",
+                    &detail,
+                    &format!("recovery-limit:{}", runtime.target.name),
+                );
+                let _ = append_event(paths, &detail);
+                continue;
+            }
+
             // Re-check immediately before launch. Only a confirmed absent process
             // can produce a counted cold-start request.
             let was_running = match runtime.backend.is_process_running(&runtime.target.package) {
@@ -1135,6 +1197,9 @@ const SESSION_PROBE_TIMEOUT: Duration = Duration::from_secs(45);
 const SESSION_OBSERVATION_MAX_AGE: Duration = Duration::from_secs(45);
 const SESSION_KICK_LIMIT: u32 = 3;
 const SESSION_KICK_RESET_WINDOW: Duration = Duration::from_secs(600);
+/// Match Android APK: stop after more than 5 automatic recoveries in 15 minutes.
+const MAX_RECOVERIES_IN_WINDOW: usize = 5;
+const RECOVERY_WINDOW: Duration = Duration::from_secs(15 * 60);
 
 fn session_probe_timed_out(started: Option<Instant>, now: Instant) -> bool {
     started.is_some_and(|started| now.saturating_duration_since(started) >= SESSION_PROBE_TIMEOUT)
@@ -1179,6 +1244,21 @@ fn kick_limit_reached(count: u32) -> bool {
 
 fn kick_window_expired(last: Option<Instant>, now: Instant) -> bool {
     last.is_some_and(|last| now.saturating_duration_since(last) >= SESSION_KICK_RESET_WINDOW)
+}
+
+fn prune_recovery_window(timestamps: &mut Vec<Instant>, now: Instant) {
+    timestamps.retain(|ts| now.saturating_duration_since(*ts) < RECOVERY_WINDOW);
+}
+
+/// Returns `true` when this recovery is allowed and records it. Returns `false` when the
+/// rolling 15-minute recovery cap has already been reached (caller should stop the target).
+fn try_record_recovery(timestamps: &mut Vec<Instant>, now: Instant) -> bool {
+    prune_recovery_window(timestamps, now);
+    if timestamps.len() >= MAX_RECOVERIES_IN_WINDOW {
+        return false;
+    }
+    timestamps.push(now);
+    true
 }
 
 fn session_probe_due(last_probe: Option<Instant>, now: Instant, interval: Duration) -> bool {
@@ -1607,6 +1687,30 @@ mod tests {
             kick_screen_transition(false, ExperienceKicked),
             (true, true)
         );
+    }
+
+    #[test]
+    fn recovery_window_allows_five_then_blocks() {
+        let now = Instant::now();
+        let mut stamps = Vec::new();
+        for i in 0..super::MAX_RECOVERIES_IN_WINDOW {
+            assert!(
+                super::try_record_recovery(&mut stamps, now + Duration::from_secs(i as u64)),
+                "recovery {i} should be allowed"
+            );
+        }
+        assert_eq!(stamps.len(), super::MAX_RECOVERIES_IN_WINDOW);
+        assert!(!super::try_record_recovery(
+            &mut stamps,
+            now + Duration::from_secs(30)
+        ));
+        // After the window elapses from the *oldest* stamped recovery, slots free up.
+        let later = now + super::RECOVERY_WINDOW + Duration::from_secs(10);
+        assert!(super::try_record_recovery(&mut stamps, later));
+        assert!(stamps.len() <= super::MAX_RECOVERIES_IN_WINDOW);
+        assert!(stamps.iter().all(|ts| {
+            later.saturating_duration_since(*ts) < super::RECOVERY_WINDOW
+        }));
     }
 
     #[test]

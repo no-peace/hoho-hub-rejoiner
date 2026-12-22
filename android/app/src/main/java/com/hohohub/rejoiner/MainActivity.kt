@@ -55,6 +55,9 @@ class MainActivity : AppCompatActivity() {
         setupRobloxGameSearchAndVerify()
         refreshStatus()
         refreshUpdateSummary()
+        lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            GitHubUpdater.cleanupStaleUpdateApks(this@MainActivity)
+        }
 
         binding.btnAccessibility.setOnClickListener {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))

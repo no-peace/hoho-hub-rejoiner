@@ -2,7 +2,7 @@
 
 | Mode | Runtime | Crash / Exit Recovery | Disconnect-Screen OCR | Root Needed |
 | :--- | :--- | :--- | :--- | :--- |
-| **1. Android APK (`v0.6.5`)** | Standalone Android app (`com.hohohub.rejoiner`) | Yes (event-driven wake-up + floating bounds) | Yes — window-scoped bundled ML Kit OCR (Android 11+) | No (optional force-stop) |
+| **1. Android APK (`v0.6.6`)** | Standalone Android app (`com.hohohub.rejoiner`) | Yes (event-driven wake-up + floating bounds) | Yes — window-scoped bundled ML Kit OCR (Android 11+) | No (optional force-stop) |
 | **2. Windows + MuMuPlayer (`v0.1.3`)** | Rust CLI host controller | Yes (per-VM ADB) | Yes — native Windows OCR (`Windows.Media.Ocr`) + UIAutomator fallback | No |
 | **3. Android Termux — Non-Root (`v0.1.3`)** | Rust CLI + Wireless Debugging (`adb`) | Yes (ADB over localhost/Wi-Fi) | Optional — local `tesseract` (`pkg install -y tesseract`) | No |
 | **4. Android Termux — Rooted (`v0.1.3`)** | Rust CLI local backend (`su`) | Yes (`pidof`/`ps` + `am`) | Optional — local `tesseract` (`pkg install -y tesseract`) | Yes |

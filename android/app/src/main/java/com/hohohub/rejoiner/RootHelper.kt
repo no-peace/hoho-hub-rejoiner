@@ -102,10 +102,11 @@ object RootHelper {
 
                 val size = canonical.length()
                 val srcQuoted = "'" + canonical.absolutePath.replace("'", "'\\''") + "'"
-                // Stream directly into pm install via stdin so self-upgrade never leaves
-                // a 45+ MB orphan APK inside /data/local/tmp when pm restarts our process.
+                // Stream directly into pm install via stdin and remove the staged cache APK
+                // inside the same root command so self-upgrade never leaves a 45+ MB orphan APK
+                // behind when Android restarts our process mid-install.
                 val command = Shell.cmd(
-                    "pm install -r -S $size < $srcQuoted"
+                    "pm install -r -S $size < $srcQuoted; rc=\$?; rm -f $srcQuoted; exit \$rc"
                 ).enqueue()
                 try {
                     command.get(60, TimeUnit.SECONDS).isSuccess

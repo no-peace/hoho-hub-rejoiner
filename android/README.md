@@ -3,7 +3,7 @@
 The Android APK provides graphical setup, an on-screen floating status HUD, and automatic recovery based on Android Accessibility + on-device OCR. It supports any Roblox experience through a configurable Place ID or Roblox game / share / private-server link.
 
 **Platform:** Android 7.0+ (API 24; Android 11+ for non-root screen OCR)
-**APK version:** `0.6.5`
+**APK version:** `0.6.6`
 **Package:** `com.hohohub.rejoiner`
 
 ## What is required

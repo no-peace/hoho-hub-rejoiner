@@ -2,7 +2,7 @@
 
 Hoho Rejoiner automatically detects Roblox crashes, exits, and disconnect screens and rejoins your saved experience. It works with **any Roblox game** using a numeric Place ID, public game URL, share link, private-server link, or access code.
 
-**Latest Release:** [`v0.1.3`](https://github.com/no-peace/hoho-hub-rejoiner/releases) — CLI `v0.1.3` (Windows + Android/Termux) & Android APK `v0.6.5`
+**Latest Release:** [`v0.1.3`](https://github.com/no-peace/hoho-hub-rejoiner/releases) — CLI `v0.1.3` (Windows + Android/Termux) & Android APK `v0.6.6`
 **License:** MIT
 
 ---
@@ -13,7 +13,7 @@ Pick the option that matches your device. You do **not** need Rust, Android Stud
 
 | Type | Best For | Requirements | Download / Install |
 | :--- | :--- | :--- | :--- |
-| **1. Android App (APK)** | Phone-only users (easiest setup, no terminal) | Android 7.0+ (Android 11+ for screen OCR), no root needed | `rejoiner-android-apk-v0.6.5.apk` from [Releases](https://github.com/no-peace/hoho-hub-rejoiner/releases) |
+| **1. Android App (APK)** | Phone-only users (easiest setup, no terminal) | Android 7.0+ (Android 11+ for screen OCR), no root needed | `rejoiner-android-apk-v0.6.6.apk` from [Releases](https://github.com/no-peace/hoho-hub-rejoiner/releases) |
 | **2. Windows PC + MuMuPlayer** | Running 1 or more Roblox accounts on PC | Windows 10/11 x64 + MuMuPlayer (or ADB device) | PowerShell installer or `rejoiner-windows-x86_64-v0.1.3.exe` |
 | **3. Android Termux (Non-Root)** | Phone-only CLI without root | Termux + Android 11–15 Wireless Debugging (`android-tools`, optional `tesseract`) | Termux installer (`install.sh`) |
 | **4. Android Termux (Rooted)** | Rooted Android phones or rooted emulators | Termux + root manager (`su`, optional `tesseract`) | Termux installer (`install.sh`) |

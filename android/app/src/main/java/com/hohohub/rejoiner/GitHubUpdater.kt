@@ -148,6 +148,7 @@ object GitHubUpdater {
         }
 
         if (!manifest.optBoolean("enabled", false)) {
+            cleanupStaleUpdateApks(appCtx)
             return@withContext UpdateOutcome.Disabled(currentVersion, rulesUpdatedTo)
         }
 
@@ -166,6 +167,7 @@ object GitHubUpdater {
             )
         }
         if (cmp <= 0) {
+            cleanupStaleUpdateApks(appCtx)
             return@withContext UpdateOutcome.UpToDate(currentVersion, rulesUpdatedTo)
         }
 
@@ -349,8 +351,11 @@ object GitHubUpdater {
                 isActiveTransfer = true,
             )
         )
-        val committed = commitPackageInstallerSession(appCtx, stagedFile)
-        stagedFile.delete()
+        val committed = try {
+            commitPackageInstallerSession(appCtx, stagedFile)
+        } finally {
+            stagedFile.delete()
+        }
         if (!committed) {
             return@withContext UpdateOutcome.Failed(
                 "Android PackageInstaller could not start the update session.",
@@ -369,10 +374,59 @@ object GitHubUpdater {
             ) {
                 return@withContext false
             }
-            val ok = commitPackageInstallerSession(appCtx, stagedFile)
-            stagedFile.delete()
-            ok
+            try {
+                commitPackageInstallerSession(appCtx, stagedFile)
+            } finally {
+                stagedFile.delete()
+            }
         }
+
+    /**
+     * Deletes any leftover downloaded update APKs from private cache so updates
+     * never accumulate on the user's device storage. Preserves only a single
+     * pending APK that is strictly newer than the installed version while the
+     * user is still granting "Install unknown apps" permission.
+     */
+    fun cleanupStaleUpdateApks(context: Context) {
+        try {
+            val appCtx = context.applicationContext
+            val currentVersion = currentAppVersion(appCtx)
+            val savedPending = ConfigStore.loadPendingUpdate(appCtx)
+            var keepCanonicalPath: String? = null
+
+            if (savedPending != null) {
+                val (pendingPath, pendingVer) = savedPending
+                val pendingFile = File(pendingPath)
+                val isNewer = (compareSemver(pendingVer, currentVersion) ?: -1) > 0
+                if (isNewer && pendingFile.isFile && pendingFile.length() > 0L) {
+                    keepCanonicalPath = try {
+                        pendingFile.canonicalPath
+                    } catch (_: Exception) {
+                        pendingFile.absolutePath
+                    }
+                } else {
+                    ConfigStore.clearPendingUpdate(appCtx)
+                }
+            }
+
+            val updatesDir = File(appCtx.cacheDir, "updates")
+            if (!updatesDir.isDirectory) return
+            updatesDir.listFiles()?.forEach { file ->
+                val path = try {
+                    file.canonicalPath
+                } catch (_: Exception) {
+                    file.absolutePath
+                }
+                if (keepCanonicalPath == null || path != keepCanonicalPath) {
+                    if (file.delete()) {
+                        Log.i(TAG, "Cleaned up cached update APK: ${file.name}")
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            Log.d(TAG, "Cache update cleanup skipped", e)
+        }
+    }
 
     private fun formatDownloadProgress(version: String, downloaded: Long, total: Long): String {
         val dlMb = formatMegabytes(downloaded)

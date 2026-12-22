@@ -68,6 +68,20 @@ class RejoinAccessibilityService : AccessibilityService() {
         private const val USER_EDIT_GRACE_MS = 6_000L
         private const val LOADING_STALL_TIMEOUT_MS = 90_000L
         private const val LOADING_STALL_MIN_SCANS = 3
+        private const val MAX_RECOVERIES_IN_WINDOW = 5
+        private const val RECOVERY_WINDOW_MS = 15 * 60_000L
+        private const val MAX_KICKS_IN_WINDOW = 3
+        private const val KICK_WINDOW_MS = 10 * 60_000L
+        private val KICK_MARKERS = listOf(
+            "error code: 268",
+            "error code 268",
+            "code:268",
+            "code: 268",
+            "you were kicked",
+            "kicked from this experience",
+            "kicked from the game",
+            "kicked due to unexpected client behavior",
+        )
         private val LOADING_STALL_MARKERS = listOf(
             "joining server",
             "joining experience",
@@ -148,6 +162,8 @@ class RejoinAccessibilityService : AccessibilityService() {
     private var consecutiveAbsent = 0
     private var loadingScreenSinceMs = 0L
     private var consecutiveLoadingScans = 0
+    private val recentRecoveryTimestamps = ArrayDeque<Long>()
+    private val recentKickTimestamps = ArrayDeque<Long>()
     private var recoveryInProgress = false
     private var scanInProgress = false
     private var foregroundActive = false
@@ -219,6 +235,8 @@ class RejoinAccessibilityService : AccessibilityService() {
                 consecutiveAbsent = 0
                 loadingScreenSinceMs = 0L
                 consecutiveLoadingScans = 0
+                recentRecoveryTimestamps.clear()
+                recentKickTimestamps.clear()
                 lastNotificationLine = null
                 ScreenOcrHelper.release()
                 statusOverlay?.hide()
@@ -300,6 +318,81 @@ class RejoinAccessibilityService : AccessibilityService() {
         onExternalStateChanged?.invoke(false)
     }
 
+    private fun detectExplicitKick(normalizedText: String): String? {
+        if (normalizedText.isBlank()) return null
+        return KICK_MARKERS.firstOrNull { normalizedText.contains(it) }
+    }
+
+    private fun pruneWindow(queue: ArrayDeque<Long>, nowMs: Long, windowMs: Long) {
+        while (queue.isNotEmpty() && nowMs - queue.first() > windowMs) {
+            queue.removeFirst()
+        }
+    }
+
+    /**
+     * Enforces CLI-aligned safety limits before an automatic recovery relaunch:
+     *  - Explicit kicks: stops after 3 kicks within 10 minutes.
+     *  - All automatic relaunches (disconnect / kick / loading stall / crash):
+     *    stops if the app has already relaunched 5 times within 15 minutes
+     *    (i.e. on the >5th relaunch attempt).
+     *
+     * Returns the 1-based rolling recovery count (1..5) if recovery is allowed,
+     * or null if a safety limit was hit and monitoring was stopped.
+     */
+    private fun consumeRecoveryBudgetOrStop(
+        cfg: RejoinConfig,
+        reason: String,
+        sourceLabel: String,
+        isKick: Boolean = false,
+    ): Int? {
+        val nowMs = System.currentTimeMillis()
+        if (isKick) {
+            pruneWindow(recentKickTimestamps, nowMs, KICK_WINDOW_MS)
+            recentKickTimestamps.addLast(nowMs)
+            if (recentKickTimestamps.size >= MAX_KICKS_IN_WINDOW) {
+                val kickCount = recentKickTimestamps.size
+                Log.w(TAG, "Repeated kicks ($kickCount/$MAX_KICKS_IN_WINDOW in 10m via $sourceLabel) — stopping monitoring")
+                EventLogStore.record(
+                    fullMessage = "Monitoring stopped: kicked $kickCount times within 10 min ($reason via $sourceLabel)",
+                    hudMessage = "Kicked ${kickCount}x -> stopped",
+                )
+                RejoinEngine.notifyWebhook(
+                    cfg.webhookUrl,
+                    "Hoho Rejoiner stopped monitoring ${cfg.packageName}: kicked $kickCount times within 10 minutes ($reason via $sourceLabel)."
+                )
+                ConfigStore.setEnabled(this, false)
+                syncMonitorUiState(enabled = false)
+                wakeMonitorLoop()
+                onExternalStateChanged?.invoke(false)
+                return null
+            }
+        }
+
+        pruneWindow(recentRecoveryTimestamps, nowMs, RECOVERY_WINDOW_MS)
+        if (recentRecoveryTimestamps.size >= MAX_RECOVERIES_IN_WINDOW) {
+            Log.w(
+                TAG,
+                "Recovery limit exceeded (>$MAX_RECOVERIES_IN_WINDOW in 15m; latest: $reason via $sourceLabel) — stopping monitoring"
+            )
+            EventLogStore.record(
+                fullMessage = "Monitoring stopped: relaunched >$MAX_RECOVERIES_IN_WINDOW times within 15 min (latest: $reason via $sourceLabel)",
+                hudMessage = "Limit (>5/15m) -> stopped",
+            )
+            RejoinEngine.notifyWebhook(
+                cfg.webhookUrl,
+                "Hoho Rejoiner stopped monitoring ${cfg.packageName}: relaunched more than $MAX_RECOVERIES_IN_WINDOW times within 15 minutes (latest: $reason via $sourceLabel). Check Roblox or your connection before restarting."
+            )
+            ConfigStore.setEnabled(this, false)
+            syncMonitorUiState(enabled = false)
+            wakeMonitorLoop()
+            onExternalStateChanged?.invoke(false)
+            return null
+        }
+
+        recentRecoveryTimestamps.addLast(nowMs)
+        return recentRecoveryTimestamps.size
+    }
+
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
         val pkg = event.packageName?.toString()
@@ -377,7 +470,8 @@ class RejoinAccessibilityService : AccessibilityService() {
                     }
                     return@launch
                 }
-                val matchedRule = if (screenText.isNotEmpty()) {
+                val kickMatch = detectExplicitKick(screenText)
+                val matchedRule = kickMatch ?: if (screenText.isNotEmpty()) {
                     rules.badText.firstOrNull { screenText.contains(it) }
                 } else {
                     null
@@ -411,6 +505,7 @@ class RejoinAccessibilityService : AccessibilityService() {
                             matchedRule = matchedRule,
                             sourceLabel = "dialog",
                             launchBounds = lastFloatingBounds,
+                            isKick = kickMatch != null,
                         )
                     }
                 }
@@ -542,55 +637,66 @@ class RejoinAccessibilityService : AccessibilityService() {
                         continue
                     }
 
+                    var stoppedByLimit = false
                     recoveryInProgress = true
                     consecutiveAbsent = 0
                     try {
                         val latestCfg = ConfigStore.load(this@RejoinAccessibilityService)
                         if (latestCfg.enabled && !isPausedForSetupOrEdit()) {
-                            val boundsToUse = lastFloatingBounds
-                            val modeTag = if (boundsToUse != null || latestCfg.keepFloatingWindow) {
-                                "floating"
-                            } else {
-                                "normal"
-                            }
-                            Log.i(
-                                TAG,
-                                "Target ${latestCfg.packageName} absent (check $requiredChecks/$requiredChecks) - relaunching ($modeTag)"
-                            )
-                            updateStatusBadge(
-                                StatusOverlayManager.State.RECOVERING,
-                                "Roblox closed — relaunching",
-                            )
-                            EventLogStore.record(
-                                fullMessage = "Roblox closed — relaunching ($modeTag)",
-                                hudMessage = "Roblox closed -> relaunching",
-                            )
-                            val launched = RejoinEngine.launchDeeplink(
-                                ctx = this@RejoinAccessibilityService,
+                            val recoveryCount = consumeRecoveryBudgetOrStop(
                                 cfg = latestCfg,
-                                launchBounds = boundsToUse,
-                                clearTask = true,
-                                webhookMessage = "Roblox closed — relaunched ${latestCfg.packageName} ($modeTag)",
+                                reason = "Roblox closed",
+                                sourceLabel = "absence",
+                                isKick = false,
                             )
-                            if (launched) {
-                                EventLogStore.record(
-                                    fullMessage = "Relaunched ${latestCfg.packageName} ($modeTag)",
-                                    hudMessage = "Relaunched Roblox (OK)",
-                                )
-                                updateStatusBadge(
-                                    StatusOverlayManager.State.STARTING,
-                                    "Relaunched Roblox",
-                                )
+                            if (recoveryCount == null) {
+                                stoppedByLimit = true
                             } else {
-                                Log.w(TAG, "Automatic absence relaunch failed")
-                                EventLogStore.record(
-                                    fullMessage = "Relaunch blocked — allow Display Over Other Apps",
-                                    hudMessage = "Relaunch blocked",
+                                val boundsToUse = lastFloatingBounds
+                                val modeTag = if (boundsToUse != null || latestCfg.keepFloatingWindow) {
+                                    "floating"
+                                } else {
+                                    "normal"
+                                }
+                                Log.i(
+                                    TAG,
+                                    "Target ${latestCfg.packageName} absent (check $requiredChecks/$requiredChecks) - relaunching ($modeTag, $recoveryCount/$MAX_RECOVERIES_IN_WINDOW in 15m)"
                                 )
                                 updateStatusBadge(
-                                    StatusOverlayManager.State.ISSUE,
-                                    "Launch blocked (allow overlay)",
+                                    StatusOverlayManager.State.RECOVERING,
+                                    "Roblox closed — relaunching ($recoveryCount/$MAX_RECOVERIES_IN_WINDOW)",
                                 )
+                                EventLogStore.record(
+                                    fullMessage = "Roblox closed — relaunching ($modeTag, $recoveryCount/$MAX_RECOVERIES_IN_WINDOW in 15m)",
+                                    hudMessage = "Closed ($recoveryCount/$MAX_RECOVERIES_IN_WINDOW) -> launch",
+                                )
+                                val launched = RejoinEngine.launchDeeplink(
+                                    ctx = this@RejoinAccessibilityService,
+                                    cfg = latestCfg,
+                                    launchBounds = boundsToUse,
+                                    clearTask = true,
+                                    webhookMessage = "Roblox closed — relaunched ${latestCfg.packageName} ($modeTag, $recoveryCount/$MAX_RECOVERIES_IN_WINDOW in 15m)",
+                                )
+                                if (launched) {
+                                    EventLogStore.record(
+                                        fullMessage = "Relaunched ${latestCfg.packageName} ($modeTag)",
+                                        hudMessage = "Relaunched Roblox (OK)",
+                                    )
+                                    updateStatusBadge(
+                                        StatusOverlayManager.State.STARTING,
+                                        "Relaunched Roblox",
+                                    )
+                                } else {
+                                    Log.w(TAG, "Automatic absence relaunch failed")
+                                    EventLogStore.record(
+                                        fullMessage = "Relaunch blocked — allow Display Over Other Apps",
+                                        hudMessage = "Relaunch blocked",
+                                    )
+                                    updateStatusBadge(
+                                        StatusOverlayManager.State.ISSUE,
+                                        "Launch blocked (allow overlay)",
+                                    )
+                                }
                             }
                         }
                     } catch (e: Exception) {
@@ -601,6 +707,10 @@ class RejoinAccessibilityService : AccessibilityService() {
                         )
                     } finally {
                         recoveryInProgress = false
+                    }
+                    if (stoppedByLimit) {
+                        waitOrWake(OCR_INTERVAL_IDLE_MS)
+                        continue
                     }
                     waitOrWake((cfg.rejoinCooldownSeconds * 1_000L).coerceAtLeast(COLD_LAUNCH_GRACE_MS))
                     continue
@@ -638,7 +748,8 @@ class RejoinAccessibilityService : AccessibilityService() {
                     continue
                 }
 
-                val matchedRule = ocr?.fullText?.let { text ->
+                val kickMatch = ocr?.fullText?.let { detectExplicitKick(it) }
+                val matchedRule = kickMatch ?: ocr?.fullText?.let { text ->
                     rules.badText.firstOrNull { text.contains(it) }
                 }
 
@@ -737,6 +848,7 @@ class RejoinAccessibilityService : AccessibilityService() {
                             matchedRule = matchedRule,
                             sourceLabel = "OCR",
                             launchBounds = lastFloatingBounds,
+                            isKick = kickMatch != null,
                         )
                     }
                 } catch (e: Exception) {
@@ -765,13 +877,28 @@ class RejoinAccessibilityService : AccessibilityService() {
         matchedRule: String,
         sourceLabel: String,
         launchBounds: Rect?,
+        isKick: Boolean = false,
     ) {
+        val recoveryCount = consumeRecoveryBudgetOrStop(
+            cfg = cfg,
+            reason = matchedRule,
+            sourceLabel = sourceLabel,
+            isKick = isKick,
+        ) ?: return
+
         val tag = extractSafeRuleTag(matchedRule)
-        Log.i(TAG, "Confirmed '$matchedRule' via $sourceLabel — running force-stop + fresh relaunch")
-        updateStatusBadge(StatusOverlayManager.State.RECOVERING, "Closing Roblox…")
+        val kindLabel = if (isKick) "Kick" else "Disconnect"
+        Log.i(
+            TAG,
+            "Confirmed '$matchedRule' via $sourceLabel ($recoveryCount/$MAX_RECOVERIES_IN_WINDOW in 15m) — running force-stop + fresh relaunch"
+        )
+        updateStatusBadge(
+            StatusOverlayManager.State.RECOVERING,
+            "Closing Roblox ($recoveryCount/$MAX_RECOVERIES_IN_WINDOW)…",
+        )
         EventLogStore.record(
-            fullMessage = "Disconnect detected ($matchedRule via $sourceLabel) — closing Roblox",
-            hudMessage = "Issue ($tag) -> closing",
+            fullMessage = "$kindLabel detected ($matchedRule via $sourceLabel, $recoveryCount/$MAX_RECOVERIES_IN_WINDOW in 15m) — closing Roblox",
+            hudMessage = "Issue ($tag $recoveryCount/$MAX_RECOVERIES_IN_WINDOW) -> closing",
         )
 
         var forceStopped = false

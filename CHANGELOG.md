@@ -1,5 +1,15 @@
 # Changelog
 
+## Android APK v0.6.6 + CLI recovery parity — 2026-12-22
+
+- **CLI-Aligned Safety Limits & Auto-Stop (`RejoinAccessibilityService.kt`):**
+  - Stops monitoring automatically, logs to `EventLogStore`, and sends a Discord webhook alert if Roblox relaunches **more than 5 times within 15 minutes** (across disconnects, kicks, loading stalls, and crashes) or is **kicked 3 times within 10 minutes** (`Error Code 268` / explicit kick text), in addition to immediate stop on explicit bans (`267` / `600`).
+  - Rolling counters reset automatically when monitoring is stopped so fresh sessions start clean.
+- **Rust CLI recovery parity (`src/monitor.rs`):**
+  - Same rolling **>5 automatic recoveries in 15 minutes** guard across kick rejoins, disconnect/loading-stall recoveries, and process-absence cold launches. Exceeding the limit disables the target, logs an event, and sends a Discord webhook (`Recovery limit exceeded`).
+- **Automatic Post-Update APK Cache Cleanup (`GitHubUpdater.kt`, `RootHelper.kt`, `UpdateInstallReceiver.kt`, `MainActivity.kt`):**
+  - Ensures downloaded update APKs in `cacheDir/updates/` are always deleted immediately after install (including inside the root `pm install -r -S` shell command before process restart, in `try/finally` around `PackageInstaller.Session`, on `UpdateInstallReceiver` completion, and on app startup for any already-installed or stale APKs) so updates never waste device storage.
+
 ## Hoho Rejoiner v0.1.3 / Android APK v0.6.5 — 2026-12-22
 
 - **Roblox Public API Game Search & Place ID Verification (`src/roblox_api.rs`, `RobloxApi.kt`, `src/config/wizard.rs`, `src/cli.rs`, `MainActivity.kt`):**
