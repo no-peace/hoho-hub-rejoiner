@@ -8,6 +8,8 @@ import android.os.Build
 import android.os.SystemClock
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -399,7 +401,7 @@ object GitHubUpdater {
 
             val badList = readCleanStringList(json.optJSONArray("bad_text"), maxItems = 100)
             val clickList = readCleanStringList(json.optJSONArray("click_labels"), maxItems = 50)
-            if (badList.isEmpty() || clickList.isEmpty()) return null
+            if (badList.isEmpty()) return null
 
             ConfigStore.saveRules(context, DetectionRules(remoteVersion, badList, clickList))
             Log.i(TAG, "Updated live detection rules to v$remoteVersion (no APK install needed)")
@@ -545,7 +547,7 @@ object GitHubUpdater {
         }
     }
 
-    private fun httpDownloadToFile(
+    private suspend fun httpDownloadToFile(
         urlStr: String,
         dest: File,
         appVersion: String,
@@ -566,6 +568,7 @@ object GitHubUpdater {
                 setRequestProperty("Cache-Control", "no-cache")
             }
             if (conn.responseCode !in 200..299) return false
+            if (!conn.url.protocol.equals("https", ignoreCase = true)) return false
             val headerLength = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                 conn.contentLengthLong
             } else {
@@ -584,6 +587,7 @@ object GitHubUpdater {
                 FileOutputStream(dest).use { out ->
                     val buffer = ByteArray(64 * 1024)
                     while (true) {
+                        currentCoroutineContext().ensureActive()
                         val read = input.read(buffer)
                         if (read <= 0) break
                         written += read

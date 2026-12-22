@@ -4,11 +4,9 @@ import android.content.Context
 import com.scottyab.rootbeer.RootBeer
 import com.topjohnwu.superuser.Shell
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.coroutines.resume
 
 /**
  * Root access is optional. All shell creation and execution happens off the UI thread.
@@ -20,17 +18,22 @@ object RootHelper {
 
     private fun configureShell() {
         if (configured.compareAndSet(false, true)) {
-            Shell.setDefaultBuilder(Shell.Builder.create().setTimeout(20))
+            try {
+                Shell.setDefaultBuilder(Shell.Builder.create().setTimeout(20))
+            } catch (_: IllegalStateException) {
+                // Main shell was already initialized elsewhere; keep existing builder.
+            }
         }
     }
 
-    private suspend fun obtainShell(): Shell =
-        suspendCancellableCoroutine { continuation ->
-            configureShell()
-            Shell.getShell(null, Shell.GetShellCallback { shell ->
-                if (continuation.isActive) continuation.resume(shell)
-            })
+    private fun obtainShellBlocking(): Shell? {
+        configureShell()
+        return try {
+            Shell.getShell()
+        } catch (_: Exception) {
+            null
         }
+    }
 
     /**
      * Heuristic device-level root indicator check. A positive result suggests
@@ -58,7 +61,7 @@ object RootHelper {
                 if (forceRefresh) {
                     Shell.getCachedShell()?.waitAndClose(2, TimeUnit.SECONDS)
                 }
-                obtainShell().isRoot
+                obtainShellBlocking()?.isRoot == true
             } catch (_: Exception) {
                 false
             }
@@ -67,7 +70,7 @@ object RootHelper {
     suspend fun forceStop(packageName: String): Boolean = withContext(Dispatchers.IO) {
         if (!packagePattern.matches(packageName)) return@withContext false
         try {
-            val shell = Shell.getCachedShell() ?: obtainShell()
+            val shell = Shell.getCachedShell() ?: obtainShellBlocking() ?: return@withContext false
             if (!shell.isRoot) return@withContext false
             val command = Shell.cmd("am force-stop $packageName").enqueue()
             try {
@@ -94,7 +97,7 @@ object RootHelper {
                 val safeName = canonical.name
                 if (!Regex("^[A-Za-z0-9._-]+$").matches(safeName)) return@withContext false
 
-                val shell = Shell.getCachedShell() ?: obtainShell()
+                val shell = Shell.getCachedShell() ?: obtainShellBlocking() ?: return@withContext false
                 if (!shell.isRoot) return@withContext false
 
                 val tmpPath = "/data/local/tmp/hoho-rejoiner-update.apk"
@@ -125,7 +128,7 @@ object RootHelper {
                 if (!canonical.toPath().startsWith(cacheRoot)) return@withContext false
                 if (!Regex("^[A-Za-z0-9._-]+$").matches(canonical.name)) return@withContext false
 
-                val shell = Shell.getCachedShell() ?: obtainShell()
+                val shell = Shell.getCachedShell() ?: obtainShellBlocking() ?: return@withContext false
                 if (!shell.isRoot) return@withContext false
 
                 val destQuoted = "'" + canonical.absolutePath.replace("'", "'\\''") + "'"

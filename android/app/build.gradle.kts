@@ -11,8 +11,8 @@ android {
         applicationId = "com.hohohub.rejoiner"
         minSdk = 24
         targetSdk = 34
-        versionCode = 9
-        versionName = "0.6.3"
+        versionCode = 10
+        versionName = "0.6.4"
     }
 
     val releaseStorePath = System.getenv("HOHO_KEYSTORE_PATH")?.takeIf { it.isNotBlank() }

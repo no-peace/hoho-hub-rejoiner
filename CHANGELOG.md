@@ -1,5 +1,13 @@
 # Changelog
 
+## Hoho Rejoiner v0.1.1 / Android APK v0.6.4 — 2026-12-22
+
+- Windows installer hardening: Validate required GitHub release assets before reading their download URLs.
+- Windows self-updater lifecycle: Keep staged update files available until the detached replacement helper completes; the helper owns cleanup.
+- Android CLI terminal-state handling: Do not report a successful force-stop when the backend returns false; surface an explicit unconfirmed stop result.
+- Android application reliability: Use a single daemon webhook executor, make webhook downloads cancellable, reject insecure redirected download URLs, and accept valid rule sets without optional click labels.
+- Release distribution: Refresh Windows x64 and Android CLI binaries for ARM64, ARMv7, x86 and x86_64, plus the release-signed Android APK v0.6.4.
+
 All notable changes to Hoho Rejoiner are documented here.
 
 ## Android APK [0.6.3] — 2026-12-22

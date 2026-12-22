@@ -380,11 +380,23 @@ pub fn probe_local_login_state(package: &str) -> Result<crate::login_state::Logi
     let _ = std::fs::remove_file(&tmp_path);
 
     let physical_display = (|| -> Option<String> {
+        let viewport_line = run_privileged(
+            "dumpsys display | grep -m1 DisplayViewport",
+            Duration::from_secs(5),
+        )
+        .ok();
         let windows = run_privileged("dumpsys window displays", Duration::from_secs(5)).ok()?;
         if !windows.success() {
             return None;
         }
         let logical = crate::adb::parse_focused_display_id(&windows.stdout, package)?;
+        if let Some(vp) =
+            viewport_line.filter(|o| o.success() && o.stdout.contains("DisplayViewport{"))
+        {
+            if let Some(phys) = crate::adb::parse_physical_display_id(&vp.stdout, logical) {
+                return Some(phys);
+            }
+        }
         let displays = run_privileged("dumpsys display", Duration::from_secs(5)).ok()?;
         if !displays.success() {
             return None;

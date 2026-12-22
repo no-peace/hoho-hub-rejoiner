@@ -17,6 +17,7 @@ use crate::{paths::AppPaths, ui};
 const MANIFEST_URL: &str =
     "https://raw.githubusercontent.com/no-peace/hoho-hub-rejoiner/main/updates/stable.json";
 const CHECK_INTERVAL: u64 = 24 * 60 * 60;
+const MAX_BINARY_BYTES: u64 = 32 * 1024 * 1024;
 
 #[derive(Debug, Deserialize)]
 struct UpdateManifest {
@@ -77,12 +78,24 @@ pub fn check_and_prompt(paths: &AppPaths, force: bool) -> Result<CheckResult> {
         .timeout(Duration::from_secs(12))
         .redirects(5)
         .build();
+    let download_agent = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(15))
+        .timeout_read(Duration::from_secs(30))
+        .redirects(5)
+        .build();
+    let manifest_url = if force {
+        let ts = now_seconds();
+        format!("{MANIFEST_URL}?t={ts}")
+    } else {
+        MANIFEST_URL.to_owned()
+    };
     let manifest_body = match agent
-        .get(MANIFEST_URL)
+        .get(&manifest_url)
         .set(
             "User-Agent",
             concat!("Hoho-Rejoiner/", env!("CARGO_PKG_VERSION")),
         )
+        .set("Cache-Control", "no-cache, no-store, max-age=0")
         .call()
     {
         Ok(response) => response.into_string().ok(),
@@ -127,7 +140,7 @@ pub fn check_and_prompt(paths: &AppPaths, force: bool) -> Result<CheckResult> {
     if !matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes") {
         return Ok(CheckResult::Declined(remote));
     }
-    install_release(paths, &agent, &manifest)?;
+    install_release(paths, &agent, &download_agent, &manifest)?;
     Ok(CheckResult::Available(remote))
 }
 
@@ -155,7 +168,12 @@ fn now_seconds() -> u64 {
         .as_secs()
 }
 
-fn install_release(paths: &AppPaths, agent: &ureq::Agent, manifest: &UpdateManifest) -> Result<()> {
+fn install_release(
+    paths: &AppPaths,
+    agent: &ureq::Agent,
+    download_agent: &ureq::Agent,
+    manifest: &UpdateManifest,
+) -> Result<()> {
     if !cfg!(any(target_os = "android", windows)) {
         bail!("Automatic binary updates are supported on Android/Termux and Windows.");
     }
@@ -238,7 +256,7 @@ fn install_release(paths: &AppPaths, agent: &ureq::Agent, manifest: &UpdateManif
     fs::create_dir_all(&stage_dir)?;
     let staged = stage_dir.join("rejoiner.new");
     let result = (|| -> Result<()> {
-        download_to(agent, &asset.browser_download_url, &staged)?;
+        download_to(download_agent, &asset.browser_download_url, &staged)?;
         let sums_text = read_url(agent, &sums.browser_download_url)?;
         let expected = sums_text
             .lines()
@@ -309,8 +327,16 @@ fn install_release(paths: &AppPaths, agent: &ureq::Agent, manifest: &UpdateManif
             bail!("Automatic binary updates are supported on Android/Termux and Windows.");
         }
     })();
+    // Android replaces the running executable synchronously, so its staging
+    // directory can be removed here. Windows hands cleanup to the detached
+    // PowerShell helper, which still needs the staged binary and script after
+    // this process exits. On Windows, clean up only when scheduling failed.
     #[cfg(target_os = "android")]
     let _ = fs::remove_dir_all(&stage_dir);
+    #[cfg(windows)]
+    if result.is_err() {
+        let _ = fs::remove_dir_all(&stage_dir);
+    }
     result
 }
 
@@ -394,7 +420,12 @@ fn download_to(agent: &ureq::Agent, url: &str, path: &Path) -> Result<()> {
         .call()
         .context("Could not download the release binary")?;
     let mut file = fs::File::create(path)?;
-    io::copy(&mut response.into_reader(), &mut file)?;
+    let mut limited = response.into_reader().take(MAX_BINARY_BYTES + 1);
+    let written = io::copy(&mut limited, &mut file)?;
+    if written > MAX_BINARY_BYTES {
+        let _ = fs::remove_file(path);
+        bail!("Downloaded release binary exceeded the {MAX_BINARY_BYTES}-byte size limit.");
+    }
     file.sync_all()?;
     Ok(())
 }

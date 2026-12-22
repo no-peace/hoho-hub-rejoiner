@@ -31,7 +31,8 @@ function Get-ExecutableVersion([string]$Path) {
 try {
     New-Item -ItemType Directory -Force -Path $Stage | Out-Null
     Write-Host "Checking Hoho Rejoiner stable release..." -ForegroundColor Cyan
-    $manifest = Invoke-RestMethod -Uri $ManifestUrl -Headers @{ "User-Agent" = "Hoho-Rejoiner-Installer" }
+    $cacheBust = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+    $manifest = Invoke-RestMethod -Uri "$ManifestUrl?t=$cacheBust" -Headers @{ "User-Agent" = "Hoho-Rejoiner-Installer"; "Cache-Control" = "no-cache" }
     if ($manifest.schema_version -ne 1 -or $manifest.channel -ne "stable") {
         Stop-Install "The stable release manifest is invalid."
     }
@@ -74,6 +75,16 @@ try {
     $sums = $release.assets | Where-Object name -eq "SHA256SUMS.txt" | Select-Object -First 1
     if (-not $asset -or -not $sums) {
         Stop-Install "The release is missing the Windows executable or SHA256SUMS.txt."
+    }
+    if ([string]::IsNullOrWhiteSpace($asset.browser_download_url) -or [string]::IsNullOrWhiteSpace($sums.browser_download_url)) {
+        Stop-Install "The release contains an asset without a download URL."
+    }
+    $releaseHost = "https://" + "github.com/" + $Repository + "/releases/download/" + $manifest.tag + "/"
+    if (-not $asset -or -not $sums) {
+        Stop-Install "The release is missing the Windows executable or SHA256SUMS.txt."
+    }
+    if (-not $asset.browser_download_url.StartsWith($releaseHost, [System.StringComparison]::OrdinalIgnoreCase) -or -not $sums.browser_download_url.StartsWith($releaseHost, [System.StringComparison]::OrdinalIgnoreCase)) {
+        Stop-Install "GitHub returned an unexpected release asset URL."
     }
 
     $binaryPath = Join-Path $Stage $AssetName

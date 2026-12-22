@@ -375,14 +375,20 @@ pub fn run(
                         )),
                     };
                     #[cfg(not(windows))]
-                    let stop_result: Result<()> = {
-                        let _ = runtime.backend.force_stop(&runtime.target.package);
-                        Ok(())
+                    let stop_result: Result<()> = match
+                        runtime.backend.force_stop(&runtime.target.package)
+                    {
+                        Ok(true) => Ok(()),
+                        Ok(false) => Err(anyhow::anyhow!(
+                            "Device backend did not confirm the Roblox force-stop; the operation may be unsupported or skipped."
+                        )),
+                        Err(error) => Err(error.context("Could not force-stop Roblox after an experience restriction")),
                     };
                     match stop_result {
                         Ok(()) => {
                             runtime.state.state = "stopped (experience restriction)".into();
                             runtime.state.last_error = reason.clone();
+                            #[cfg(windows)]
                             let detail = format!(
                                 "{} · VM {} stopped. {}",
                                 runtime.target.name,
@@ -392,8 +398,15 @@ pub fn run(
                                     .map_or_else(|| "unknown".into(), |vm| vm.to_string()),
                                 reason
                             );
+                            #[cfg(not(windows))]
+                            let detail =
+                                format!("{} · Roblox stopped. {}", runtime.target.name, reason);
+                            #[cfg(windows)]
+                            let title = "Roblox experience restriction — MuMu stopped";
+                            #[cfg(not(windows))]
+                            let title = "Roblox experience restriction — stopped";
                             let _ = webhook.notify(
-                                "Roblox experience restriction — MuMu stopped",
+                                title,
                                 &detail,
                                 &format!("terminal-stop:{}", runtime.target.name),
                             );

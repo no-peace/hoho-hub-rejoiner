@@ -2,8 +2,8 @@
 
 The Android APK provides graphical setup, an on-screen floating status HUD, and automatic recovery based on Android Accessibility + on-device OCR. It supports any Roblox experience through a configurable Place ID or Roblox game / share / private-server link.
 
-**Platform:** Android 7.0+ (API 24; Android 11+ for non-root screen OCR)  
-**APK version:** `0.6.3`  
+**Platform:** Android 7.0+ (API 24; Android 11+ for non-root screen OCR)
+**APK version:** `0.6.4`
 **Package:** `com.hohohub.rejoiner`
 
 ## What is required
@@ -33,7 +33,7 @@ You do not need Termux, a terminal emulator, Android Studio, or root access to u
 9. Tap **Step 3 · Allow Display Over Other Apps** so the floating HUD and Android 10–15 background relaunches work reliably.
 10. Tap **Start monitoring** — the app saves your settings, attaches the floating status HUD and active notification, and immediately opens Roblox into your target experience.
 
-## Key Features (`v0.6.3`)
+## Key Features (`v0.6.4`)
 
 - **Full Force-Stop + Fresh Relaunch on Disconnect:** Detects in-game Roblox disconnect modals (Error Codes 266, 268, 272, 277, 278, 279, 529, 1026, network errors, and kicks) via on-device ML Kit OCR and Accessibility tree checks, then force-stops Roblox cleanly (via root `am force-stop` when root mode is enabled, or automated **App Info → Force stop → OK** on non-root devices — never opening Storage or touching app data/login) and relaunches your saved experience fresh.
 - **Draggable, minimizable Floating Status HUD + Shared Event Log:** Pure native View overlay (`TYPE_APPLICATION_OVERLAY` with `TYPE_ACCESSIBILITY_OVERLAY` fallback, ~1–2 MB RAM) displaying a colored status indicator (`Running` / `Floating` / `Working` / `Waiting`), the last 4 timestamped events synced with `MainActivity`'s activity log (routine heartbeats never overwrite real recovery events), a **Minimize (`—`)** button (collapses to a tiny draggable `"HR"` pill), and a **Stop (`■`)** button.

@@ -11,12 +11,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.net.HttpURLConnection
 import java.net.URL
-import kotlin.concurrent.thread
+import java.util.concurrent.Executors
 
 object RejoinEngine {
     private const val TAG = "HohoRejoin"
     @Volatile private var lastRejoinMs: Long = 0L
     private const val DEFAULT_COOLDOWN_SECONDS = 10
+    private val webhookExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "HohoWebhook").apply { isDaemon = true }
+    }
 
     fun canRejoinNow(cooldownSeconds: Int = DEFAULT_COOLDOWN_SECONDS): Boolean =
         System.currentTimeMillis() - lastRejoinMs >= cooldownSeconds.coerceIn(3, 120) * 1_000L
@@ -127,13 +130,13 @@ object RejoinEngine {
 
     fun notifyWebhook(url: String, text: String) {
         if (url.isBlank()) return
-        thread(name = "HohoWebhook") {
+        webhookExecutor.execute {
             var conn: HttpURLConnection? = null
             try {
                 val safeUrl = URL(url)
                 if (safeUrl.protocol != "https" ||
                     (safeUrl.host != "discord.com" && safeUrl.host != "discordapp.com") ||
-                    !safeUrl.path.startsWith("/api/webhooks/")) return@thread
+                    !safeUrl.path.startsWith("/api/webhooks/")) return@execute
 
                 conn = safeUrl.openConnection() as HttpURLConnection
                 conn.requestMethod = "POST"
