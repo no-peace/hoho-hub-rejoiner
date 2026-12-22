@@ -86,8 +86,11 @@ if confirm "Permanently delete all Rejoiner user data?"; then
     printf 'Type DELETE to confirm: '
     IFS= read -r final_answer
     if [[ "$final_answer" == "DELETE" ]]; then
-        rm -rf "$HOME/.config/hoho-rejoiner" "$HOME/.local/share/hoho-rejoiner" \
-            "$HOME/.local/state/hoho-rejoiner" "$HOME/.cache/hoho-rejoiner"
+        rm -rf \
+            "${XDG_CONFIG_HOME:-$HOME/.config}/hoho-rejoiner" \
+            "${XDG_DATA_HOME:-$HOME/.local/share}/hoho-rejoiner" \
+            "${XDG_STATE_HOME:-$HOME/.local/state}/hoho-rejoiner" \
+            "${XDG_RUNTIME_DIR:-$HOME/.cache}/hoho-rejoiner"
         ok "Removed Rejoiner user data."
     else
         info "User data preserved."

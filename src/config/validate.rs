@@ -192,9 +192,26 @@ pub(super) fn valid_discord_webhook(value: &str) -> bool {
 }
 pub(super) fn valid_roblox_link(value: &str) -> bool {
     if value.len() > 4096
-        || value
-            .chars()
-            .any(|character| character.is_whitespace() || character.is_control())
+        || value.chars().any(|character| {
+            character.is_whitespace()
+                || character.is_control()
+                || matches!(
+                    character,
+                    ';' | '|'
+                        | '`'
+                        | '$'
+                        | '('
+                        | ')'
+                        | '<'
+                        | '>'
+                        | '\\'
+                        | '"'
+                        | '\''
+                        | '{'
+                        | '}'
+                        | '!'
+                )
+        })
     {
         return false;
     }

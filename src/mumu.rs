@@ -319,7 +319,13 @@ impl crate::device::DeviceBackend for MumuBackend {
                 .map(|(_, backend)| backend.clone())
                 .context("MuMu backend was not initialized")?
         };
-        backend.login_state(package)
+        let result = backend.login_state(package);
+        if result.is_err() {
+            if let Ok(mut guard) = self.backend.lock() {
+                *guard = None;
+            }
+        }
+        result
     }
 
     fn launch(&self, target: &crate::config::TargetConfig) -> Result<()> {

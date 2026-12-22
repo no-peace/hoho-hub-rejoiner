@@ -1,4 +1,4 @@
-﻿# Troubleshooting
+# Troubleshooting
 
 Start with built-in diagnostics:
 
@@ -12,12 +12,12 @@ rejoiner paths
 
 ## Android APK (`com.hohohub.rejoiner`)
 
-### Android 13â€“15 says "Restricted setting" when enabling Accessibility
+### Android 13–15 says "Restricted setting" when enabling Accessibility
 
 Android blocks Accessibility for sideloaded APKs until unlocked once:
-1. Open **Settings â†’ Apps â†’ Hoho Rejoiner**.
-2. Tap the **3-dot menu (â‹®)** in the top-right corner â†’ tap **Allow restricted settings** and authenticate.
-3. Return to **Settings â†’ Accessibility â†’ Hoho Rejoiner** and enable it.
+1. Open **Settings → Apps → Hoho Rejoiner**.
+2. Tap the **3-dot menu (⋮)** in the top-right corner → tap **Allow restricted settings** and authenticate.
+3. Return to **Settings → Accessibility → Hoho Rejoiner** and enable it.
 
 ### Tapping "Start monitoring" shows a message instead of opening Roblox
 
@@ -28,25 +28,25 @@ Android blocks Accessibility for sideloaded APKs until unlocked once:
 
 ### Disconnect modal stays on screen (APK)
 
-- On-device screen OCR requires **Android 11+** (or optional root mode on Android 7â€“10).
+- On-device screen OCR requires **Android 11+** (or optional root mode on Android 7–10).
 - Tap **Check & install update now** to pull the latest `updates/rules.json` patterns (no APK reinstall needed).
-- Check your **Speed & Timing** settings â€” **Fast** scans every `6s` with `1` check; **Balanced** scans every `12s` with `2` checks.
-- On confirmed disconnect, Hoho Rejoiner force-stops Roblox cleanly (via root `am force-stop` when root mode is enabled, or automated **App Info â†’ Force stop â†’ OK** on non-root devices â€” never touching app storage or login data) and relaunches fresh. If an OEM Settings skin uses unusual labels, it falls back automatically to Home + fresh-task relaunch.
+- Check your **Speed & Timing** settings — **Fast** scans every `6s` with `1` check; **Balanced** scans every `12s` with `2` checks.
+- On confirmed disconnect, Hoho Rejoiner force-stops Roblox cleanly (via root `am force-stop` when root mode is enabled, or automated **App Info → Force stop → OK** on non-root devices — never touching app storage or login data) and relaunches fresh. If an OEM Settings skin uses unusual labels, it falls back automatically to Home + fresh-task relaunch.
 
-### Roblox does not relaunch after closing on Android 10â€“15 (APK)
+### Roblox does not relaunch after closing on Android 10–15 (APK)
 
 Modern Android and OEM ROMs (MIUI/HyperOS, ColorOS/OxygenOS, One UI, Vivo) block background activity launches unless overlay permission is granted:
-1. Tap **Step 3 Â· Allow Display Over Other Apps** inside Hoho Rejoiner and enable it.
-2. On Xiaomi/HyperOS, Vivo, or OPPO/Realme phones, also check **Settings â†’ Apps â†’ Hoho Rejoiner â†’ Permissions / Other permissions** and allow **Display pop-up windows while running in the background**.
+1. Tap **Step 3 · Allow Display Over Other Apps** inside Hoho Rejoiner and enable it.
+2. On Xiaomi/HyperOS, Vivo, or OPPO/Realme phones, also check **Settings → Apps → Hoho Rejoiner → Permissions / Other permissions** and allow **Display pop-up windows while running in the background**.
 3. Confirm your chosen preset (for example **Fast**) was saved by checking the `Speed:` line in the top readiness box.
 
 ### Android stops the APK in the background
 
-Tap **Step 2 Â· Allow Unrestricted Battery** inside Hoho Rejoiner and lock the app in your OEM's recents/background settings if your phone vendor kills background Accessibility services aggressively.
+Tap **Step 2 · Allow Unrestricted Battery** inside Hoho Rejoiner and lock the app in your OEM's recents/background settings if your phone vendor kills background Accessibility services aggressively.
 
 ### Stopping monitoring and clearing the notification / HUD
 
-Tap **Stop monitoring** inside the app, tap **â– ** on the floating status HUD, or tap **Stop monitoring** on the active notification. Both the foreground notification and floating HUD disappear immediately.
+Tap **Stop monitoring** inside the app, tap **■** on the floating status HUD, or tap **Stop monitoring** on the active notification. Both the foreground notification and floating HUD disappear immediately.
 
 ---
 
@@ -54,7 +54,7 @@ Tap **Stop monitoring** inside the app, tap **â– ** on the floating status H
 
 ### "Requirements Not Met (Non-Root Phone)" or `/proc` restricted warning
 
-On non-root Android 10â€“15, Termux cannot read other apps' `/proc` entries directly. Instead of looping blindly, Rejoiner requires Android's built-in **Wireless Debugging** (`pkg install -y android-tools`):
+On non-root Android 10–15, Termux cannot read other apps' `/proc` entries directly. Instead of looping blindly, Rejoiner requires Android's built-in **Wireless Debugging** (`pkg install -y android-tools`):
 1. Pair once in Split Screen: `rejoiner adb pair IP:PAIR_PORT`
 2. Connect using the main port: `rejoiner adb connect IP:MAIN_PORT`
 3. Assign to your profile: `rejoiner target device "Main Phone" IP:MAIN_PORT`
@@ -64,7 +64,7 @@ See [Non-Root Android Setup Guide](NON-ROOT-ANDROID-GUIDE.md) for full steps.
 ### Non-root Termux says ADB device is offline after a phone reboot
 
 Android assigns a new Wireless Debugging port on every reboot. You do **not** need to pair again:
-1. Turn ON **Developer options â†’ Wireless debugging** and note the new `IP:PORT`.
+1. Turn ON **Developer options → Wireless debugging** and note the new `IP:PORT`.
 2. Run:
    ```sh
    rejoiner adb connect IP:NEW_PORT
@@ -116,11 +116,11 @@ rejoiner target mumu "Account 1" 0
 
 ### ADB shows no connected device or `device unavailable`
 
-Run `rejoiner mumu endpoints` and `rejoiner adb list`. The VM may still be booting or ADB may have refreshed its port â€” Rejoiner queries live MuMu inventory automatically rather than using fixed ports. For non-MuMu ADB devices, reconnect with `rejoiner adb connect HOST:PORT`.
+Run `rejoiner mumu endpoints` and `rejoiner adb list`. The VM may still be booting or ADB may have refreshed its port — Rejoiner queries live MuMu inventory automatically rather than using fixed ports. For non-MuMu ADB devices, reconnect with `rejoiner adb connect HOST:PORT`.
 
 ### Windows OCR does not detect disconnect screens
 
-Windows CLI uses the native `Windows.Media.Ocr` API. Ensure an English language pack with OCR support is installed in Windows Settings â†’ Time & language â†’ Language & region.
+Windows CLI uses the native `Windows.Media.Ocr` API. Ensure an English language pack with OCR support is installed in Windows Settings → Time & language → Language & region.
 
 ### Two MuMu instances disconnect each other's Roblox session
 

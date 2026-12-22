@@ -295,8 +295,12 @@ pub fn classify(xml: &str, expected_package: &str) -> Result<LoginState> {
     let ban_code_markers = [
         "error code: 267",
         "error code 267",
+        "code:267",
+        "code: 267",
         "error code: 600",
         "error code 600",
+        "code:600",
+        "code: 600",
     ];
     let has_ban_phrase = nodes.iter().any(|node| {
         (node.class.contains("textview") || node.class.contains("webview"))
@@ -345,7 +349,7 @@ pub fn classify(xml: &str, expected_package: &str) -> Result<LoginState> {
     let disconnect_phrases = DISCONNECT_MARKERS;
     let experience_disconnected = nodes.iter().any(|node| {
         (node.class.contains("textview") || node.class.contains("webview"))
-            && node.has_label(&disconnect_phrases)
+            && node.has_label(disconnect_phrases)
     }) || nodes.iter().any(|node| {
         let blob = format!("{} {}", node.text.as_str(), node.content_desc.as_str());
         blob.contains("disconnected")
@@ -476,8 +480,12 @@ pub fn classify_ocr(text: &str) -> LoginState {
     let ban_code_markers = [
         "error code: 267",
         "error code 267",
+        "code:267",
+        "code: 267",
         "error code: 600",
         "error code 600",
+        "code:600",
+        "code: 600",
     ];
     let has_ban_code = contains_any(&normalized, &ban_code_markers);
     if contains_any(&normalized, &ban_markers)
@@ -550,11 +558,11 @@ pub fn classify_ocr(text: &str) -> LoginState {
     // Roblox's Home/Discover navigation is not evidence of an experience
     // session. Two independent navigation markers are enough to keep the
     // result Unknown, even when game cards contribute lots of other words.
-    let home_markers = [
-        "search games",
+    // Match single-word navigation labels on token boundaries so words like
+    // "homework" or "homestead" do not collide with "home".
+    let home_phrase_markers = ["search games", "recommended for you", "continue playing"];
+    let home_word_markers = [
         "discover",
-        "recommended for you",
-        "continue playing",
         "home",
         "avatar",
         "robux",
@@ -563,10 +571,19 @@ pub fn classify_ocr(text: &str) -> LoginState {
         "messages",
         "profile",
     ];
-    let home_marker_count = home_markers
+    let mut home_marker_count = home_phrase_markers
         .iter()
         .filter(|marker| normalized.contains(**marker))
         .count();
+    let mut seen_home_words = [false; 8];
+    for word in normalized.split(|character: char| !character.is_ascii_alphanumeric()) {
+        if let Some(index) = home_word_markers.iter().position(|marker| *marker == word) {
+            if !seen_home_words[index] {
+                seen_home_words[index] = true;
+                home_marker_count += 1;
+            }
+        }
+    }
     if home_marker_count >= 2 {
         return LoginState::Unknown;
     }
@@ -796,7 +813,10 @@ mod tests {
             classify(&idle_timeout).unwrap(),
             LoginState::ExperienceDisconnected
         );
-        assert_eq!(classify(&idle_code_only).unwrap(), LoginState::ExperienceDisconnected);
+        assert_eq!(
+            classify(&idle_code_only).unwrap(),
+            LoginState::ExperienceDisconnected
+        );
     }
 
     #[test]
@@ -930,7 +950,18 @@ mod tests {
             classify_ocr(idle_timeout),
             LoginState::ExperienceDisconnected
         );
-        assert_eq!(classify_ocr("Error Code: 278"), LoginState::ExperienceDisconnected);
+        assert_eq!(
+            classify_ocr("Error Code: 278"),
+            LoginState::ExperienceDisconnected
+        );
+        assert_eq!(
+            classify_ocr("Disconnected Code: 267"),
+            LoginState::ExperienceBanned
+        );
+        assert_eq!(
+            classify_ocr("Homework quest level 12 coins 500 battle arena homestead"),
+            LoginState::ExperienceActive
+        );
     }
 
     #[test]

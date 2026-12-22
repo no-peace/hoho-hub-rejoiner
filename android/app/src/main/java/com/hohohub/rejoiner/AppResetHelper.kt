@@ -187,6 +187,17 @@ object AppResetHelper {
         NOT_FOUND,
     }
 
+    private fun AccessibilityNodeInfo?.recycleCompat() {
+        if (this == null) return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            try {
+                @Suppress("DEPRECATION")
+                this.recycle()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
     private suspend fun waitForSettingsWindow(
         service: AccessibilityService,
         timeoutMs: Long,
@@ -194,9 +205,9 @@ object AppResetHelper {
     ): Boolean {
         val deadline = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < deadline && isStillEnabled()) {
-            val roots = collectSettingsRoots(service)
+            val roots = collectSettingsRoots(service, includeSystemDialogs = false)
             val ready = roots.isNotEmpty()
-            roots.forEach { try { it.recycle() } catch (_: Exception) { } }
+            roots.forEach { it.recycleCompat() }
             if (ready) return true
             delay(180L)
         }
@@ -210,7 +221,7 @@ object AppResetHelper {
     ): Boolean {
         val deadline = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < deadline && isStillEnabled()) {
-            val roots = collectSettingsRoots(service)
+            val roots = collectSettingsRoots(service, includeSystemDialogs = true)
             var clicked = false
             try {
                 for (root in roots) {
@@ -227,7 +238,7 @@ object AppResetHelper {
                     }
                 }
             } finally {
-                roots.forEach { try { it.recycle() } catch (_: Exception) { } }
+                roots.forEach { it.recycleCompat() }
             }
             if (clicked) return true
             delay(180L)
@@ -241,7 +252,7 @@ object AppResetHelper {
         exactOnly: Boolean,
         dryRunCheckDisabled: Boolean = false,
     ): ClickOutcome {
-        val roots = collectSettingsRoots(service)
+        val roots = collectSettingsRoots(service, includeSystemDialogs = false)
         try {
             var sawDisabled = false
             for (root in roots) {
@@ -257,48 +268,54 @@ object AppResetHelper {
             }
             return if (sawDisabled) ClickOutcome.FOUND_DISABLED else ClickOutcome.NOT_FOUND
         } finally {
-            roots.forEach { try { it.recycle() } catch (_: Exception) { } }
+            roots.forEach { it.recycleCompat() }
         }
     }
 
-    private fun collectSettingsRoots(service: AccessibilityService): List<AccessibilityNodeInfo> {
+    private fun collectSettingsRoots(
+        service: AccessibilityService,
+        includeSystemDialogs: Boolean,
+    ): List<AccessibilityNodeInfo> {
         val result = ArrayList<AccessibilityNodeInfo>()
         try {
             val active = service.rootInActiveWindow
             if (active != null) {
                 val pkg = active.packageName?.toString().orEmpty()
-                if (isSettingsPackage(pkg)) {
+                if (isAllowedResetPackage(pkg, includeSystemDialogs)) {
                     result.add(active)
                 } else {
-                    try { active.recycle() } catch (_: Exception) { }
+                    active.recycleCompat()
                 }
             }
-            if (result.isNotEmpty()) return result
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 val perDisplay = service.windowsOnAllDisplays
                 for (i in 0 until perDisplay.size()) {
                     val winList = perDisplay.valueAt(i) ?: continue
                     for (win in winList) {
-                        if (win.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
+                        if (win.type != AccessibilityWindowInfo.TYPE_APPLICATION &&
+                            !(includeSystemDialogs && win.type == AccessibilityWindowInfo.TYPE_SYSTEM)
+                        ) continue
                         val root = try { win.root } catch (_: Exception) { null } ?: continue
                         val pkg = root.packageName?.toString().orEmpty()
-                        if (isSettingsPackage(pkg)) {
+                        if (isAllowedResetPackage(pkg, includeSystemDialogs)) {
                             result.add(root)
                         } else {
-                            try { root.recycle() } catch (_: Exception) { }
+                            root.recycleCompat()
                         }
                     }
                 }
             } else {
                 for (win in service.windows) {
-                    if (win.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
+                    if (win.type != AccessibilityWindowInfo.TYPE_APPLICATION &&
+                        !(includeSystemDialogs && win.type == AccessibilityWindowInfo.TYPE_SYSTEM)
+                    ) continue
                     val root = try { win.root } catch (_: Exception) { null } ?: continue
                     val pkg = root.packageName?.toString().orEmpty()
-                    if (isSettingsPackage(pkg)) {
+                    if (isAllowedResetPackage(pkg, includeSystemDialogs)) {
                         result.add(root)
                     } else {
-                        try { root.recycle() } catch (_: Exception) { }
+                        root.recycleCompat()
                     }
                 }
             }
@@ -307,8 +324,9 @@ object AppResetHelper {
         return result
     }
 
-    private fun isSettingsPackage(pkg: String): Boolean {
+    private fun isAllowedResetPackage(pkg: String, includeSystemDialogs: Boolean): Boolean {
         if (pkg.isBlank()) return false
+        if (includeSystemDialogs && pkg == "android") return true
         return pkg in SETTINGS_PACKAGES || pkg.contains("settings", ignoreCase = true)
     }
 
@@ -321,7 +339,7 @@ object AppResetHelper {
         depth: Int = 0,
         budget: IntArray = intArrayOf(0),
     ): ClickOutcome {
-        if (node == null || depth > 14 || budget[0] >= 250) return ClickOutcome.NOT_FOUND
+        if (node == null || depth > 20 || budget[0] >= 600) return ClickOutcome.NOT_FOUND
         budget[0]++
 
         var sawDisabled = false
@@ -349,7 +367,7 @@ object AppResetHelper {
             }
 
             for (i in 0 until node.childCount) {
-                if (budget[0] >= 250) break
+                if (budget[0] >= 600) break
                 val child = node.getChild(i) ?: continue
                 val res = try {
                     findAndClickInTree(
@@ -362,7 +380,7 @@ object AppResetHelper {
                         budget = budget,
                     )
                 } finally {
-                    try { child.recycle() } catch (_: Exception) { }
+                    child.recycleCompat()
                 }
                 if (res == ClickOutcome.CLICKED) return ClickOutcome.CLICKED
                 if (res == ClickOutcome.FOUND_DISABLED) sawDisabled = true
@@ -413,14 +431,14 @@ object AppResetHelper {
                     }
                 }
                 val parent = current.parent
-                ownedParent?.recycle()
+                ownedParent.recycleCompat()
                 ownedParent = parent
                 current = parent
                 hops++
             }
             return ClickOutcome.NOT_FOUND
         } finally {
-            try { ownedParent?.recycle() } catch (_: Exception) { }
+            ownedParent.recycleCompat()
         }
     }
 }

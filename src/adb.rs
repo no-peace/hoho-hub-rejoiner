@@ -18,7 +18,7 @@ const MAX_UI_DUMP_BYTES: usize = 1_048_576;
 #[cfg(windows)]
 const MAX_SCREENSHOT_BYTES: u64 = 8 * 1024 * 1024;
 #[cfg(not(windows))]
-const MAX_SCREENSHOT_BYTES: u64 = 32 * 1024 * 1024;
+const MAX_SCREENSHOT_BYTES: u64 = 48 * 1024 * 1024;
 const SCREENSHOT_CAPTURE_TIMEOUT: Duration = Duration::from_secs(15);
 static SCREENSHOT_SEQUENCE: AtomicU64 = AtomicU64::new(1);
 
@@ -229,19 +229,21 @@ impl AdbBackend {
     /// Return the package owning the active display's focused root task or activity.
     /// MuMu Android 15 may report several displays in one activity dump.
     pub fn foreground_package(&self) -> Result<Option<String>> {
-        let activity = self.run(
+        if let Ok(activity) = self.run(
             &["shell", "dumpsys", "activity", "activities"],
             Duration::from_secs(5),
-        )?;
-        if !activity.timed_out && activity.success() {
-            if let Some(package) = parse_foreground_package(&activity.stdout) {
-                return Ok(Some(package));
+        ) {
+            if !activity.timed_out && activity.success() {
+                if let Some(package) = parse_foreground_package(&activity.stdout) {
+                    return Ok(Some(package));
+                }
             }
         }
 
-        let window = self.run(&["shell", "dumpsys", "window"], Duration::from_secs(5))?;
-        if !window.timed_out && window.success() {
-            return Ok(parse_foreground_package(&window.stdout));
+        if let Ok(window) = self.run(&["shell", "dumpsys", "window"], Duration::from_secs(5)) {
+            if !window.timed_out && window.success() {
+                return Ok(parse_foreground_package(&window.stdout));
+            }
         }
         Ok(None)
     }
@@ -286,11 +288,11 @@ impl AdbBackend {
 
             // Use a filtered DisplayViewport query first so multi-display Android 15
             // dumpsys output stays small and never exceeds the stdout capture limit.
-            let viewport_line = self
-                .shell(&["dumpsys display | grep -m1 DisplayViewport"])
+            let viewport_lines = self
+                .shell(&["dumpsys display | grep DisplayViewport"])
                 .ok()
                 .filter(|out| !out.timed_out && out.stdout.contains("DisplayViewport{"));
-            if let Some(out) = viewport_line {
+            if let Some(out) = viewport_lines {
                 if let Some(phys) = parse_physical_display_id(&out.stdout, logical_display) {
                     return Some(phys);
                 }
@@ -607,13 +609,16 @@ impl DeviceBackend for AdbBackend {
             bail!("Invalid Android package identifier");
         }
         let link = platform::target_link(target)?;
+        // adb shell joins arguments and executes them via /system/bin/sh -c, so
+        // quote the URI to keep '&' query parameters intact and prevent shell injection.
+        let quoted_link = shell_quote(&link);
         let output = self.shell(&[
             "am",
             "start",
             "-a",
             "android.intent.action.VIEW",
             "-d",
-            &link,
+            &quoted_link,
             "-p",
             &target.package,
         ])?;
@@ -744,6 +749,20 @@ fn first_pid(output: &str) -> Option<&str> {
         .split_whitespace()
         .find(|candidate| candidate.parse::<u32>().is_ok_and(|pid| pid > 0))
 }
+fn shell_quote(value: &str) -> String {
+    let mut quoted = String::with_capacity(value.len() + 2);
+    quoted.push('\'');
+    for ch in value.chars() {
+        if ch == '\'' {
+            quoted.push_str("'\\''");
+        } else {
+            quoted.push(ch);
+        }
+    }
+    quoted.push('\'');
+    quoted
+}
+
 fn validate_serial(value: &str) -> Result<()> {
     if value.is_empty()
         || value.len() > 256
@@ -917,6 +936,7 @@ pub(crate) fn parse_focused_display_id(output: &str, package: &str) -> Option<u3
             current_display = value
                 .split_whitespace()
                 .next()
+                .map(|token| token.strip_prefix('#').unwrap_or(token))
                 .and_then(|value| value.parse::<u32>().ok());
         }
         if current_display.is_some()
@@ -1181,6 +1201,28 @@ mod tests {
         assert!(validate_serial("-s").is_err());
         assert!(validate_serial("127.0.0.1:5555").is_ok());
         assert!(validate_serial("phone-01").is_ok());
+    }
+
+    #[test]
+    fn shell_quote_preserves_query_ampersands_and_escapes_single_quotes() {
+        assert_eq!(
+            shell_quote("roblox://experiences/start?placeId=123&accessCode=a'b"),
+            "'roblox://experiences/start?placeId=123&accessCode=a'\\''b'"
+        );
+    }
+
+    #[test]
+    fn focused_display_parser_handles_hash_prefixed_display_ids() {
+        let output = concat!(
+            "Display #0\n",
+            "  mCurrentFocus=Window{ab01 u0 com.android.launcher/.Launcher}\n",
+            "Display #2\n",
+            "  mCurrentFocus=Window{ab02 u0 com.roblox.client/com.roblox.client.ActivityNativeMain}\n",
+        );
+        assert_eq!(
+            parse_focused_display_id(output, "com.roblox.client"),
+            Some(2)
+        );
     }
 
     #[test]

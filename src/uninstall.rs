@@ -136,6 +136,7 @@ fn build_plan(paths: &AppPaths) -> UninstallPlan {
             plan.windows_install_dir = Some(install_dir.clone());
             push_unique(&mut plan.files, install_dir.join("rejoiner.exe"));
             push_unique(&mut plan.files, install_dir.join("rejoiner.rollback.exe"));
+            push_unique(&mut plan.files, install_dir.join("rejoiner.exe.rollback"));
         }
     }
 

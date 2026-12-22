@@ -15,7 +15,7 @@ use zeroize::Zeroizing;
 #[cfg(windows)]
 const MAX_SCREENSHOT_BYTES: u64 = 8 * 1024 * 1024;
 #[cfg(not(windows))]
-const MAX_RAW_SCREENSHOT_BYTES: u64 = 32 * 1024 * 1024;
+const MAX_RAW_SCREENSHOT_BYTES: u64 = 48 * 1024 * 1024;
 const MAX_OCR_TEXT_BYTES: usize = 32 * 1024;
 const OCR_OPERATION_TIMEOUT: Duration = Duration::from_secs(20);
 

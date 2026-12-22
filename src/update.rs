@@ -368,13 +368,13 @@ try {
         if ($LASTEXITCODE -ne 0 -or $reportedVersion -cne $Version) {
             throw "Updated executable failed its exact version check."
         }
-        Remove-Item $backup -Force
     }
     catch {
         if (Test-Path $Target) { Remove-Item $Target -Force }
         if (Test-Path $backup) { Move-Item $backup $Target }
         throw
     }
+    if (Test-Path $backup) { Remove-Item $backup -Force -ErrorAction SilentlyContinue }
 }
 finally {
     Remove-Item (Split-Path -Parent $Staged) -Recurse -Force -ErrorAction SilentlyContinue

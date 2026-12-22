@@ -199,6 +199,8 @@ pub fn run() -> Result<()> {
                 ui::success(&format!(
                     "Downloaded update v{version}. Close Rejoiner so the replacement can complete, then relaunch it."
                 ));
+                #[cfg(windows)]
+                return Ok(());
             }
             Ok(update::CheckResult::Declined(version)) => {
                 ui::info(&format!(

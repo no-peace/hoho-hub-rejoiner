@@ -137,7 +137,7 @@ curl --fail --silent --show-error --location --connect-timeout 15 --max-time 180
 curl --fail --silent --show-error --location --connect-timeout 15 --max-time 30 "$RELEASE_URL/SHA256SUMS.txt" -o "$STAGE/SHA256SUMS" ||
     fail "The release is missing SHA256SUMS."
 
-EXPECTED_HASH="$(awk -v name="$ASSET" '$2 == name {print $1}' "$STAGE/SHA256SUMS")"
+EXPECTED_HASH="$(awk -v name="$ASSET" '{f=$2; sub(/^\*/, "", f); if (f == name) {print $1; exit}}' "$STAGE/SHA256SUMS")"
 [[ "$EXPECTED_HASH" =~ ^[a-fA-F0-9]{64}$ ]] || fail "SHA256SUMS has no valid entry for $ASSET."
 printf '%s  %s\n' "$EXPECTED_HASH" "$STAGE/$ASSET" | sha256sum -c - >/dev/null ||
     fail "The downloaded binary failed SHA-256 verification."

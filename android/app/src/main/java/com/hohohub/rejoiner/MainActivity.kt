@@ -420,18 +420,41 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun isPackageInstalled(pkg: String): Boolean {
-        if (pkg.isBlank()) return false
-        return try {
+        val trimmed = pkg.trim()
+        if (trimmed.isBlank()) return false
+        val foundDirect = try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 packageManager.getPackageInfo(
-                    pkg.trim(),
+                    trimmed,
                     android.content.pm.PackageManager.PackageInfoFlags.of(0)
                 )
             } else {
                 @Suppress("DEPRECATION")
-                packageManager.getPackageInfo(pkg.trim(), 0)
+                packageManager.getPackageInfo(trimmed, 0)
             }
             true
+        } catch (_: Exception) {
+            false
+        }
+        if (foundDirect) return true
+
+        // On Android 11+, cloned Roblox packages aren't listed by exact name in <queries>,
+        // but they ARE visible via the declared roblox:// VIEW intent query.
+        return try {
+            val probeIntent = Intent(
+                Intent.ACTION_VIEW,
+                Uri.parse("roblox://experiences/start?placeId=1")
+            ).setPackage(trimmed)
+            val resolved = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                packageManager.queryIntentActivities(
+                    probeIntent,
+                    android.content.pm.PackageManager.ResolveInfoFlags.of(0)
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                packageManager.queryIntentActivities(probeIntent, 0)
+            }
+            resolved.isNotEmpty()
         } catch (_: Exception) {
             false
         }
@@ -599,6 +622,7 @@ class MainActivity : AppCompatActivity() {
             is GitHubUpdater.UpdateOutcome.NeedsInstallPermission -> {
                 pendingUpdateFile = outcome.stagedFile
                 pendingUpdateVersion = outcome.newVersion
+                ConfigStore.savePendingUpdate(this, outcome.stagedFile.absolutePath, outcome.newVersion)
                 val msg = "${rulesNote}Verified v${outcome.newVersion}. Allow 'Install unknown apps' once to finish."
                 refreshUpdateSummary(msg)
                 appendLog(msg)
@@ -617,8 +641,18 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun resumePendingUpdateIfPermitted() {
-        val staged = pendingUpdateFile ?: return
-        val version = pendingUpdateVersion ?: return
+        var staged = pendingUpdateFile
+        var version = pendingUpdateVersion
+        if (staged == null || version == null) {
+            val saved = ConfigStore.loadPendingUpdate(this) ?: return
+            val savedFile = File(saved.first)
+            if (!savedFile.isFile || savedFile.length() <= 0L) {
+                ConfigStore.clearPendingUpdate(this)
+                return
+            }
+            staged = savedFile
+            version = saved.second
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
             !packageManager.canRequestPackageInstalls()
         ) {
@@ -626,17 +660,20 @@ class MainActivity : AppCompatActivity() {
         }
         pendingUpdateFile = null
         pendingUpdateVersion = null
+        ConfigStore.clearPendingUpdate(this)
+        val stagedFile = staged
+        val targetVersion = version
         lifecycleScope.launch {
             binding.btnCheckUpdate.isEnabled = false
             binding.btnCheckUpdate.text = "Installing…"
             showUpdateProgress(indeterminate = true)
-            refreshUpdateSummary("Installing verified update v$version…")
+            refreshUpdateSummary("Installing verified update v$targetVersion…")
             try {
-                val ok = GitHubUpdater.installVerifiedStagedFile(this@MainActivity, staged)
+                val ok = GitHubUpdater.installVerifiedStagedFile(this@MainActivity, stagedFile)
                 val msg = if (ok) {
-                    "Verified v$version; confirm the Android update prompt to finish."
+                    "Verified v$targetVersion; confirm the Android update prompt to finish."
                 } else {
-                    "Could not start Android installer for v$version."
+                    "Could not start Android installer for v$targetVersion."
                 }
                 refreshUpdateSummary(msg)
                 appendLog(msg)

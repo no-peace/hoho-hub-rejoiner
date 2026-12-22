@@ -9,7 +9,12 @@ pub fn is_termux() -> bool {
 
 use crate::{command, config::TargetConfig};
 use anyhow::{bail, Context, Result};
+#[cfg(not(windows))]
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
+
+#[cfg(not(windows))]
+static LOCAL_SCREENSHOT_SEQUENCE: AtomicU64 = AtomicU64::new(1);
 
 pub fn installed_roblox_packages() -> Vec<String> {
     let Ok(output) = command::run("pm", &["list", "packages"], Duration::from_secs(12)) else {
@@ -71,11 +76,26 @@ pub fn is_process_running(package: &str) -> Result<bool> {
 pub fn running_packages(packages: &[String]) -> Result<std::collections::HashSet<String>> {
     let mut running = std::collections::HashSet::new();
     let mut fallback = Vec::new();
+    let restricted = cross_process_visibility_restricted();
+    #[cfg(not(windows))]
+    let use_root = restricted && can_use_root_shell();
+    #[cfg(windows)]
+    let use_root = false;
+
     for package in packages {
         if !valid_package(package) {
             continue;
         }
-        match command::run("pidof", &[package.as_str()], Duration::from_secs(3)) {
+        #[cfg(not(windows))]
+        let result = if use_root {
+            run_privileged(&format!("pidof {package}"), Duration::from_secs(3))
+        } else {
+            command::run("pidof", &[package.as_str()], Duration::from_secs(3))
+        };
+        #[cfg(windows)]
+        let result = command::run("pidof", &[package.as_str()], Duration::from_secs(3));
+
+        match result {
             Ok(output) if output.success() && !output.stdout.trim().is_empty() => {
                 running.insert(package.clone());
             }
@@ -83,6 +103,15 @@ pub fn running_packages(packages: &[String]) -> Result<std::collections::HashSet
         }
     }
     if !fallback.is_empty() {
+        #[cfg(not(windows))]
+        let output = if use_root {
+            run_privileged("ps -A", Duration::from_secs(4))
+                .context("Could not execute privileged Android process-list fallback (ps)")?
+        } else {
+            command::run("ps", &["-A"], Duration::from_secs(4))
+                .context("Could not execute Android process-list fallback (ps)")?
+        };
+        #[cfg(windows)]
         let output = command::run("ps", &["-A"], Duration::from_secs(4))
             .context("Could not execute Android process-list fallback (ps)")?;
         if output.timed_out {
@@ -103,7 +132,7 @@ pub fn running_packages(packages: &[String]) -> Result<std::collections::HashSet
     let has_unobserved_package = packages
         .iter()
         .any(|package| valid_package(package) && !running.contains(package));
-    if has_unobserved_package && cross_process_visibility_restricted() {
+    if has_unobserved_package && restricted && !use_root {
         bail!(
             "Android cross-process visibility appears restricted (/proc/1/status is unreadable). Roblox absence cannot be verified safely; run rejoiner doctor for details."
         );
@@ -173,6 +202,11 @@ pub fn launch_target(target: &TargetConfig) -> Result<()> {
 
 pub(crate) fn target_link(target: &TargetConfig) -> Result<String> {
     if !target.private_link.is_empty() {
+        if let Some(public_place_id) = extract_public_game_place_id(&target.private_link) {
+            return Ok(format!(
+                "roblox://experiences/start?placeId={public_place_id}"
+            ));
+        }
         return Ok(target.private_link.clone());
     }
     if target.place_id.is_empty() {
@@ -192,6 +226,47 @@ pub(crate) fn target_link(target: &TargetConfig) -> Result<String> {
         ));
     }
     Ok(format!("roblox://experiences/start?{}", values.join("&")))
+}
+
+fn extract_public_game_place_id(raw_url: &str) -> Option<&str> {
+    let rest = raw_url.trim().strip_prefix("https://")?;
+    let (authority, path_and_query) = rest.split_once('/')?;
+    if authority.is_empty() || authority.contains('@') {
+        return None;
+    }
+    let host = authority
+        .rsplit_once(':')
+        .map_or(authority, |(h, _)| h)
+        .to_ascii_lowercase();
+    if host != "roblox.com" && !host.ends_with(".roblox.com") {
+        return None;
+    }
+    let mut parts = path_and_query.splitn(2, '?');
+    let path = parts.next().unwrap_or("");
+    if let Some(query) = parts.next() {
+        let has_private_param = query.split('&').any(|pair| {
+            pair.split_once('=').is_some_and(|(key, _)| {
+                key.eq_ignore_ascii_case("privateServerLinkCode")
+                    || key.eq_ignore_ascii_case("linkCode")
+                    || key.eq_ignore_ascii_case("code")
+            })
+        });
+        if has_private_param {
+            return None;
+        }
+    }
+    let mut segments = path.split('/');
+    if segments.next() != Some("games") {
+        return None;
+    }
+    let place_id = segments.next()?;
+    if place_id.is_empty()
+        || place_id.len() > 20
+        || !place_id.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        return None;
+    }
+    Some(place_id)
 }
 fn encode_component(value: &str) -> String {
     let mut encoded = String::new();
@@ -349,6 +424,16 @@ fn running_as_root() -> bool {
 }
 
 #[cfg(not(windows))]
+pub fn can_use_root_shell() -> bool {
+    if running_as_root() {
+        return true;
+    }
+    run_privileged("id -u", Duration::from_secs(3))
+        .map(|output| output.success() && output.stdout.trim() == "0")
+        .unwrap_or(false)
+}
+
+#[cfg(not(windows))]
 fn run_privileged(shell_cmd: &str, timeout: Duration) -> Result<command::CommandOutput> {
     let clean_cmd = format!("unset LD_LIBRARY_PATH LD_PRELOAD; {shell_cmd}");
     if running_as_root() {
@@ -375,13 +460,16 @@ pub fn probe_local_login_state(package: &str) -> Result<crate::login_state::Logi
     if !valid_package(package) || !crate::ocr::is_available() {
         return Ok(crate::login_state::LoginState::Unknown);
     }
-    let tmp_path =
-        std::env::temp_dir().join(format!("hoho-rejoiner-screen-{}.raw", std::process::id()));
+    let sequence = LOCAL_SCREENSHOT_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+    let tmp_path = std::env::temp_dir().join(format!(
+        "hoho-rejoiner-screen-{}-{sequence}.raw",
+        std::process::id()
+    ));
     let _ = std::fs::remove_file(&tmp_path);
 
     let physical_display = (|| -> Option<String> {
-        let viewport_line = run_privileged(
-            "dumpsys display | grep -m1 DisplayViewport",
+        let viewport_lines = run_privileged(
+            "dumpsys display | grep DisplayViewport",
             Duration::from_secs(5),
         )
         .ok();
@@ -391,7 +479,7 @@ pub fn probe_local_login_state(package: &str) -> Result<crate::login_state::Logi
         }
         let logical = crate::adb::parse_focused_display_id(&windows.stdout, package)?;
         if let Some(vp) =
-            viewport_line.filter(|o| o.success() && o.stdout.contains("DisplayViewport{"))
+            viewport_lines.filter(|o| o.success() && o.stdout.contains("DisplayViewport{"))
         {
             if let Some(phys) = crate::adb::parse_physical_display_id(&vp.stdout, logical) {
                 return Some(phys);
@@ -419,7 +507,7 @@ pub fn probe_local_login_state(package: &str) -> Result<crate::login_state::Logi
         &args,
         Duration::from_secs(8),
         &tmp_path,
-        32 * 1024 * 1024,
+        48 * 1024 * 1024,
     )
     .map(|o| o.success() && o.stdout_bytes > 0)
     .unwrap_or(false);
@@ -537,11 +625,31 @@ mod tests {
     }
 
     #[test]
-    fn preserves_explicit_share_link() {
-        let target = TargetConfig {
+    fn preserves_explicit_share_link_and_normalizes_public_game_url() {
+        let share = TargetConfig {
             private_link: "https://www.roblox.com/share?code=abc".into(),
             ..TargetConfig::default()
         };
-        assert_eq!(target_link(&target).unwrap(), target.private_link);
+        assert_eq!(target_link(&share).unwrap(), share.private_link);
+
+        let private_server = TargetConfig {
+            private_link:
+                "https://www.roblox.com/games/2753915549/Blox-Fruits?privateServerLinkCode=12345"
+                    .into(),
+            ..TargetConfig::default()
+        };
+        assert_eq!(
+            target_link(&private_server).unwrap(),
+            private_server.private_link
+        );
+
+        let public_game = TargetConfig {
+            private_link: "https://www.roblox.com/games/2753915549/Blox-Fruits".into(),
+            ..TargetConfig::default()
+        };
+        assert_eq!(
+            target_link(&public_game).unwrap(),
+            "roblox://experiences/start?placeId=2753915549"
+        );
     }
 }

@@ -13,6 +13,7 @@ import android.os.Build
 import android.os.PowerManager
 import android.util.Log
 import android.view.Display
+import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
@@ -51,6 +52,11 @@ class RejoinAccessibilityService : AccessibilityService() {
         val isFocused: Boolean,
     )
 
+    private data class WindowLookupResult(
+        val window: TargetWindowInfo?,
+        val sawUnreadableAppWindow: Boolean,
+    )
+
     companion object {
         private const val TAG = "HohoA11y"
         private const val NOTIF_ID = 4201
@@ -60,6 +66,23 @@ class RejoinAccessibilityService : AccessibilityService() {
         private const val FLOATING_TRANSITION_SETTLE_MS = 1_500L
         private const val COLD_LAUNCH_GRACE_MS = 15_000L
         private const val USER_EDIT_GRACE_MS = 6_000L
+        private val BAN_PHRASES = listOf(
+            "banned from this experience",
+            "you have been banned",
+            "you are banned",
+            "permanently banned",
+            "temporarily banned",
+        )
+        private val BAN_CODE_MARKERS = listOf(
+            "error code: 267",
+            "error code 267",
+            "code:267",
+            "code: 267",
+            "error code: 600",
+            "error code 600",
+            "code:600",
+            "code: 600",
+        )
         private val SETUP_PACKAGES = setOf(
             "com.android.settings",
             "com.android.packageinstaller",
@@ -205,6 +228,60 @@ class RejoinAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun AccessibilityNodeInfo?.recycleCompat() {
+        if (this == null) return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            try {
+                @Suppress("DEPRECATION")
+                this.recycle()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun obtainNodeCopyCompat(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                AccessibilityNodeInfo(node)
+            } else {
+                @Suppress("DEPRECATION")
+                AccessibilityNodeInfo.obtain(node)
+            }
+        } catch (e: Exception) {
+            Log.d(TAG, "Could not snapshot active accessibility tree", e)
+            null
+        }
+    }
+
+    private fun detectExplicitBan(normalizedText: String): String? {
+        if (normalizedText.isBlank()) return null
+        val phrase = BAN_PHRASES.firstOrNull { normalizedText.contains(it) }
+        if (phrase != null) return phrase
+        val code = BAN_CODE_MARKERS.firstOrNull { normalizedText.contains(it) }
+        if (code != null &&
+            (normalizedText.contains("banned") || normalizedText.contains("disconnected"))
+        ) {
+            return code
+        }
+        return null
+    }
+
+    private fun handleExperienceBanDetected(cfg: RejoinConfig, matched: String, sourceLabel: String) {
+        Log.w(TAG, "Experience ban detected ($matched via $sourceLabel) — stopping monitoring")
+        EventLogStore.record(
+            fullMessage = "Experience ban detected ($matched via $sourceLabel) — monitoring stopped to prevent rejoin loop",
+            hudMessage = "Ban detected -> stopped",
+        )
+        RejoinEngine.notifyWebhook(
+            cfg.webhookUrl,
+            "Roblox experience ban detected ($matched via $sourceLabel) for ${cfg.packageName}. Monitoring stopped automatically."
+        )
+        ConfigStore.setEnabled(this, false)
+        syncMonitorUiState(enabled = false)
+        wakeMonitorLoop()
+        onExternalStateChanged?.invoke(false)
+    }
+
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
         val pkg = event.packageName?.toString()
@@ -222,7 +299,7 @@ class RejoinAccessibilityService : AccessibilityService() {
                     }
                 } catch (_: Exception) {
                 } finally {
-                    try { activeWinRoot?.recycle() } catch (_: Exception) { }
+                    activeWinRoot.recycleCompat()
                 }
             }
         }
@@ -261,12 +338,9 @@ class RejoinAccessibilityService : AccessibilityService() {
             return
         }
         val snapshot = try {
-            AccessibilityNodeInfo.obtain(activeRoot)
-        } catch (e: Exception) {
-            Log.d(TAG, "Could not snapshot active accessibility tree", e)
-            null
+            obtainNodeCopyCompat(activeRoot)
         } finally {
-            try { activeRoot.recycle() } catch (_: Exception) { }
+            activeRoot.recycleCompat()
         } ?: return
 
         scanInProgress = true
@@ -275,6 +349,16 @@ class RejoinAccessibilityService : AccessibilityService() {
             var acquiredRecovery = false
             try {
                 val screenText = collectText(snapshot).lowercase()
+                val banMatch = detectExplicitBan(screenText)
+                if (banMatch != null) {
+                    withContext(Dispatchers.Main.immediate) {
+                        val latestConfig = ConfigStore.load(this@RejoinAccessibilityService)
+                        if (latestConfig.enabled && latestConfig.packageName == pkg) {
+                            handleExperienceBanDetected(latestConfig, banMatch, "dialog")
+                        }
+                    }
+                    return@launch
+                }
                 val matchedRule = if (screenText.isNotEmpty()) {
                     rules.badText.firstOrNull { screenText.contains(it) }
                 } else {
@@ -315,7 +399,7 @@ class RejoinAccessibilityService : AccessibilityService() {
             } catch (e: Exception) {
                 Log.w(TAG, "Accessibility recovery task failed", e)
             } finally {
-                try { snapshot.recycle() } catch (_: Exception) { }
+                snapshot.recycleCompat()
                 withContext(Dispatchers.Main.immediate) {
                     scanInProgress = false
                     if (acquiredRecovery) {
@@ -366,13 +450,25 @@ class RejoinAccessibilityService : AccessibilityService() {
                     continue
                 }
 
+                if (automatedResetInProgress) {
+                    waitOrWake(600L)
+                    continue
+                }
+
                 val healthyDelayMs = cfg.ocrIntervalSeconds.coerceIn(3, 120) * 1_000L
                 val suspectDelayMs = (healthyDelayMs / 2).coerceIn(2_000L, 8_000L)
                 val absenceDelayMs = cfg.absenceCheckSeconds.coerceIn(2, 60) * 1_000L
                 val requiredChecks = cfg.confirmChecks.coerceIn(1, 3)
 
-                val targetWin = findTargetWindow(cfg.packageName)
+                val lookup = findTargetWindow(cfg.packageName)
+                val targetWin = lookup.window
                 if (targetWin == null) {
+                    if (lookup.sawUnreadableAppWindow && wasTargetVisible) {
+                        // Transient activity/surface transition where win.root is briefly null;
+                        // do not misclassify Roblox as closed.
+                        waitOrWake(absenceDelayMs.coerceAtMost(2_500L))
+                        continue
+                    }
                     val justDisappeared = wasTargetVisible
                     wasTargetVisible = false
                     consecutiveOcrBad = 0
@@ -391,8 +487,8 @@ class RejoinAccessibilityService : AccessibilityService() {
                     // Roblox into a floating window doesn't trigger a false relaunch.
                     if (justDisappeared) {
                         delay(FLOATING_TRANSITION_SETTLE_MS)
-                        val recheckWin = findTargetWindow(cfg.packageName)
-                        if (recheckWin != null) {
+                        val recheckLookup = findTargetWindow(cfg.packageName)
+                        if (recheckLookup.window != null || recheckLookup.sawUnreadableAppWindow) {
                             wasTargetVisible = true
                             continue
                         }
@@ -515,6 +611,14 @@ class RejoinAccessibilityService : AccessibilityService() {
                     windowBounds = targetWin.bounds,
                     isFloating = targetWin.isFloating,
                 )
+
+                val banMatch = ocr?.fullText?.let { detectExplicitBan(it) }
+                if (banMatch != null) {
+                    consecutiveOcrBad = 0
+                    handleExperienceBanDetected(cfg, banMatch, "OCR")
+                    waitOrWake(OCR_INTERVAL_IDLE_MS)
+                    continue
+                }
 
                 val matchedRule = ocr?.fullText?.let { text ->
                     rules.badText.firstOrNull { text.contains(it) }
@@ -692,11 +796,10 @@ class RejoinAccessibilityService : AccessibilityService() {
      * including floating / pop-up windows while another app has focus.
      * Filters out non-application and tiny/zero-size zombie windows.
      */
-    private fun findTargetWindow(targetPackage: String): TargetWindowInfo? {
-        val dm = resources.displayMetrics
-        val screenW = dm.widthPixels.coerceAtLeast(320)
-        val screenH = dm.heightPixels.coerceAtLeast(480)
+    private fun findTargetWindow(targetPackage: String): WindowLookupResult {
+        val (screenW, screenH) = fullScreenDimensions()
         var sawAnyWindow = false
+        var sawUnreadableAppWindow = false
 
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -708,8 +811,12 @@ class RejoinAccessibilityService : AccessibilityService() {
                         sawAnyWindow = true
                         if (win.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
                         val root = try { win.root } catch (_: Exception) { null }
-                        val pkg = try { root?.packageName?.toString() } catch (_: Exception) { null }
-                        try { root?.recycle() } catch (_: Exception) { }
+                        if (root == null) {
+                            sawUnreadableAppWindow = true
+                            continue
+                        }
+                        val pkg = try { root.packageName?.toString() } catch (_: Exception) { null }
+                        root.recycleCompat()
                         if (pkg != targetPackage) continue
 
                         val bounds = Rect()
@@ -719,12 +826,15 @@ class RejoinAccessibilityService : AccessibilityService() {
                         val isFloating = isWindowFloating(bounds, screenW, screenH, displayId)
                         activePackage = targetPackage
                         activeDisplayId = displayId
-                        return TargetWindowInfo(
-                            displayId = displayId,
-                            windowId = win.id,
-                            bounds = bounds,
-                            isFloating = isFloating,
-                            isFocused = win.isFocused,
+                        return WindowLookupResult(
+                            window = TargetWindowInfo(
+                                displayId = displayId,
+                                windowId = win.id,
+                                bounds = bounds,
+                                isFloating = isFloating,
+                                isFocused = win.isFocused,
+                            ),
+                            sawUnreadableAppWindow = false,
                         )
                     }
                 }
@@ -733,8 +843,12 @@ class RejoinAccessibilityService : AccessibilityService() {
                     sawAnyWindow = true
                     if (win.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
                     val root = try { win.root } catch (_: Exception) { null }
-                    val pkg = try { root?.packageName?.toString() } catch (_: Exception) { null }
-                    try { root?.recycle() } catch (_: Exception) { }
+                    if (root == null) {
+                        sawUnreadableAppWindow = true
+                        continue
+                    }
+                    val pkg = try { root.packageName?.toString() } catch (_: Exception) { null }
+                    root.recycleCompat()
                     if (pkg != targetPackage) continue
 
                     val bounds = Rect()
@@ -743,25 +857,45 @@ class RejoinAccessibilityService : AccessibilityService() {
 
                     val isFloating = isWindowFloating(bounds, screenW, screenH, Display.DEFAULT_DISPLAY)
                     activePackage = targetPackage
-                    return TargetWindowInfo(
-                        displayId = Display.DEFAULT_DISPLAY,
-                        windowId = win.id,
-                        bounds = bounds,
-                        isFloating = isFloating,
-                        isFocused = win.isFocused,
+                    return WindowLookupResult(
+                        window = TargetWindowInfo(
+                            displayId = Display.DEFAULT_DISPLAY,
+                            windowId = win.id,
+                            bounds = bounds,
+                            isFloating = isFloating,
+                            isFocused = win.isFocused,
+                        ),
+                        sawUnreadableAppWindow = false,
                     )
                 }
             }
-            if (sawAnyWindow) {
+            if (sawAnyWindow && !sawUnreadableAppWindow) {
                 if (activePackage == targetPackage) {
                     activePackage = null
                 }
-                return null
             }
         } catch (e: Exception) {
             Log.d(TAG, "Window inspection fallback", e)
         }
-        return null
+        return WindowLookupResult(
+            window = null,
+            sawUnreadableAppWindow = sawUnreadableAppWindow,
+        )
+    }
+
+    private fun fullScreenDimensions(): Pair<Int, Int> {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            try {
+                val wm = getSystemService(WindowManager::class.java)
+                val bounds = wm?.currentWindowMetrics?.bounds
+                if (bounds != null && bounds.width() >= 320 && bounds.height() >= 320) {
+                    return Pair(bounds.width(), bounds.height())
+                }
+            } catch (_: Exception) {
+            }
+        }
+        val dm = resources.displayMetrics
+        return Pair(dm.widthPixels.coerceAtLeast(320), dm.heightPixels.coerceAtLeast(480))
     }
 
     private fun isWindowFloating(bounds: Rect, screenW: Int, screenH: Int, displayId: Int): Boolean {
@@ -772,7 +906,7 @@ class RejoinAccessibilityService : AccessibilityService() {
         val minDim = minOf(screenW, screenH).toFloat()
         val winMax = maxOf(bounds.width(), bounds.height()).toFloat()
         val winMin = minOf(bounds.width(), bounds.height()).toFloat()
-        return winMax < maxDim * 0.90f || winMin < minDim * 0.90f
+        return winMax < maxDim * 0.85f || winMin < minDim * 0.85f
     }
 
     private fun isPausedForSetupOrEdit(): Boolean {
@@ -790,7 +924,7 @@ class RejoinAccessibilityService : AccessibilityService() {
                         sawFocused = true
                         val root = try { win.root } catch (_: Exception) { null }
                         val pkg = try { root?.packageName?.toString() } catch (_: Exception) { null }
-                        try { root?.recycle() } catch (_: Exception) { }
+                        root.recycleCompat()
                         if (pkg != null && (pkg in SETUP_PACKAGES || (pkg == packageName && recentlyEditedOurUi))) {
                             return true
                         }
@@ -802,7 +936,7 @@ class RejoinAccessibilityService : AccessibilityService() {
                     sawFocused = true
                     val root = try { win.root } catch (_: Exception) { null }
                     val pkg = try { root?.packageName?.toString() } catch (_: Exception) { null }
-                    try { root?.recycle() } catch (_: Exception) { }
+                    root.recycleCompat()
                     if (pkg != null && (pkg in SETUP_PACKAGES || (pkg == packageName && recentlyEditedOurUi))) {
                         return true
                     }
@@ -843,7 +977,7 @@ class RejoinAccessibilityService : AccessibilityService() {
                 } catch (e: Exception) {
                     Log.d(TAG, "Accessibility node changed during text scan", e)
                 } finally {
-                    try { child.recycle() } catch (_: Exception) { }
+                    child.recycleCompat()
                 }
             }
         } catch (e: Exception) {

@@ -59,6 +59,8 @@ class StatusOverlayManager(
     private var minimizedPill: LinearLayout? = null
     private var expandedDot: View? = null
     private var minimizedDot: View? = null
+    private var expandedDotDrawable: GradientDrawable? = null
+    private var minimizedDotDrawable: GradientDrawable? = null
     private var statusTitleView: TextView? = null
     private var logBodyView: TextView? = null
 
@@ -92,8 +94,11 @@ class StatusOverlayManager(
                     PixelFormat.TRANSLUCENT,
                 ).apply {
                     gravity = Gravity.TOP or Gravity.START
-                    x = savedX.coerceAtLeast(0)
-                    y = savedY.coerceAtLeast(0)
+                    val metrics = service.resources.displayMetrics
+                    val maxX = (metrics.widthPixels - dp(48)).coerceAtLeast(0)
+                    val maxY = (metrics.heightPixels - dp(48)).coerceAtLeast(0)
+                    x = savedX.coerceIn(0, maxX)
+                    y = savedY.coerceIn(0, maxY)
                 }
 
                 val root = buildViews(params)
@@ -198,11 +203,12 @@ class StatusOverlayManager(
             )
         }
 
+        val expDotDrawable = makeCircle(currentState.dotColor)
         val dot = View(service).apply {
             layoutParams = LinearLayout.LayoutParams(dp(8), dp(8)).apply {
                 marginEnd = dp(6)
             }
-            background = makeCircle(currentState.dotColor)
+            background = expDotDrawable
         }
 
         val title = TextView(service).apply {
@@ -267,11 +273,12 @@ class StatusOverlayManager(
             )
         }
 
+        val minDotDrawable = makeCircle(currentState.dotColor)
         val minDot = View(service).apply {
             layoutParams = LinearLayout.LayoutParams(dp(8), dp(8)).apply {
                 marginEnd = dp(5)
             }
-            background = makeCircle(currentState.dotColor)
+            background = minDotDrawable
         }
 
         val minLabel = TextView(service).apply {

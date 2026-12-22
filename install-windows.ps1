@@ -79,11 +79,7 @@ try {
     if ([string]::IsNullOrWhiteSpace($asset.browser_download_url) -or [string]::IsNullOrWhiteSpace($sums.browser_download_url)) {
         Stop-Install "The release contains an asset without a download URL."
     }
-    $releaseHost = "https://" + "github.com/" + $Repository + "/releases/download/" + $manifest.tag + "/"
-    if (-not $asset -or -not $sums) {
-        Stop-Install "The release is missing the Windows executable or SHA256SUMS.txt."
-    }
-    if (-not $asset.browser_download_url.StartsWith($releaseHost, [System.StringComparison]::OrdinalIgnoreCase) -or -not $sums.browser_download_url.StartsWith($releaseHost, [System.StringComparison]::OrdinalIgnoreCase)) {
+    $releaseHost = "https://" + "github.com/" + $Repository + "/releases/download/" + $manifest.tag + "/"`n    if (-not $asset.browser_download_url.StartsWith($releaseHost, [System.StringComparison]::OrdinalIgnoreCase) -or -not $sums.browser_download_url.StartsWith($releaseHost, [System.StringComparison]::OrdinalIgnoreCase)) {
         Stop-Install "GitHub returned an unexpected release asset URL."
     }
 
@@ -92,7 +88,7 @@ try {
     Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $binaryPath
     Invoke-WebRequest -Uri $sums.browser_download_url -OutFile $sumsPath
 
-    $sumLine = Get-Content $sumsPath | Where-Object { $_ -match ('\s' + [regex]::Escape($AssetName) + '$') } | Select-Object -First 1
+    $sumLine = Get-Content $sumsPath | Where-Object { $_ -match ('\s+\*?' + [regex]::Escape($AssetName) + '$') } | Select-Object -First 1
     if (-not $sumLine -or $sumLine -notmatch '^([a-fA-F0-9]{64})\s+') {
         Stop-Install "The checksum file has no valid entry for the Windows binary."
     }

@@ -51,7 +51,7 @@ Open **PowerShell** and run:
 irm https://raw.githubusercontent.com/no-peace/hoho-hub-rejoiner/main/install-windows.ps1 | iex
 ```
 
-*(Alternatively, download **`rejoiner-windows-x86_64-v0.1.1.exe`** directly from the [Releases page](https://github.com/no-peace/hoho-hub-rejoiner/releases).)*
+*(Alternatively, download **`rejoiner-windows-x86_64-v0.1.2.exe`** directly from the [Releases page](https://github.com/no-peace/hoho-hub-rejoiner/releases).)*
 
 The installer reads `updates/stable.json`, verifies the Windows x64 binary's SHA-256 checksum against `SHA256SUMS.txt`, checks `--version`, installs it under `%LOCALAPPDATA%\Programs\HohoRejoiner`, and adds that folder to your user `PATH`. **Close and reopen PowerShell** after installation so `rejoiner` is recognized.
 
@@ -92,10 +92,10 @@ The installer detects your Android CPU architecture, verifies SHA-256 against `S
 
 Supported Android ABIs (versioned as `rejoiner-android-<abi>-v<version>`):
 
-- ARM64 (most modern phones): `rejoiner-android-aarch64-v0.1.1`
-- ARMv7 (older 32-bit phones): `rejoiner-android-armv7-v0.1.1`
-- x86: `rejoiner-android-i686-v0.1.1`
-- x86_64: `rejoiner-android-x86_64-v0.1.1`
+- ARM64 (most modern phones): `rejoiner-android-aarch64-v0.1.2`
+- ARMv7 (older 32-bit phones): `rejoiner-android-armv7-v0.1.2`
+- x86: `rejoiner-android-i686-v0.1.2`
+- x86_64: `rejoiner-android-x86_64-v0.1.2`
 
 ### First-Time Non-Root Setup (Android 11–15)
 

@@ -251,7 +251,10 @@ fn build_backend_for_mode(
                 }
             }
         }
-        if for_monitor && platform::cross_process_visibility_restricted() {
+        if for_monitor
+            && platform::cross_process_visibility_restricted()
+            && !platform::can_use_root_shell()
+        {
             print_android_requirement_help(target);
             anyhow::bail!(
                 "Non-root Android monitoring requirements are not met yet for '{}'. Follow the steps above and try again.",

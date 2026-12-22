@@ -1,5 +1,8 @@
 package com.hohohub.rejoiner
 
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -7,6 +10,7 @@ import android.content.pm.PackageInstaller
 import android.os.Build
 import android.util.Log
 import android.widget.Toast
+import androidx.core.app.NotificationCompat
 
 /**
  * Receives commit results from Android's PackageInstaller session so updates
@@ -16,6 +20,8 @@ class UpdateInstallReceiver : BroadcastReceiver() {
 
     companion object {
         private const val TAG = "HohoUpdater"
+        private const val UPDATE_CHANNEL_ID = "rejoiner_updates"
+        private const val UPDATE_NOTIF_ID = 4202
         const val ACTION_INSTALL_RESULT = "com.hohohub.rejoiner.ACTION_UPDATE_INSTALL_RESULT"
     }
 
@@ -39,10 +45,11 @@ class UpdateInstallReceiver : BroadcastReceiver() {
                     try {
                         context.startActivity(confirmIntent)
                     } catch (e: Exception) {
-                        Log.w(TAG, "Could not open system update confirmation", e)
+                        Log.w(TAG, "Direct update confirmation blocked (BAL); posting notification", e)
+                        postConfirmNotification(context, confirmIntent)
                         Toast.makeText(
                             context,
-                            "Open Hoho Rejoiner to confirm the update install.",
+                            "Tap the Hoho Rejoiner notification to confirm the update install.",
                             Toast.LENGTH_LONG
                         ).show()
                     }
@@ -76,6 +83,37 @@ class UpdateInstallReceiver : BroadcastReceiver() {
                     Toast.LENGTH_LONG
                 ).show()
             }
+        }
+    }
+
+    private fun postConfirmNotification(context: Context, confirmIntent: Intent) {
+        try {
+            val nm = context.getSystemService(NotificationManager::class.java) ?: return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val ch = NotificationChannel(
+                    UPDATE_CHANNEL_ID,
+                    "App updates",
+                    NotificationManager.IMPORTANCE_HIGH
+                )
+                nm.createNotificationChannel(ch)
+            }
+            val pi = PendingIntent.getActivity(
+                context,
+                UPDATE_NOTIF_ID,
+                confirmIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val notif = NotificationCompat.Builder(context, UPDATE_CHANNEL_ID)
+                .setSmallIcon(android.R.drawable.stat_sys_download_done)
+                .setContentTitle("Hoho Rejoiner update ready")
+                .setContentText("Tap to confirm installing the verified update.")
+                .setContentIntent(pi)
+                .setAutoCancel(true)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .build()
+            nm.notify(UPDATE_NOTIF_ID, notif)
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not post update confirmation notification", e)
         }
     }
 }

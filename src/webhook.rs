@@ -34,15 +34,18 @@ impl WebhookClient {
             return false;
         }
         let now = Instant::now();
-        if self
-            .last_sent
-            .is_some_and(|last| now.duration_since(last) < self.min_interval)
-        {
+        let dedup_window = self.min_interval.max(Duration::from_secs(20));
+        self.recent_keys
+            .retain(|_, sent| now.duration_since(*sent) < dedup_window);
+        if self.recent_keys.contains_key(key) {
             return false;
         }
-        self.recent_keys
-            .retain(|_, sent| now.duration_since(*sent) < Duration::from_secs(20));
-        if self.recent_keys.contains_key(key) {
+        // Keep a light global burst guard so rapid multi-account alerts do not
+        // hammer Discord while avoiding silent drops of distinct account events.
+        if self
+            .last_sent
+            .is_some_and(|last| now.duration_since(last) < Duration::from_millis(500))
+        {
             return false;
         }
 

@@ -47,6 +47,9 @@ object ConfigStore {
         "error code: 277",
         "error code 277",
         "error 277",
+        "error code: 278",
+        "error code 278",
+        "error 278",
         "error code: 279",
         "error code 279",
         "error 279",
@@ -142,7 +145,7 @@ object ConfigStore {
 
     fun loadRules(ctx: Context): DetectionRules {
         val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val version = p.getInt("rules_version", 3)
+        val version = p.getInt("rules_version", 4)
         val rawBad = p.getString("rules_bad_text", null)
         val rawClick = p.getString("rules_click_labels", null)
         val bad = rawBad?.split(RULES_SEP)?.map { it.trim() }?.filter { it.isNotEmpty() }
@@ -157,6 +160,27 @@ object ConfigStore {
             .putInt("rules_version", rules.rulesVersion)
             .putString("rules_bad_text", rules.badText.joinToString(RULES_SEP))
             .putString("rules_click_labels", rules.clickLabels.joinToString(RULES_SEP))
+            .apply()
+    }
+
+    fun savePendingUpdate(ctx: Context, filePath: String, version: String) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString("pending_update_path", filePath)
+            .putString("pending_update_version", version)
+            .apply()
+    }
+
+    fun loadPendingUpdate(ctx: Context): Pair<String, String>? {
+        val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val path = p.getString("pending_update_path", null)?.takeIf { it.isNotBlank() } ?: return null
+        val ver = p.getString("pending_update_version", null)?.takeIf { it.isNotBlank() } ?: return null
+        return Pair(path, ver)
+    }
+
+    fun clearPendingUpdate(ctx: Context) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .remove("pending_update_path")
+            .remove("pending_update_version")
             .apply()
     }
 
@@ -203,8 +227,12 @@ object ConfigStore {
                 throw IllegalArgumentException("The Discord webhook URL is invalid.")
             }
             val host = uri.host?.lowercase().orEmpty()
+            val validDiscordHost = host == "discord.com" ||
+                host == "discordapp.com" ||
+                host == "canary.discord.com" ||
+                host == "ptb.discord.com"
             require(uri.scheme.equals("https", true) &&
-                (host == "discord.com" || host == "discordapp.com") &&
+                validDiscordHost &&
                 uri.path.matches(Regex("^/api/webhooks/[0-9]+/[A-Za-z0-9._-]+/?$")) &&
                 uri.userInfo == null && (uri.port == -1 || uri.port == 443) &&
                 uri.query == null && uri.fragment == null) {

@@ -13,9 +13,12 @@ __pycache__/
 .venv/
 /target/
 
-# Locally generated release packages and removable Android NDK.
+# Locally generated release packages and removable Android NDK / Gradle caches.
 /dist/
 /tools/android-ndk/
+/android/.gradle/
+/android/build/
+/android/app/build/
 
 # Android release signing material (must stay outside version control).
 /.hoho-rejoiner-signing/

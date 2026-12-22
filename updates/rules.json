@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "rules_version": 3,
+  "rules_version": 4,
   "bad_text": [
     "disconnected",
     "disconnected from the game",
@@ -17,6 +17,9 @@
     "error code: 277",
     "error code 277",
     "error 277",
+    "error code: 278",
+    "error code 278",
+    "error 278",
     "error code: 279",
     "error code 279",
     "error 279",

@@ -130,6 +130,17 @@ fn run_android(paths: &AppPaths, check_root: bool) -> Result<()> {
         });
     }
 
+    let ocr_ready = crate::ocr::is_available();
+    checks.push(Check {
+        name: "Local OCR (tesseract)",
+        status: if ocr_ready { "PASS" } else { "INFO" },
+        detail: if ocr_ready {
+            "tesseract found; disconnect-screen OCR is enabled".into()
+        } else {
+            "tesseract not found (optional; install with 'pkg install -y tesseract' for disconnect-screen OCR)".into()
+        },
+    });
+
     let prefix = env::var("PREFIX").unwrap_or_else(|_| "(not set)".into());
     checks.push(Check {
         name: "Termux PREFIX",
@@ -377,6 +388,23 @@ fn run_windows(paths: &AppPaths, _check_root: bool) -> Result<()> {
         status: "PASS",
         detail: format!("{} · {}", env::consts::OS, env::consts::ARCH),
     });
+
+    let ocr_ready = crate::ocr::is_available();
+    checks.push(Check {
+        name: "Windows OCR",
+        status: if ocr_ready { "PASS" } else { "WARN" },
+        detail: if ocr_ready {
+            "Windows.Media.Ocr engine is available".into()
+        } else {
+            "Windows OCR language pack is unavailable; disconnect-screen OCR is disabled".into()
+        },
+    });
+    if !ocr_ready {
+        notes.push(
+            "Install an English (or supported) Windows language pack with OCR support in Settings -> Time & language -> Language & region."
+                .into(),
+        );
+    }
 
     let adb_devices = match AdbBackend::list_devices() {
         Ok(devices) => {

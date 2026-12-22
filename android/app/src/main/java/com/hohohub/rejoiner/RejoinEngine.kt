@@ -123,6 +123,7 @@ object RejoinEngine {
             )
             true
         } catch (e: Exception) {
+            markRejoin()
             Log.e(TAG, "launch failed", e)
             false
         }
@@ -134,8 +135,13 @@ object RejoinEngine {
             var conn: HttpURLConnection? = null
             try {
                 val safeUrl = URL(url)
+                val host = safeUrl.host.lowercase()
+                val validHost = host == "discord.com" ||
+                    host == "discordapp.com" ||
+                    host == "canary.discord.com" ||
+                    host == "ptb.discord.com"
                 if (safeUrl.protocol != "https" ||
-                    (safeUrl.host != "discord.com" && safeUrl.host != "discordapp.com") ||
+                    !validHost ||
                     !safeUrl.path.startsWith("/api/webhooks/")) return@execute
 
                 conn = safeUrl.openConnection() as HttpURLConnection

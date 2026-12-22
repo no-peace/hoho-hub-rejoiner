@@ -200,6 +200,8 @@ pub fn run(
     let ocr_enabled = crate::ocr::is_available();
     let detection_summary = if ocr_enabled {
         "Process checks + periodic Roblox error-screen checks (local OCR)"
+    } else if cfg!(windows) {
+        "Process checks (install a Windows OCR language pack for disconnect-screen OCR)"
     } else {
         "Process checks (install 'pkg install tesseract' for disconnect-screen OCR)"
     };
@@ -267,15 +269,31 @@ pub fn run(
                                 kick_screen_transition(runtime.session_kick_latched, observation);
                             runtime.session_kick_latched = kick_latched;
                             runtime.state.experience = observation.label().to_owned();
-                            if observation == crate::login_state::LoginState::ExperienceActive
-                                && recovery_can_be_confirmed(
+                            if observation == crate::login_state::LoginState::ExperienceActive {
+                                if recovery_can_be_confirmed(
                                     &runtime.state.state,
                                     runtime.session_recovery_until.is_some(),
+                                ) {
+                                    runtime.state.state = "fixed".into();
+                                    runtime.state.last_error.clear();
+                                    runtime.session_recovery_until = None;
+                                } else if runtime.state.state == "paused" {
+                                    // Manual recovery confirmed: clear non-terminal failure pause.
+                                    runtime.state.state = "running".into();
+                                    runtime.state.consecutive_failures = 0;
+                                    runtime.state.last_error.clear();
+                                    runtime.session_recovery_until = None;
+                                }
+                            } else if runtime.state.state == "fixed"
+                                && matches!(
+                                    observation,
+                                    crate::login_state::LoginState::ExperienceDisconnected
+                                        | crate::login_state::LoginState::NetworkError
+                                        | crate::login_state::LoginState::LoggedOut
+                                        | crate::login_state::LoginState::ChallengeRequired
                                 )
                             {
-                                runtime.state.state = "fixed".into();
-                                runtime.state.last_error.clear();
-                                runtime.session_recovery_until = None;
+                                runtime.state.state = "running".into();
                             }
                             runtime.last_session_observation = Some(observation);
                             runtime.last_session_observation_at = Some(now);
@@ -287,6 +305,35 @@ pub fn run(
                                 | crate::login_state::LoginState::NetworkError => {
                                     runtime.session_disconnect_checks =
                                         runtime.session_disconnect_checks.saturating_add(1);
+                                }
+                                crate::login_state::LoginState::LoggedOut => {
+                                    runtime.session_disconnect_checks = 0;
+                                    let msg =
+                                        "Roblox appears logged out; manual sign-in is required.";
+                                    if runtime.state.last_error != msg {
+                                        runtime.state.last_error = msg.into();
+                                        let detail = format!("{} · {msg}", runtime.target.name);
+                                        let _ = webhook.notify(
+                                            "Roblox logged out — manual sign-in needed",
+                                            &detail,
+                                            &format!("logged-out:{}", runtime.target.name),
+                                        );
+                                        let _ = append_event(paths, &detail);
+                                    }
+                                }
+                                crate::login_state::LoginState::ChallengeRequired => {
+                                    runtime.session_disconnect_checks = 0;
+                                    let msg = "Roblox requires manual verification/CAPTCHA.";
+                                    if runtime.state.last_error != msg {
+                                        runtime.state.last_error = msg.into();
+                                        let detail = format!("{} · {msg}", runtime.target.name);
+                                        let _ = webhook.notify(
+                                            "Roblox verification required",
+                                            &detail,
+                                            &format!("challenge:{}", runtime.target.name),
+                                        );
+                                        let _ = append_event(paths, &detail);
+                                    }
                                 }
                                 crate::login_state::LoginState::ExperienceKicked => {
                                     runtime.session_disconnect_checks = 0;
@@ -448,7 +495,14 @@ pub fn run(
                     runtime.session_kick_pending = false;
                     runtime.state.consecutive_failures =
                         runtime.state.consecutive_failures.saturating_add(1);
-                    if let Err(error) = runtime.backend.force_stop(&runtime.target.package) {
+                    let stop_check = match runtime.backend.force_stop(&runtime.target.package) {
+                        Ok(true) => Ok(()),
+                        Ok(false) => Err(anyhow::anyhow!(
+                            "Device backend did not confirm Roblox force-stop; skipping blind relaunch."
+                        )),
+                        Err(error) => Err(error),
+                    };
+                    if let Err(error) = stop_check {
                         let detail = record_device_error(runtime, &config.global, &error);
                         ui::warning(&format!("{} · {detail}", runtime.target.name));
                         let _ = webhook.notify(
@@ -597,6 +651,7 @@ pub fn run(
                         if runtime.state.consecutive_failures
                             >= config.global.max_consecutive_failures
                         {
+                            let was_paused = runtime.state.state == "paused";
                             runtime.state.state = "paused".into();
                             runtime.state.last_error =
                                 "Session recovery paused after reaching the consecutive failure limit".into();
@@ -606,13 +661,35 @@ pub fn run(
                                     runtime.state.consecutive_failures,
                                 ),
                             );
+                            if !was_paused {
+                                let detail = format!(
+                                    "{} ({}) reached the configured consecutive failure limit during disconnect recovery and is paused.",
+                                    runtime.target.name, runtime.target.package
+                                );
+                                let _ = webhook.notify(
+                                    "Recovery paused",
+                                    &detail,
+                                    &format!("paused:{}", runtime.target.package),
+                                );
+                                let _ = append_event(
+                                    paths,
+                                    &format!(
+                                        "{}: session recovery paused after consecutive failures",
+                                        runtime.target.name
+                                    ),
+                                );
+                            }
                         } else {
                             runtime.state.consecutive_failures =
                                 runtime.state.consecutive_failures.saturating_add(1);
-                            let recovery = runtime
-                                .backend
-                                .force_stop(&runtime.target.package)
-                                .and_then(|_| runtime.backend.launch(&runtime.target));
+                            let recovery = match runtime.backend.force_stop(&runtime.target.package)
+                            {
+                                Ok(true) => runtime.backend.launch(&runtime.target),
+                                Ok(false) => Err(anyhow::anyhow!(
+                                    "Device backend did not confirm Roblox force-stop; skipping blind relaunch."
+                                )),
+                                Err(error) => Err(error),
+                            };
                             match recovery {
                                 Ok(()) => {
                                     runtime.session_probe_invalidated |=
@@ -683,6 +760,9 @@ pub fn run(
                         .last_session_observation_at
                         .is_some_and(|observed| session_observation_stale(Some(observed), now))
                     {
+                        if runtime.state.state == "fixed" {
+                            runtime.state.state = "running".into();
+                        }
                         runtime.state.experience = "unknown (visual observation stale)".into();
                         runtime.last_session_observation = None;
                         runtime.last_session_observation_at = None;

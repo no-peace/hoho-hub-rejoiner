@@ -256,7 +256,7 @@ pub fn run_setup(paths: &AppPaths) -> Result<()> {
     ui::info("Recommended monitoring settings are ready to use.");
     if prompt_yes_no("Customize advanced retry and monitoring settings? [y/N]: ")? {
         config.global.strictness = prompt_default(
-            "Detection strictness (aggressive/balanced/conservative)",
+            "Detection strictness (fast/aggressive/balanced/conservative)",
             &config.global.strictness,
         )?;
         config.global.healthy_poll_seconds = prompt_f64(
@@ -891,10 +891,13 @@ fn manage_accounts_menu(paths: &AppPaths) -> Result<()> {
                 }
                 updated.targets.remove(number - 1);
                 if updated.targets.is_empty() {
-                    updated.save(&paths.config_file).ok();
-                } else {
-                    updated.save(&paths.config_file)?;
+                    let _ = std::fs::remove_file(&paths.config_file);
+                    ui::success(&format!(
+                        "Removed final account '{name}' and cleared configuration. Run Setup to add accounts again."
+                    ));
+                    return Ok(());
                 }
+                updated.save(&paths.config_file)?;
                 ui::success(&format!("Removed account '{name}'."));
             }
             "b" => return Ok(()),

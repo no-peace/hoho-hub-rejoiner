@@ -100,10 +100,12 @@ object RootHelper {
                 val shell = Shell.getCachedShell() ?: obtainShellBlocking() ?: return@withContext false
                 if (!shell.isRoot) return@withContext false
 
-                val tmpPath = "/data/local/tmp/hoho-rejoiner-update.apk"
+                val size = canonical.length()
                 val srcQuoted = "'" + canonical.absolutePath.replace("'", "'\\''") + "'"
+                // Stream directly into pm install via stdin so self-upgrade never leaves
+                // a 45+ MB orphan APK inside /data/local/tmp when pm restarts our process.
                 val command = Shell.cmd(
-                    "cp $srcQuoted $tmpPath && chmod 644 $tmpPath && pm install -r $tmpPath; rc=\$?; rm -f $tmpPath; exit \$rc"
+                    "pm install -r -S $size < $srcQuoted"
                 ).enqueue()
                 try {
                     command.get(60, TimeUnit.SECONDS).isSuccess

@@ -42,15 +42,8 @@ object ScreenOcrHelper {
     private const val SCREENSHOT_TIMEOUT_MS = 4_000L
     private const val OCR_TIMEOUT_MS = 6_000L
 
-    data class OcrBox(
-        val text: String,
-        val centerX: Float,
-        val centerY: Float,
-    )
-
     data class OcrScanResult(
         val fullText: String,
-        val boxes: List<OcrBox>,
     )
 
     @Volatile
@@ -103,13 +96,7 @@ object ScreenOcrHelper {
             val winCap = captureWindowViaAccessibility(service, windowId, windowBounds)
             if (winCap != null) {
                 val res = try {
-                    recognizeBitmap(
-                        winCap.bitmap,
-                        winCap.scaleBackX,
-                        winCap.scaleBackY,
-                        winCap.offsetX,
-                        winCap.offsetY,
-                    )
+                    recognizeBitmap(winCap.bitmap)
                 } finally {
                     try { winCap.bitmap.recycle() } catch (_: Exception) { }
                 }
@@ -142,13 +129,7 @@ object ScreenOcrHelper {
             }
 
             val cap = scaledCapture ?: return@withContext null
-            recognizeBitmap(
-                cap.bitmap,
-                cap.scaleBackX,
-                cap.scaleBackY,
-                cap.offsetX,
-                cap.offsetY,
-            )
+            recognizeBitmap(cap.bitmap)
         } catch (e: Exception) {
             Log.d(TAG, "Screen OCR scan skipped: ${e.message}")
             null
@@ -209,7 +190,7 @@ object ScreenOcrHelper {
                                 if (cont.isActive) {
                                     cont.resume(scaled)
                                 } else {
-                                    scaled?.bitmap?.recycle()
+                                    scaled.bitmap.recycle()
                                 }
                             } catch (e: Exception) {
                                 Log.d(TAG, "Window screenshot buffer conversion failed", e)
@@ -392,10 +373,6 @@ object ScreenOcrHelper {
 
     private suspend fun recognizeBitmap(
         bitmap: Bitmap,
-        scaleBackX: Float,
-        scaleBackY: Float,
-        offsetX: Float,
-        offsetY: Float,
     ): OcrScanResult? = withTimeoutOrNull(OCR_TIMEOUT_MS) {
         suspendCancellableCoroutine { cont ->
             try {
@@ -403,38 +380,10 @@ object ScreenOcrHelper {
                 obtainRecognizer()
                     .process(image)
                     .addOnSuccessListener { visionText: Text ->
-                        val boxes = ArrayList<OcrBox>()
-                        for (block in visionText.textBlocks) {
-                            for (line in block.lines) {
-                                val box = line.boundingBox
-                                if (box != null && line.text.isNotBlank()) {
-                                    boxes.add(
-                                        OcrBox(
-                                            text = line.text.trim().lowercase(),
-                                            centerX = box.exactCenterX() * scaleBackX + offsetX,
-                                            centerY = box.exactCenterY() * scaleBackY + offsetY,
-                                        )
-                                    )
-                                }
-                                for (el in line.elements) {
-                                    val eBox = el.boundingBox
-                                    if (eBox != null && el.text.isNotBlank()) {
-                                        boxes.add(
-                                            OcrBox(
-                                                text = el.text.trim().lowercase(),
-                                                centerX = eBox.exactCenterX() * scaleBackX + offsetX,
-                                                centerY = eBox.exactCenterY() * scaleBackY + offsetY,
-                                            )
-                                        )
-                                    }
-                                }
-                            }
-                        }
                         if (cont.isActive) {
                             cont.resume(
                                 OcrScanResult(
                                     fullText = visionText.text.lowercase().take(8000),
-                                    boxes = boxes,
                                 )
                             )
                         }
