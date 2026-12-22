@@ -92,7 +92,7 @@ Keep Termux in the foreground when possible, run `termux-wake-lock`, and set Ter
 
 ### MuMu is not detected
 
-Run `rejoiner mumu list`. If MuMuManager is installed in a custom path, set `HOHO_MUMU_CLI` to the full path of `MuMuManager.exe` (or `mumu-cli.exe`).
+Run `rejoiner mumu list`. If MuMuManager is installed in a custom path, set `HOHO_MUMU_CLI` to the full path of `mumu-cli.exe` (usually under `Netease\\MuMuPlayer\\nx_main\\`).
 
 ### Assigned account has no MuMu VM or duplicate VM error
 

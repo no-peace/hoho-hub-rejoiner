@@ -413,15 +413,28 @@ pub fn run(
                             let _ = append_event(paths, &detail);
                         }
                         Err(error) => {
-                            runtime.state.state = "paused (VM stop failed)".into();
-                            runtime.state.last_error =
-                                format!("{reason}; MuMu shutdown failed: {error:#}");
+                            #[cfg(windows)]
+                            {
+                                runtime.state.state = "paused (VM stop failed)".into();
+                                runtime.state.last_error =
+                                    format!("{reason}; MuMu shutdown failed: {error:#}");
+                            }
+                            #[cfg(not(windows))]
+                            {
+                                runtime.state.state = "paused (force-stop failed)".into();
+                                runtime.state.last_error =
+                                    format!("{reason}; Roblox force-stop failed: {error:#}");
+                            }
                             let detail = format!(
                                 "{} · {}. Automatic recovery is paused to avoid repeated joins.",
                                 runtime.target.name, runtime.state.last_error
                             );
+                            #[cfg(windows)]
+                            let fail_title = "Roblox restriction detected — VM shutdown failed";
+                            #[cfg(not(windows))]
+                            let fail_title = "Roblox restriction detected — force-stop failed";
                             let _ = webhook.notify(
-                                "Roblox restriction detected — VM shutdown failed",
+                                fail_title,
                                 &detail,
                                 &format!("terminal-stop-failed:{}", runtime.target.name),
                             );
@@ -1001,7 +1014,7 @@ fn healthy_session_stable(running_since: Instant, now: Instant) -> bool {
 
 const STATUS_SNAPSHOT_INTERVAL: Duration = Duration::from_secs(5);
 
-#[cfg(all(test, windows))]
+#[cfg(test)]
 const SESSION_PROBE_INTERVAL: Duration = Duration::from_secs(12);
 const SESSION_PROBE_TIMEOUT: Duration = Duration::from_secs(45);
 const SESSION_OBSERVATION_MAX_AGE: Duration = Duration::from_secs(45);
@@ -1147,6 +1160,8 @@ fn process_alive_state(current: &str) -> &'static str {
     if current.starts_with("paused") {
         if current == "paused (VM stop failed)" {
             "paused (VM stop failed)"
+        } else if current == "paused (force-stop failed)" {
+            "paused (force-stop failed)"
         } else {
             "paused"
         }
@@ -1168,6 +1183,7 @@ fn needs_attention(state: &str) -> bool {
             | "device unavailable"
             | "paused"
             | "paused (VM stop failed)"
+            | "paused (force-stop failed)"
             | "stopped (experience restriction)"
     )
 }
@@ -1291,7 +1307,6 @@ fn write_snapshot(
 
 #[cfg(test)]
 mod tests {
-    #[cfg(windows)]
     use super::{
         absent_loading_state, healthy_session_can_reset_failures, kick_screen_transition,
         process_alive_state, recovery_can_be_confirmed, session_probe_due,
@@ -1305,7 +1320,6 @@ mod tests {
     use crate::config::GlobalConfig;
     use std::time::{Duration, Instant};
 
-    #[cfg(windows)]
     #[test]
     fn only_positive_active_experience_evidence_resets_failure_history() {
         use crate::login_state::LoginState::{ExperienceActive, Loading, Unknown};
@@ -1316,7 +1330,6 @@ mod tests {
         assert!(!healthy_session_can_reset_failures(None));
     }
 
-    #[cfg(windows)]
     #[test]
     fn session_recovery_survives_brief_process_absence_during_restart() {
         let now = Instant::now();
@@ -1333,7 +1346,6 @@ mod tests {
         assert_eq!(absent_loading_state(false), "launching");
     }
 
-    #[cfg(windows)]
     #[test]
     fn active_experience_can_confirm_recovery_after_the_timeout_was_reported() {
         assert!(recovery_can_be_confirmed("rejoining", false));
@@ -1343,7 +1355,6 @@ mod tests {
         assert!(!recovery_can_be_confirmed("fixed", false));
     }
 
-    #[cfg(windows)]
     #[test]
     fn alive_process_preserves_terminal_recovery_states() {
         assert_eq!(
@@ -1355,6 +1366,10 @@ mod tests {
         assert_eq!(
             process_alive_state("paused (VM stop failed)"),
             "paused (VM stop failed)"
+        );
+        assert_eq!(
+            process_alive_state("paused (force-stop failed)"),
+            "paused (force-stop failed)"
         );
         assert_eq!(process_alive_state("rejoining"), "running");
     }
@@ -1368,6 +1383,7 @@ mod tests {
             "device unavailable",
             "paused",
             "paused (VM stop failed)",
+            "paused (force-stop failed)",
             "stopped (experience restriction)",
         ] {
             assert!(needs_attention(state), "{state} should need attention");
@@ -1437,7 +1453,6 @@ mod tests {
         ));
     }
 
-    #[cfg(windows)]
     #[test]
     fn a_single_disconnect_observation_does_not_trigger_recovery() {
         assert!(!super::session_disconnect_confirmed(0, 2));
@@ -1446,7 +1461,6 @@ mod tests {
         assert!(super::session_disconnect_confirmed(1, 1));
     }
 
-    #[cfg(windows)]
     #[test]
     fn one_or_two_kicks_do_not_stop_the_vm_but_the_third_does() {
         assert!(!super::kick_limit_reached(0));
@@ -1456,7 +1470,6 @@ mod tests {
         assert!(super::kick_limit_reached(4));
     }
 
-    #[cfg(windows)]
     #[test]
     fn persistent_kick_screen_is_not_counted_again_after_unknown_observations() {
         use crate::login_state::LoginState::{ExperienceKicked, Loading, Unknown};
@@ -1477,7 +1490,6 @@ mod tests {
         );
     }
 
-    #[cfg(windows)]
     #[test]
     fn kick_counter_window_expires_after_ten_minutes() {
         let now = Instant::now();
@@ -1495,7 +1507,6 @@ mod tests {
         ));
     }
 
-    #[cfg(windows)]
     #[test]
     fn accepted_session_rejoin_waits_for_loading_grace_then_exponential_backoff() {
         let config = GlobalConfig {
@@ -1520,7 +1531,6 @@ mod tests {
         );
     }
 
-    #[cfg(windows)]
     #[test]
     fn device_error_invalidates_an_in_flight_session_probe_result() {
         let now = Instant::now();
@@ -1537,7 +1547,6 @@ mod tests {
         ));
     }
 
-    #[cfg(windows)]
     #[test]
     fn stalled_session_probe_times_out_and_old_observations_expire() {
         let now = Instant::now();
@@ -1560,7 +1569,6 @@ mod tests {
         ));
     }
 
-    #[cfg(windows)]
     #[test]
     fn visual_session_probe_runs_immediately_then_at_a_slow_interval() {
         let now = Instant::now();
@@ -1577,7 +1585,6 @@ mod tests {
         ));
     }
 
-    #[cfg(windows)]
     #[test]
     fn timed_out_probe_worker_blocks_replacement_until_it_finishes() {
         let now = Instant::now();

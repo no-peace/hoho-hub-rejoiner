@@ -23,12 +23,24 @@ const OCR_OPERATION_TIMEOUT: Duration = Duration::from_secs(20);
 pub fn is_available() -> bool {
     #[cfg(windows)]
     {
-        true
+        windows_ocr_engine_available()
     }
     #[cfg(not(windows))]
     {
         find_tesseract().is_some()
     }
+}
+
+#[cfg(windows)]
+fn windows_ocr_engine_available() -> bool {
+    use std::sync::OnceLock;
+    use windows::Media::Ocr::OcrEngine;
+
+    static AVAILABLE: OnceLock<bool> = OnceLock::new();
+    *AVAILABLE.get_or_init(|| {
+        // Probe once: missing OCR language packs make TryCreate fail.
+        OcrEngine::TryCreateFromUserProfileLanguages().is_ok()
+    })
 }
 
 #[cfg(windows)]

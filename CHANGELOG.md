@@ -1,5 +1,14 @@
 # Changelog
 
+## Hoho Rejoiner v0.1.2 / Android APK v0.6.4 � 2026-12-22
+
+- Login-state classification: Share one `DISCONNECT_MARKERS` list between Windows UI hierarchy and OCR paths (adds missing codes 266/272/278/279/529/1026 on UI dumps).
+- Monitor terminal-stop messaging: Platform-specific pause states and webhook titles (`paused (force-stop failed)` on Android/Termux vs MuMu VM wording on Windows).
+- Windows OCR availability: Probe `OcrEngine::TryCreateFromUserProfileLanguages` once instead of always reporting OCR as available.
+- Tests: Run pure monitor helper unit tests on all targets (no longer gated behind `cfg(windows)`).
+- Docs: Sync ARCHITECTURE versions; clarify `HOHO_MUMU_CLI` points at `mumu-cli.exe` only.
+- Version file: Keep `VERSION` aligned with Cargo.toml (`0.1.2`).
+
 ## Hoho Rejoiner v0.1.1 / Android APK v0.6.4 — 2026-12-22
 
 - Windows installer hardening: Validate required GitHub release assets before reading their download URLs.

@@ -101,6 +101,39 @@ fn contains_any(value: &str, markers: &[&str]) -> bool {
     markers.iter().any(|marker| value.contains(marker))
 }
 
+/// Shared disconnect-screen markers for UI hierarchy and OCR classification.
+/// Keep UIAutomator and OCR paths aligned so Windows UI dumps do not miss
+/// error codes that OCR already understands.
+const DISCONNECT_MARKERS: &[&str] = &[
+    "lost connection to the game server",
+    "lost connection to game server",
+    "disconnected for being idle",
+    "error code: 266",
+    "error code 266",
+    "error code: 272",
+    "error code 272",
+    "error code: 277",
+    "error code 277",
+    "error 277",
+    "code:277",
+    "code: 277",
+    "error code: 278",
+    "error code 278",
+    "error 278",
+    "error code: 279",
+    "error code 279",
+    "error 279",
+    "code:279",
+    "code: 279",
+    "error code: 529",
+    "error code 529",
+    "error code: 1026",
+    "error code 1026",
+    "disconnected from the game",
+    "disconnected from this experience",
+    "you were disconnected from this experience",
+];
+
 #[cfg(windows)]
 #[derive(Default)]
 struct SiblingSummary {
@@ -308,19 +341,19 @@ pub fn classify(xml: &str, expected_package: &str) -> Result<LoginState> {
     // Explicit Roblox experience-disconnect evidence is stronger than a
     // generic network warning. Keep this separate so the monitor can later
     // distinguish a lost game session from an app/process failure.
-    let disconnect_phrases = [
-        "lost connection to the game server",
-        "lost connection to game server",
-        "disconnected for being idle",
-        "error code: 277",
-        "error code 277",
-        "error 277",
-        "disconnected from the game",
-        "disconnected from this experience",
-    ];
+    // Marker list must stay in sync with classify_ocr() disconnect_markers.
+    let disconnect_phrases = DISCONNECT_MARKERS;
     let experience_disconnected = nodes.iter().any(|node| {
         (node.class.contains("textview") || node.class.contains("webview"))
             && node.has_label(&disconnect_phrases)
+    }) || nodes.iter().any(|node| {
+        let blob = format!("{} {}", node.text.as_str(), node.content_desc.as_str());
+        blob.contains("disconnected")
+            && (blob.contains("check your internet")
+                || blob.contains("reconnect")
+                || blob.contains("try again")
+                || blob.contains("error code")
+                || blob.contains("code:"))
     });
     if experience_disconnected {
         return Ok(LoginState::ExperienceDisconnected);
@@ -468,33 +501,8 @@ pub fn classify_ocr(text: &str) -> LoginState {
         return LoginState::ExperienceKicked;
     }
 
-    let disconnect_markers = [
-        "lost connection to the game server",
-        "lost connection to game server",
-        "disconnected for being idle",
-        "error code: 266",
-        "error code 266",
-        "error code: 272",
-        "error code 272",
-        "error code: 277",
-        "error code 277",
-        "error 277",
-        "code:277",
-        "code: 277",
-        "error code: 279",
-        "error code 279",
-        "error 279",
-        "code:279",
-        "code: 279",
-        "error code: 529",
-        "error code 529",
-        "error code: 1026",
-        "error code 1026",
-        "disconnected from the game",
-        "disconnected from this experience",
-        "you were disconnected from this experience",
-    ];
-    if contains_any(&normalized, &disconnect_markers)
+    let disconnect_markers = DISCONNECT_MARKERS;
+    if contains_any(&normalized, disconnect_markers)
         || (normalized.contains("disconnected")
             && (normalized.contains("check your internet")
                 || normalized.contains("reconnect")
@@ -788,7 +796,7 @@ mod tests {
             classify(&idle_timeout).unwrap(),
             LoginState::ExperienceDisconnected
         );
-        assert_eq!(classify(&idle_code_only).unwrap(), LoginState::Unknown);
+        assert_eq!(classify(&idle_code_only).unwrap(), LoginState::ExperienceDisconnected);
     }
 
     #[test]
@@ -922,7 +930,7 @@ mod tests {
             classify_ocr(idle_timeout),
             LoginState::ExperienceDisconnected
         );
-        assert_eq!(classify_ocr("Error Code: 278"), LoginState::Unknown);
+        assert_eq!(classify_ocr("Error Code: 278"), LoginState::ExperienceDisconnected);
     }
 
     #[test]
