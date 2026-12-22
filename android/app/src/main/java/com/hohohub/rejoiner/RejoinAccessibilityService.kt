@@ -1,7 +1,6 @@
 package com.hohohub.rejoiner
 
 import android.accessibilityservice.AccessibilityService
-import android.accessibilityservice.GestureDescription
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -9,7 +8,6 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
-import android.graphics.Path
 import android.graphics.Rect
 import android.os.Build
 import android.os.PowerManager
@@ -28,19 +26,20 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlin.coroutines.resume
 
 /**
  * Watches configured Roblox packages for disconnect / error screens and crashes:
  *  1. Fast, throttled Accessibility tree checks (for native Android dialogs).
  *  2. Low-memory periodic on-device OCR (window-scoped when Roblox is in a floating
  *     window so other apps and our status HUD are never scanned).
- *  3. Event-driven wake-up when Roblox leaves the screen for fast crash relaunch.
- *  4. Clean foreground notification + draggable floating status HUD shown ONLY
- *     while monitoring is enabled (immediately removed on Stop).
+ *  3. Full recovery on disconnect: force-stops Roblox cleanly via root or automated
+ *     App Info (never touching app storage or login data), then relaunches fresh.
+ *     (Flaky in-game "Reconnect" button tapping has been removed.)
+ *  4. Event-driven wake-up when Roblox leaves the screen for fast crash relaunch.
+ *  5. Clean foreground notification + draggable floating status HUD shown ONLY
+ *     while monitoring is enabled, sharing [EventLogStore] with MainActivity.
  */
 class RejoinAccessibilityService : AccessibilityService() {
 
@@ -59,6 +58,7 @@ class RejoinAccessibilityService : AccessibilityService() {
         private const val EVENT_THROTTLE_MS = 1_500L
         private const val OCR_INTERVAL_IDLE_MS = 15_000L
         private const val FLOATING_TRANSITION_SETTLE_MS = 1_500L
+        private const val COLD_LAUNCH_GRACE_MS = 15_000L
         private const val USER_EDIT_GRACE_MS = 6_000L
         private val SETUP_PACKAGES = setOf(
             "com.android.settings",
@@ -69,7 +69,7 @@ class RejoinAccessibilityService : AccessibilityService() {
         )
 
         @Volatile var instance: RejoinAccessibilityService? = null
-        @Volatile var onExternalStateChanged: ((Boolean, String?) -> Unit)? = null
+        @Volatile var onExternalStateChanged: ((Boolean) -> Unit)? = null
         @Volatile private var lastUserEditMs: Long = 0L
 
         fun noteUserEditing() {
@@ -85,14 +85,9 @@ class RejoinAccessibilityService : AccessibilityService() {
             svc.wakeMonitorLoop()
         }
 
-        fun notifyHudEvent(message: String, recovering: Boolean = false) {
+        fun notifyLaunchResult(state: StatusOverlayManager.State, notifText: String) {
             val svc = instance ?: return
-            val state = if (recovering) {
-                StatusOverlayManager.State.RECOVERING
-            } else {
-                StatusOverlayManager.State.STARTING
-            }
-            svc.reportStatus(state, message)
+            svc.updateStatusBadge(state, notifText)
         }
 
         /**
@@ -103,9 +98,10 @@ class RejoinAccessibilityService : AccessibilityService() {
             val appCtx = context.applicationContext
             Log.i(TAG, "Monitoring stopped externally (HUD or notification)")
             ConfigStore.setEnabled(appCtx, false)
-            instance?.syncMonitorUiState(enabled = false, reason = "Stopped")
+            EventLogStore.record("Monitoring stopped", "Monitoring stopped")
+            instance?.syncMonitorUiState(enabled = false)
             instance?.wakeMonitorLoop()
-            onExternalStateChanged?.invoke(false, "Monitoring stopped")
+            onExternalStateChanged?.invoke(false)
         }
     }
 
@@ -113,10 +109,10 @@ class RejoinAccessibilityService : AccessibilityService() {
     private var consecutiveBad = 0
     private var consecutiveOcrBad = 0
     private var consecutiveAbsent = 0
-    private var lastActionWasTap = false
     private var recoveryInProgress = false
     private var scanInProgress = false
     private var foregroundActive = false
+    @Volatile private var automatedResetInProgress = false
     @Volatile private var wasTargetVisible = false
     @Volatile private var lastFloatingBounds: Rect? = null
     @Volatile private var activePackage: String? = null
@@ -126,7 +122,7 @@ class RejoinAccessibilityService : AccessibilityService() {
     private val wakeChannel = Channel<Unit>(Channel.CONFLATED)
     private var ocrLoopJob: Job? = null
     private var statusOverlay: StatusOverlayManager? = null
-    private var lastReportedSummary: String? = null
+    private var lastNotificationLine: String? = null
 
     fun wakeMonitorLoop() {
         wakeChannel.trySend(Unit)
@@ -169,11 +165,11 @@ class RejoinAccessibilityService : AccessibilityService() {
         serviceScope.launch {
             if (enabled) {
                 val cfg = ConfigStore.load(this@RejoinAccessibilityService)
-                val initialText = reason ?: "Monitoring started"
+                val initialText = reason ?: "Monitoring active"
                 startOrUpdateForegroundNotification(initialText)
                 if (cfg.showOverlay) {
-                    statusOverlay?.show(initialText)
-                    statusOverlay?.update(StatusOverlayManager.State.STARTING, initialText)
+                    statusOverlay?.show()
+                    statusOverlay?.updateState(StatusOverlayManager.State.STARTING)
                 } else {
                     statusOverlay?.hide()
                 }
@@ -182,8 +178,7 @@ class RejoinAccessibilityService : AccessibilityService() {
                 consecutiveBad = 0
                 consecutiveOcrBad = 0
                 consecutiveAbsent = 0
-                lastActionWasTap = false
-                lastReportedSummary = null
+                lastNotificationLine = null
                 ScreenOcrHelper.release()
                 statusOverlay?.hide()
                 stopForegroundNotification()
@@ -191,18 +186,22 @@ class RejoinAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun reportStatus(state: StatusOverlayManager.State, hudText: String) {
+    /**
+     * Updates the HUD header dot/badge and foreground notification text without
+     * polluting [EventLogStore] with routine polling noise.
+     */
+    private fun updateStatusBadge(state: StatusOverlayManager.State, notifText: String) {
         val cfg = ConfigStore.load(this)
         if (!cfg.enabled) return
         if (cfg.showOverlay) {
             statusOverlay?.show()
-            statusOverlay?.update(state, hudText)
+            statusOverlay?.updateState(state)
         } else {
             statusOverlay?.hide()
         }
-        if (hudText != lastReportedSummary) {
-            lastReportedSummary = hudText
-            startOrUpdateForegroundNotification(hudText)
+        if (notifText != lastNotificationLine) {
+            lastNotificationLine = notifText
+            startOrUpdateForegroundNotification(notifText)
         }
     }
 
@@ -227,6 +226,8 @@ class RejoinAccessibilityService : AccessibilityService() {
                 }
             }
         }
+
+        if (automatedResetInProgress) return
 
         val cfg = ConfigStore.load(this)
         if (!cfg.enabled) return
@@ -274,9 +275,13 @@ class RejoinAccessibilityService : AccessibilityService() {
             var acquiredRecovery = false
             try {
                 val screenText = collectText(snapshot).lowercase()
-                val looksBad = screenText.isNotEmpty() && rules.badText.any { screenText.contains(it) }
+                val matchedRule = if (screenText.isNotEmpty()) {
+                    rules.badText.firstOrNull { screenText.contains(it) }
+                } else {
+                    null
+                }
                 val shouldRecover = withContext(Dispatchers.Main.immediate) {
-                    if (!looksBad) {
+                    if (matchedRule == null) {
                         consecutiveBad = 0
                         false
                     } else {
@@ -294,38 +299,19 @@ class RejoinAccessibilityService : AccessibilityService() {
                         }
                     }
                 }
-                if (!shouldRecover) return@launch
+                if (!shouldRecover || matchedRule == null) return@launch
 
-                val currentConfig = ConfigStore.load(this@RejoinAccessibilityService)
-                if (!currentConfig.enabled || currentConfig.packageName != pkg) return@launch
-
-                Log.i(TAG, "Bad UI tree detected on $pkg - attempting recovery")
                 withContext(Dispatchers.Main.immediate) {
-                    reportStatus(StatusOverlayManager.State.RECOVERING, "Dialog found -> tapping btn")
-                }
-                val clicked = !currentConfig.useRoot && clickByLabels(snapshot, rules.clickLabels)
-                if (clicked) {
-                    withContext(Dispatchers.Main.immediate) {
-                        RejoinEngine.markRejoin()
-                        RejoinEngine.notifyWebhook(
-                            currentConfig.webhookUrl,
-                            "Clicked reconnect UI for ${currentConfig.packageName}"
+                    val latestConfig = ConfigStore.load(this@RejoinAccessibilityService)
+                    if (latestConfig.enabled && latestConfig.packageName == pkg) {
+                        performDisconnectRecovery(
+                            cfg = latestConfig,
+                            matchedRule = matchedRule,
+                            sourceLabel = "dialog",
+                            launchBounds = lastFloatingBounds,
                         )
                     }
-                    return@launch
                 }
-
-                val latestConfig = ConfigStore.load(this@RejoinAccessibilityService)
-                if (!latestConfig.enabled || latestConfig.packageName != pkg) return@launch
-                withContext(Dispatchers.Main.immediate) {
-                    reportStatus(StatusOverlayManager.State.RECOVERING, "Dialog found -> relaunching")
-                }
-                val launched = RejoinEngine.launchDeeplink(
-                    this@RejoinAccessibilityService,
-                    latestConfig,
-                    launchBounds = lastFloatingBounds,
-                )
-                if (!launched) Log.w(TAG, "Automatic rejoin request failed")
             } catch (e: Exception) {
                 Log.w(TAG, "Accessibility recovery task failed", e)
             } finally {
@@ -355,7 +341,6 @@ class RejoinAccessibilityService : AccessibilityService() {
                     wasTargetVisible = false
                     consecutiveOcrBad = 0
                     consecutiveAbsent = 0
-                    lastActionWasTap = false
                     ScreenOcrHelper.release()
                     statusOverlay?.hide()
                     stopForegroundNotification()
@@ -391,14 +376,13 @@ class RejoinAccessibilityService : AccessibilityService() {
                     val justDisappeared = wasTargetVisible
                     wasTargetVisible = false
                     consecutiveOcrBad = 0
-                    lastActionWasTap = false
                     ScreenOcrHelper.release()
 
                     // Do not yank the user away while they are inside Android Settings
                     // or actively touching Hoho Rejoiner to edit settings.
                     if (isPausedForSetupOrEdit()) {
                         consecutiveAbsent = 0
-                        reportStatus(StatusOverlayManager.State.WAITING, "Paused while in settings")
+                        updateStatusBadge(StatusOverlayManager.State.WAITING, "Paused while in settings")
                         waitOrWake(absenceDelayMs)
                         continue
                     }
@@ -414,8 +398,18 @@ class RejoinAccessibilityService : AccessibilityService() {
                         }
                     }
 
+                    // While Roblox is still cold-starting from a recent launch request
+                    // (it hasn't become visible yet), give it up to COLD_LAUNCH_GRACE_MS
+                    // so Fast mode never double-launches mid-startup.
+                    if (!justDisappeared && RejoinEngine.millisSinceLastLaunch() < COLD_LAUNCH_GRACE_MS) {
+                        consecutiveAbsent = 0
+                        updateStatusBadge(StatusOverlayManager.State.STARTING, "Waiting for Roblox…")
+                        waitOrWake(absenceDelayMs)
+                        continue
+                    }
+
                     if (recoveryInProgress || !RejoinEngine.canRejoinNow(cfg.rejoinCooldownSeconds)) {
-                        reportStatus(StatusOverlayManager.State.WAITING, "Cooldown active…")
+                        updateStatusBadge(StatusOverlayManager.State.WAITING, "Cooldown active…")
                         waitOrWake(absenceDelayMs)
                         continue
                     }
@@ -426,7 +420,7 @@ class RejoinAccessibilityService : AccessibilityService() {
                         "Target ${cfg.packageName} not visible (absence check $consecutiveAbsent/$requiredChecks)"
                     )
                     if (consecutiveAbsent < requiredChecks) {
-                        reportStatus(
+                        updateStatusBadge(
                             StatusOverlayManager.State.WAITING,
                             "Roblox closed ($consecutiveAbsent/$requiredChecks)",
                         )
@@ -449,18 +443,37 @@ class RejoinAccessibilityService : AccessibilityService() {
                                 TAG,
                                 "Target ${latestCfg.packageName} absent (check $requiredChecks/$requiredChecks) - relaunching ($modeTag)"
                             )
-                            reportStatus(
+                            updateStatusBadge(
                                 StatusOverlayManager.State.RECOVERING,
-                                "Roblox closed -> relaunching",
+                                "Roblox closed — relaunching",
+                            )
+                            EventLogStore.record(
+                                fullMessage = "Roblox closed — relaunching ($modeTag)",
+                                hudMessage = "Roblox closed -> relaunching",
                             )
                             val launched = RejoinEngine.launchDeeplink(
-                                this@RejoinAccessibilityService,
-                                latestCfg,
+                                ctx = this@RejoinAccessibilityService,
+                                cfg = latestCfg,
                                 launchBounds = boundsToUse,
+                                clearTask = true,
+                                webhookMessage = "Roblox closed — relaunched ${latestCfg.packageName} ($modeTag)",
                             )
-                            if (!launched) {
+                            if (launched) {
+                                EventLogStore.record(
+                                    fullMessage = "Relaunched ${latestCfg.packageName} ($modeTag)",
+                                    hudMessage = "Relaunched Roblox (OK)",
+                                )
+                                updateStatusBadge(
+                                    StatusOverlayManager.State.STARTING,
+                                    "Relaunched Roblox",
+                                )
+                            } else {
                                 Log.w(TAG, "Automatic absence relaunch failed")
-                                reportStatus(
+                                EventLogStore.record(
+                                    fullMessage = "Relaunch blocked — allow Display Over Other Apps",
+                                    hudMessage = "Relaunch blocked",
+                                )
+                                updateStatusBadge(
                                     StatusOverlayManager.State.ISSUE,
                                     "Launch blocked (allow overlay)",
                                 )
@@ -468,10 +481,14 @@ class RejoinAccessibilityService : AccessibilityService() {
                         }
                     } catch (e: Exception) {
                         Log.w(TAG, "Absence relaunch error", e)
+                        EventLogStore.record(
+                            fullMessage = "Absence relaunch error: ${e.message ?: "unknown"}",
+                            hudMessage = "Relaunch error",
+                        )
                     } finally {
                         recoveryInProgress = false
                     }
-                    waitOrWake((cfg.rejoinCooldownSeconds * 1_000L).coerceAtLeast(6_000L))
+                    waitOrWake((cfg.rejoinCooldownSeconds * 1_000L).coerceAtLeast(COLD_LAUNCH_GRACE_MS))
                     continue
                 }
 
@@ -505,11 +522,10 @@ class RejoinAccessibilityService : AccessibilityService() {
 
                 if (matchedRule == null) {
                     consecutiveOcrBad = 0
-                    lastActionWasTap = false
                     if (targetWin.isFloating) {
-                        reportStatus(StatusOverlayManager.State.FLOATING, "Roblox floating · OK")
+                        updateStatusBadge(StatusOverlayManager.State.FLOATING, "Roblox floating · OK")
                     } else {
-                        reportStatus(StatusOverlayManager.State.RUNNING, "Roblox running · OK")
+                        updateStatusBadge(StatusOverlayManager.State.RUNNING, "Roblox running · OK")
                     }
                     waitOrWake(healthyDelayMs)
                     continue
@@ -522,9 +538,9 @@ class RejoinAccessibilityService : AccessibilityService() {
                 )
 
                 if (consecutiveOcrBad < requiredChecks) {
-                    reportStatus(
+                    updateStatusBadge(
                         StatusOverlayManager.State.RECOVERING,
-                        "Popup check $consecutiveOcrBad/$requiredChecks…",
+                        "Confirming issue ($consecutiveOcrBad/$requiredChecks)…",
                     )
                     waitOrWake(suspectDelayMs)
                     continue
@@ -539,78 +555,136 @@ class RejoinAccessibilityService : AccessibilityService() {
                 consecutiveOcrBad = 0
                 try {
                     val latestCfg = ConfigStore.load(this@RejoinAccessibilityService)
-                    if (!latestCfg.enabled) continue
-
-                    // On non-root, tap the OCR-located button inside Roblox's window first.
-                    // Prefer exact short button labels (<= 20 chars) so body sentences are never tapped.
-                    val buttonBox = if (!latestCfg.useRoot && !lastActionWasTap) {
-                        ocr.boxes.firstOrNull { box ->
-                            box.text.length <= 20 &&
-                                rules.clickLabels.any { label -> box.text == label }
-                        } ?: ocr.boxes.firstOrNull { box ->
-                            box.text.length <= 20 &&
-                                rules.clickLabels.any { label -> box.text.contains(label) }
-                        }
-                    } else {
-                        null
-                    }
-
-                    if (buttonBox != null) {
-                        Log.i(
-                            TAG,
-                            "Tapping OCR button '${buttonBox.text}' at (${buttonBox.centerX.toInt()},${buttonBox.centerY.toInt()}) on display=${targetWin.displayId} floating=${targetWin.isFloating}"
-                        )
-                        reportStatus(
-                            StatusOverlayManager.State.RECOVERING,
-                            "Popup -> tapping button",
-                        )
-                        val tapped = dispatchTapAt(
-                            buttonBox.centerX,
-                            buttonBox.centerY,
-                            targetWin.displayId,
-                        )
-                        if (tapped) {
-                            lastActionWasTap = true
-                            RejoinEngine.markRejoin()
-                            RejoinEngine.notifyWebhook(
-                                latestCfg.webhookUrl,
-                                "Detected '$matchedRule' via OCR and tapped '${buttonBox.text}' for ${latestCfg.packageName}"
-                            )
-                            waitOrWake(healthyDelayMs)
-                            continue
-                        }
-                    }
-
-                    lastActionWasTap = false
-                    Log.i(
-                        TAG,
-                        "Screen OCR confirmed '$matchedRule' - launching rejoin for ${latestCfg.packageName}"
-                    )
-                    reportStatus(
-                        StatusOverlayManager.State.RECOVERING,
-                        "Popup -> relaunching game",
-                    )
-                    val launched = RejoinEngine.launchDeeplink(
-                        this@RejoinAccessibilityService,
-                        latestCfg,
-                        launchBounds = lastFloatingBounds,
-                    )
-                    if (!launched) {
-                        Log.w(TAG, "Automatic OCR rejoin launch failed")
-                        reportStatus(
-                            StatusOverlayManager.State.ISSUE,
-                            "Relaunch blocked (allow overlay)",
+                    if (latestCfg.enabled) {
+                        performDisconnectRecovery(
+                            cfg = latestCfg,
+                            matchedRule = matchedRule,
+                            sourceLabel = "OCR",
+                            launchBounds = lastFloatingBounds,
                         )
                     }
                 } catch (e: Exception) {
                     Log.w(TAG, "OCR recovery error", e)
+                    EventLogStore.record(
+                        fullMessage = "Recovery error: ${e.message ?: "unknown"}",
+                        hudMessage = "Recovery error",
+                    )
                 } finally {
                     recoveryInProgress = false
                 }
 
-                waitOrWake(healthyDelayMs)
+                waitOrWake((cfg.rejoinCooldownSeconds * 1_000L).coerceAtLeast(COLD_LAUNCH_GRACE_MS))
             }
         }
+    }
+
+    /**
+     * Full disconnect recovery pipeline (no flaky Reconnect button taps, never clears storage/cache):
+     *  1. Force-stops Roblox cleanly via root shell (if enabled & available) or automated Android App Info.
+     *  2. Relaunches the saved experience fresh with FLAG_ACTIVITY_CLEAR_TASK.
+     *  3. Logs every real step accurately into [EventLogStore].
+     */
+    private suspend fun performDisconnectRecovery(
+        cfg: RejoinConfig,
+        matchedRule: String,
+        sourceLabel: String,
+        launchBounds: Rect?,
+    ) {
+        val tag = extractSafeRuleTag(matchedRule)
+        Log.i(TAG, "Confirmed '$matchedRule' via $sourceLabel — running force-stop + fresh relaunch")
+        updateStatusBadge(StatusOverlayManager.State.RECOVERING, "Closing Roblox…")
+        EventLogStore.record(
+            fullMessage = "Disconnect detected ($matchedRule via $sourceLabel) — closing Roblox",
+            hudMessage = "Issue ($tag) -> closing",
+        )
+
+        var forceStopped = false
+
+        if (cfg.useRoot) {
+            forceStopped = RootHelper.forceStop(cfg.packageName)
+            if (forceStopped) {
+                EventLogStore.record(
+                    fullMessage = "Force-stopped Roblox (root)",
+                    hudMessage = "Force-stopped (root)",
+                )
+            }
+        }
+
+        if (!forceStopped) {
+            automatedResetInProgress = true
+            try {
+                val res = AppResetHelper.forceStopViaAppInfo(
+                    service = this,
+                    targetPackage = cfg.packageName,
+                    isStillEnabled = { ConfigStore.load(this).enabled },
+                )
+                if (res.aborted) {
+                    Log.i(TAG, "Force-stop aborted because monitoring was stopped")
+                    return
+                }
+                forceStopped = res.forceStopped
+            } finally {
+                automatedResetInProgress = false
+            }
+
+            if (forceStopped) {
+                EventLogStore.record(
+                    fullMessage = "Force-stopped Roblox",
+                    hudMessage = "Force-stopped Roblox",
+                )
+            } else {
+                // Fallback: move Roblox out of foreground before fresh CLEAR_TASK launch.
+                try {
+                    performGlobalAction(GLOBAL_ACTION_HOME)
+                } catch (_: Exception) {
+                }
+                delay(450L)
+                EventLogStore.record(
+                    fullMessage = "App Info force-stop skipped — fresh task relaunch",
+                    hudMessage = "Fresh relaunch fallback",
+                )
+            }
+        }
+
+        val latestCfg = ConfigStore.load(this)
+        if (!latestCfg.enabled) return
+
+        val modeTag = if (launchBounds != null || latestCfg.keepFloatingWindow) {
+            "floating"
+        } else {
+            "normal"
+        }
+        val resetDetail = if (forceStopped) "force-stopped" else "fresh launch"
+
+        val launched = RejoinEngine.launchDeeplink(
+            ctx = this,
+            cfg = latestCfg,
+            launchBounds = launchBounds,
+            skipRootForceStop = true,
+            clearTask = true,
+            webhookMessage = "Detected '$matchedRule' ($sourceLabel) -> $resetDetail -> relaunched ${latestCfg.packageName}",
+        )
+        if (launched) {
+            wasTargetVisible = false
+            EventLogStore.record(
+                fullMessage = "Relaunched ${latestCfg.packageName} ($resetDetail, $modeTag)",
+                hudMessage = "Relaunched Roblox (OK)",
+            )
+            updateStatusBadge(StatusOverlayManager.State.STARTING, "Relaunched Roblox")
+        } else {
+            Log.w(TAG, "Automatic disconnect relaunch failed")
+            EventLogStore.record(
+                fullMessage = "Relaunch failed — allow Display Over Other Apps",
+                hudMessage = "Relaunch blocked",
+            )
+            updateStatusBadge(StatusOverlayManager.State.ISSUE, "Launch blocked (allow overlay)")
+        }
+    }
+
+    private fun extractSafeRuleTag(matchedRule: String): String {
+        val code = Regex("\\b([0-9]{3,4})\\b").find(matchedRule)?.groupValues?.getOrNull(1)
+        if (code != null) return "#$code"
+        return "popup"
     }
 
     /**
@@ -691,9 +765,6 @@ class RejoinAccessibilityService : AccessibilityService() {
     }
 
     private fun isWindowFloating(bounds: Rect, screenW: Int, screenH: Int, displayId: Int): Boolean {
-        // Multi-display emulators (such as MuMu Display #2/#3) run fullscreen apps on a
-        // secondary display whose dimensions may differ from Display #0; treat windows
-        // starting at (0,0) on secondary displays as fullscreen unless clearly inset.
         if (displayId != Display.DEFAULT_DISPLAY && bounds.left == 0 && bounds.top == 0) {
             return false
         }
@@ -705,6 +776,7 @@ class RejoinAccessibilityService : AccessibilityService() {
     }
 
     private fun isPausedForSetupOrEdit(): Boolean {
+        if (automatedResetInProgress) return false
         val recentlyEditedOurUi =
             System.currentTimeMillis() - lastUserEditMs < USER_EDIT_GRACE_MS
         var sawFocused = false
@@ -752,39 +824,6 @@ class RejoinAccessibilityService : AccessibilityService() {
         }
     }
 
-    private suspend fun dispatchTapAt(x: Float, y: Float, displayId: Int): Boolean =
-        withTimeoutOrNull(2_000L) {
-            suspendCancellableCoroutine { cont ->
-                try {
-                    val path = Path().apply { moveTo(x, y) }
-                    val stroke = GestureDescription.StrokeDescription(path, 0L, 60L)
-                    val builder = GestureDescription.Builder().addStroke(stroke)
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                        builder.setDisplayId(displayId)
-                    }
-                    val dispatched = dispatchGesture(
-                        builder.build(),
-                        object : GestureResultCallback() {
-                            override fun onCompleted(gestureDescription: GestureDescription?) {
-                                if (cont.isActive) cont.resume(true)
-                            }
-
-                            override fun onCancelled(gestureDescription: GestureDescription?) {
-                                if (cont.isActive) cont.resume(false)
-                            }
-                        },
-                        null
-                    )
-                    if (!dispatched && cont.isActive) {
-                        cont.resume(false)
-                    }
-                } catch (e: Exception) {
-                    Log.d(TAG, "dispatchGesture failed", e)
-                    if (cont.isActive) cont.resume(false)
-                }
-            }
-        } ?: false
-
     private fun collectText(
         node: AccessibilityNodeInfo?,
         depth: Int = 0,
@@ -811,86 +850,6 @@ class RejoinAccessibilityService : AccessibilityService() {
             Log.d(TAG, "Accessibility tree unavailable", e)
         }
         return sb.toString().take(3000)
-    }
-
-    private fun clickByLabels(root: AccessibilityNodeInfo, labels: List<String>): Boolean {
-        for (label in labels) {
-            val variants = listOf(label, label.replaceFirstChar { it.uppercase() }, label.uppercase())
-            for (v in variants) {
-                val nodes = root.findAccessibilityNodeInfosByText(v) ?: continue
-                for (n in nodes.take(30)) {
-                    val clicked = try {
-                        tryClickChain(n)
-                    } catch (e: Exception) {
-                        Log.d(TAG, "Accessibility search result became stale", e)
-                        false
-                    } finally {
-                        try { n.recycle() } catch (_: Exception) { }
-                    }
-                    if (clicked) {
-                        Log.i(TAG, "Clicked node with label: $v")
-                        return true
-                    }
-                }
-            }
-        }
-        return clickByTreeScan(root, labels)
-    }
-
-    private fun tryClickChain(node: AccessibilityNodeInfo): Boolean {
-        var target: AccessibilityNodeInfo? = node
-        var ownedParent: AccessibilityNodeInfo? = null
-        var hops = 0
-        try {
-            while (target != null && hops < 6) {
-                if (target.isClickable &&
-                    target.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                ) return true
-                val parent = target.parent
-                ownedParent?.recycle()
-                ownedParent = parent
-                target = parent
-                hops++
-            }
-            return false
-        } finally {
-            try { ownedParent?.recycle() } catch (_: Exception) { }
-        }
-    }
-
-    private fun clickByTreeScan(
-        node: AccessibilityNodeInfo?,
-        labels: List<String>,
-        depth: Int = 0,
-        budget: IntArray = intArrayOf(0)
-    ): Boolean {
-        if (node == null || depth > 10 || budget[0] >= 150) return false
-        budget[0]++
-        return try {
-            val t = (node.text?.toString() ?: "") + " " +
-                (node.contentDescription?.toString() ?: "")
-            val low = t.lowercase()
-            if (node.isClickable && labels.any { low.contains(it) }) {
-                if (node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
-            }
-            for (i in 0 until node.childCount) {
-                if (budget[0] >= 150) break
-                val child = node.getChild(i) ?: continue
-                val clicked = try {
-                    clickByTreeScan(child, labels, depth + 1, budget)
-                } catch (e: Exception) {
-                    Log.d(TAG, "Accessibility tree changed during click scan", e)
-                    false
-                } finally {
-                    try { child.recycle() } catch (_: Exception) { }
-                }
-                if (clicked) return true
-            }
-            false
-        } catch (e: Exception) {
-            Log.d(TAG, "Accessibility node became stale", e)
-            false
-        }
     }
 
     private fun startOrUpdateForegroundNotification(statusLine: String) {

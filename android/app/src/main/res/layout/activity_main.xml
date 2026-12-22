@@ -255,10 +255,17 @@
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="FLOATING HUD &amp; WINDOW"
+            android:text="RECOVERY &amp; FLOATING HUD"
             android:textStyle="bold"
             android:paddingTop="16dp"
             android:paddingBottom="4dp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="On disconnect, Hoho Rejoiner force-stops Roblox via App Info (never touching app storage or login data) and relaunches fresh."
+            android:textSize="12sp"
+            android:paddingBottom="6dp" />
 
         <CheckBox
             android:id="@+id/checkShowOverlay"

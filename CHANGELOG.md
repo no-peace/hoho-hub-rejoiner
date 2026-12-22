@@ -2,6 +2,12 @@
 
 All notable changes to Hoho Rejoiner are documented here.
 
+## Android APK [0.6.3] — 2026-12-22
+
+- **Full Force-Stop + Fresh Relaunch on Disconnect (`AppResetHelper.kt`, `RejoinAccessibilityService.kt`, `RejoinEngine.kt`):** Completely removed flaky in-game **Reconnect** button tapping. On confirmed disconnect (via OCR or native dialog), Hoho Rejoiner now force-stops Roblox cleanly (via root `am force-stop` when root mode is enabled, or automated Android **App Info → Force stop → OK** on non-root devices, never opening Storage or touching app data/login), exits Settings, and launches your saved experience fresh with `FLAG_ACTIVITY_NEW_TASK | FLAG_ACTIVITY_CLEAR_TASK`. Includes a fast Home + fresh-task fallback if an OEM Settings screen differs and aborts immediately if monitoring is stopped.
+- **Accurate, Shared Activity Logging (`EventLogStore.kt`, `StatusOverlayManager.kt`, `MainActivity.kt`):** Replaced the separate HUD and `MainActivity` logs with a single thread-safe `EventLogStore` ring buffer (last 60 timestamped events) subscribed to by both the Floating Status HUD (latest 4 events, OCR-safe wording) and `MainActivity` (live scrollable log). Routine loop heartbeats now update only the HUD's top status badge/dot so real disconnect, force-stop, and relaunch entries are never overwritten.
+- **Cold-Start Double-Launch Protection (`RejoinAccessibilityService.kt`, `RejoinEngine.kt`):** Added a 15-second cold-launch grace window before declaring an unappeared Roblox window "closed," preventing **Fast** mode from firing a duplicate launch while Roblox is still opening while keeping real crash relaunches instant.
+
 ## Android APK [0.6.2] — 2026-12-22
 
 - **In-app update progress bar & live download readout (`activity_main.xml`, `GitHubUpdater.kt`, `MainActivity.kt`):** Shows an indeterminate horizontal progress bar while checking GitHub release metadata, verifying SHA-256, and preparing installation; switches to a determinate percentage bar with live MB progress (e.g., `Downloading v0.6.2… 18.4 / 43.4 MB (42%)`) during APK downloads; hides automatically when idle.

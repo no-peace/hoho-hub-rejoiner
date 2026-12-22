@@ -21,22 +21,15 @@ import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
-import java.text.SimpleDateFormat
-import java.util.ArrayDeque
-import java.util.Date
-import java.util.Locale
 import kotlin.math.abs
 
 /**
  * Ultra-lightweight floating on-screen status HUD built with plain Android Views
  * (~1-2 MB RAM, 0% idle CPU, completely detached when monitoring stops).
  *
- * Uses TYPE_APPLICATION_OVERLAY when Display Over Other Apps is granted (which also
- * satisfies Android 10-15 Background Activity Launch exemptions for reliable relaunches)
- * and falls back cleanly to TYPE_ACCESSIBILITY_OVERLAY when the permission is not granted.
- *
- * All visible status strings intentionally use neutral wording that never overlaps
- * with Roblox disconnect/error OCR rules.
+ * Reads real timestamped events directly from [EventLogStore] so routine loop
+ * heartbeats (which only change the header state badge) never overwrite actual
+ * disconnect / force-stop / relaunch entries.
  */
 class StatusOverlayManager(
     private val service: AccessibilityService,
@@ -59,7 +52,6 @@ class StatusOverlayManager(
     private val mainHandler = Handler(Looper.getMainLooper())
     private val wm: WindowManager? =
         service.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
-    private val timeFmt = SimpleDateFormat("HH:mm:ss", Locale.US)
 
     private var rootView: FrameLayout? = null
     private var layoutParams: WindowManager.LayoutParams? = null
@@ -73,13 +65,15 @@ class StatusOverlayManager(
     private var isShowing = false
     private var isMinimized = false
     private var currentState: State = State.STARTING
-    private val recentLogs = ArrayDeque<String>(MAX_LINES + 1)
 
-    fun show(initialMessage: String? = null) {
+    private val logListener: () -> Unit = {
         runOnMain {
-            if (!initialMessage.isNullOrBlank()) {
-                appendLogInternal(initialMessage)
-            }
+            if (isShowing) refreshViews()
+        }
+    }
+
+    fun show() {
+        runOnMain {
             if (isShowing && rootView != null) {
                 refreshViews()
                 return@runOnMain
@@ -107,6 +101,7 @@ class StatusOverlayManager(
                 rootView = root
                 layoutParams = params
                 isShowing = true
+                EventLogStore.addListener(logListener)
                 refreshViews()
             } catch (e: Exception) {
                 Log.w(TAG, "Could not attach status HUD: ${e.message}")
@@ -117,6 +112,7 @@ class StatusOverlayManager(
 
     fun hide() {
         runOnMain {
+            EventLogStore.removeListener(logListener)
             val view = rootView
             if (view != null && isShowing) {
                 try {
@@ -132,22 +128,15 @@ class StatusOverlayManager(
         }
     }
 
-    fun update(state: State, logMessage: String? = null) {
+    /**
+     * Updates ONLY the header status dot & label — does NOT touch event log history.
+     */
+    fun updateState(state: State) {
         runOnMain {
             currentState = state
-            if (!logMessage.isNullOrBlank()) {
-                appendLogInternal(logMessage)
-            }
             if (isShowing) {
                 refreshViews()
             }
-        }
-    }
-
-    fun clearLogs() {
-        runOnMain {
-            recentLogs.clear()
-            if (isShowing) refreshViews()
         }
     }
 
@@ -170,29 +159,15 @@ class StatusOverlayManager(
         isShowing = false
     }
 
-    private fun appendLogInternal(message: String) {
-        val stamp = timeFmt.format(Date())
-        val line = "$stamp $message"
-        if (recentLogs.lastOrNull()?.endsWith(" $message") == true) {
-            // Update timestamp on repeated identical status instead of spamming lines.
-            recentLogs.removeLast()
-        }
-        recentLogs.addLast(line)
-        while (recentLogs.size > MAX_LINES) {
-            recentLogs.removeFirst()
-        }
-    }
-
     private fun refreshViews() {
-        val dotDrawable1 = makeCircle(currentState.dotColor)
-        val dotDrawable2 = makeCircle(currentState.dotColor)
-        expandedDot?.background = dotDrawable1
-        minimizedDot?.background = dotDrawable2
+        expandedDot?.background = makeCircle(currentState.dotColor)
+        minimizedDot?.background = makeCircle(currentState.dotColor)
         statusTitleView?.text = "Hoho · ${currentState.label}"
-        logBodyView?.text = if (recentLogs.isEmpty()) {
+        val recent = EventLogStore.recentForHud(MAX_LINES)
+        logBodyView?.text = if (recent.isEmpty()) {
             "Monitoring active"
         } else {
-            recentLogs.joinToString("\n")
+            recent.joinToString("\n")
         }
         expandedCard?.visibility = if (isMinimized) View.GONE else View.VISIBLE
         minimizedPill?.visibility = if (isMinimized) View.VISIBLE else View.GONE
@@ -211,7 +186,7 @@ class StatusOverlayManager(
                 setStroke(dp(1), Color.parseColor("#66475569"))
             }
             setPadding(dp(8), dp(6), dp(8), dp(7))
-            layoutParams = FrameLayout.LayoutParams(dp(224), FrameLayout.LayoutParams.WRAP_CONTENT)
+            layoutParams = FrameLayout.LayoutParams(dp(236), FrameLayout.LayoutParams.WRAP_CONTENT)
         }
 
         val header = LinearLayout(service).apply {
@@ -257,7 +232,6 @@ class StatusOverlayManager(
         header.addView(btnMin)
         header.addView(btnStop)
 
-        // Dragging on the header moves the expanded card.
         attachDragTouchListener(header, params, onTap = null)
 
         val logView = TextView(service).apply {
@@ -310,7 +284,6 @@ class StatusOverlayManager(
         pill.addView(minDot)
         pill.addView(minLabel)
 
-        // Tap minimized pill to expand; drag to reposition.
         attachDragTouchListener(pill, params) {
             isMinimized = false
             ConfigStore.saveOverlayMinimized(service, false)
@@ -384,7 +357,7 @@ class StatusOverlayManager(
                         val maxX = (metrics.widthPixels - dp(48)).coerceAtLeast(0)
                         val maxY = (metrics.heightPixels - dp(48)).coerceAtLeast(0)
                         params.x = (startX + dx).coerceIn(0, maxX)
-                        params.y = (startY + dy).coerceIn(0, maxY)
+                        params.y = (startY + dy).coerceAtLeast(0).coerceAtMost(maxY)
                         val view = rootView
                         if (view != null && isShowing) {
                             try {

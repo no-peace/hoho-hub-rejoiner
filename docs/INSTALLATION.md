@@ -19,12 +19,12 @@ Best choice for most Android users. Works on Android 7.0+ (on-device disconnect-
 
 ### Install & First-Time Setup
 
-1. Download the latest **`rejoiner-android-apk-v*.apk`** (`v0.6.2`) from the [Releases page](https://github.com/no-peace/hoho-hub-rejoiner/releases) and install it on your phone.
+1. Download the latest **`rejoiner-android-apk-v*.apk`** (`v0.6.3`) from the [Releases page](https://github.com/no-peace/hoho-hub-rejoiner/releases) and install it on your phone.
 2. Open **Hoho Rejoiner**.
 3. Under **YOUR ROBLOX TARGET**:
    - Keep **Android package** as `com.roblox.client` (or enter your cloned Roblox package name).
    - Enter **either** a numeric **Place ID** (example: `2753915549`) **or** a Roblox game URL / share link / private-server link (not both). Standard public game URLs are automatically converted to direct experience joins.
-4. Under **SPEED & TIMING** and **FLOATING HUD & WINDOW**:
+4. Under **SPEED & TIMING** and **RECOVERY & FLOATING HUD**:
    - Tap a preset (**Fast**, **Balanced**, or **Low RAM**) or edit the 4 labeled number boxes directly.
    - Keep **Show on-screen status HUD** checked for live status logs, Minimize, and one-tap Stop (optionally check **Prefer launching Roblox in a floating window** on Freeform-capable devices).
    - Leave **Use root to force-stop Roblox** unchecked unless your phone is rooted and you want optional root force-stop.

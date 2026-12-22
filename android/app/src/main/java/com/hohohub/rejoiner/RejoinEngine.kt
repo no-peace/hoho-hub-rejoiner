@@ -21,6 +21,9 @@ object RejoinEngine {
     fun canRejoinNow(cooldownSeconds: Int = DEFAULT_COOLDOWN_SECONDS): Boolean =
         System.currentTimeMillis() - lastRejoinMs >= cooldownSeconds.coerceIn(3, 120) * 1_000L
 
+    fun millisSinceLastLaunch(): Long =
+        if (lastRejoinMs <= 0L) Long.MAX_VALUE else (System.currentTimeMillis() - lastRejoinMs).coerceAtLeast(0L)
+
     fun markRejoin() {
         lastRejoinMs = System.currentTimeMillis()
     }
@@ -54,10 +57,13 @@ object RejoinEngine {
         ctx: Context,
         cfg: RejoinConfig,
         launchBounds: Rect? = null,
+        skipRootForceStop: Boolean = false,
+        clearTask: Boolean = false,
+        webhookMessage: String? = null,
     ): Boolean {
         return try {
             ConfigStore.validate(cfg)
-            if (cfg.useRoot) {
+            if (cfg.useRoot && !skipRootForceStop) {
                 val stopped = RootHelper.forceStop(cfg.packageName)
                 if (!stopped) Log.i(TAG, "Root force-stop unavailable; continuing without it")
             }
@@ -80,8 +86,14 @@ object RejoinEngine {
                     null
                 }
 
+                val flags = if (clearTask) {
+                    Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+                } else {
+                    Intent.FLAG_ACTIVITY_NEW_TASK
+                }
+
                 val intent = Intent(Intent.ACTION_VIEW, Uri.parse(link)).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    addFlags(flags)
                     setPackage(cfg.packageName)
                 }
                 try {
@@ -95,14 +107,17 @@ object RejoinEngine {
                         ctx.startActivity(intent)
                     } catch (_: Exception) {
                         val fallback = Intent(Intent.ACTION_VIEW, Uri.parse(link)).apply {
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            addFlags(flags)
                         }
                         ctx.startActivity(fallback)
                     }
                 }
             }
             markRejoin()
-            notifyWebhook(cfg.webhookUrl, "Rejoin launch requested for ${cfg.packageName}")
+            notifyWebhook(
+                cfg.webhookUrl,
+                webhookMessage ?: "Rejoin launch requested for ${cfg.packageName}"
+            )
             true
         } catch (e: Exception) {
             Log.e(TAG, "launch failed", e)

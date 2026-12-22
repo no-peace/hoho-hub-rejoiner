@@ -24,6 +24,13 @@ class MainActivity : AppCompatActivity() {
     private var updateJob: Job? = null
     private var pendingUpdateFile: File? = null
     private var pendingUpdateVersion: String? = null
+    private val eventLogListener: () -> Unit = {
+        runOnUiThread {
+            if (!isFinishing && !isDestroyed) {
+                binding.logText.text = EventLogStore.formatForActivity()
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -92,12 +99,15 @@ class MainActivity : AppCompatActivity() {
             // Mark cooldown before waking the service so the monitor loop does not
             // fire a duplicate relaunch while this initial launch is opening Roblox.
             RejoinEngine.markRejoin()
+            EventLogStore.record(
+                fullMessage = "Monitoring started — opening ${next.packageName}",
+                hudMessage = "Opening Roblox…",
+            )
             RejoinAccessibilityService.notifyMonitoringChanged(
                 enabled = true,
                 reason = "Opening Roblox…",
             )
             refreshStatus(force = next.useRoot)
-            appendLog("Monitoring enabled — opening ${next.packageName}")
 
             binding.btnToggleMonitoring.isEnabled = false
             binding.btnToggleMonitoring.text = "Opening Roblox…"
@@ -106,14 +116,24 @@ class MainActivity : AppCompatActivity() {
                 binding.btnToggleMonitoring.isEnabled = true
                 refreshStatus()
                 if (ok) {
-                    RejoinAccessibilityService.notifyHudEvent("Roblox launched")
+                    EventLogStore.record(
+                        fullMessage = "Launched ${next.packageName} into saved experience",
+                        hudMessage = "Roblox launched",
+                    )
+                    RejoinAccessibilityService.notifyLaunchResult(
+                        StatusOverlayManager.State.STARTING,
+                        "Roblox launched",
+                    )
                 } else {
-                    RejoinAccessibilityService.notifyHudEvent("Launch failed", recovering = true)
+                    EventLogStore.record(
+                        fullMessage = "Monitoring enabled, but initial launch failed; check target settings",
+                        hudMessage = "Launch failed",
+                    )
+                    RejoinAccessibilityService.notifyLaunchResult(
+                        StatusOverlayManager.State.ISSUE,
+                        "Launch failed",
+                    )
                 }
-                appendLog(
-                    if (ok) "Launched ${next.packageName} into saved experience"
-                    else "Monitoring enabled, but initial launch failed; check target settings"
-                )
                 if (!ok) {
                     Toast.makeText(
                         this@MainActivity,
@@ -201,14 +221,15 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        RejoinAccessibilityService.onExternalStateChanged = { _, note ->
+        RejoinAccessibilityService.onExternalStateChanged = { _ ->
             runOnUiThread {
-                refreshStatus()
-                if (!note.isNullOrBlank()) {
-                    appendLog(note)
+                if (!isFinishing && !isDestroyed) {
+                    refreshStatus()
                 }
             }
         }
+        EventLogStore.addListener(eventLogListener)
+        binding.logText.text = EventLogStore.formatForActivity()
         refreshStatus()
         refreshUpdateSummary()
         resumePendingUpdateIfPermitted()
@@ -216,6 +237,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onPause() {
         RejoinAccessibilityService.onExternalStateChanged = null
+        EventLogStore.removeListener(eventLogListener)
         super.onPause()
     }
 
@@ -643,7 +665,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun appendLog(msg: String) {
-        val old = binding.logText.text?.toString() ?: ""
-        binding.logText.text = "$msg\n$old".take(2000)
+        EventLogStore.record(msg)
+        binding.logText.text = EventLogStore.formatForActivity()
     }
 }

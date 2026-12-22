@@ -31,6 +31,7 @@ Android blocks Accessibility for sideloaded APKs until unlocked once:
 - On-device screen OCR requires **Android 11+** (or optional root mode on Android 7–10).
 - Tap **Check & install update now** to pull the latest `updates/rules.json` patterns (no APK reinstall needed).
 - Check your **Speed & Timing** settings — **Fast** scans every `6s` with `1` check; **Balanced** scans every `12s` with `2` checks.
+- On confirmed disconnect, Hoho Rejoiner force-stops Roblox cleanly (via root `am force-stop` when root mode is enabled, or automated **App Info → Force stop → OK** on non-root devices — never touching app storage or login data) and relaunches fresh. If an OEM Settings skin uses unusual labels, it falls back automatically to Home + fresh-task relaunch.
 
 ### Roblox does not relaunch after closing on Android 10–15 (APK)
 
