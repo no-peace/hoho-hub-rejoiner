@@ -722,7 +722,8 @@ pub fn run(
                                     ),
                                 );
                             }
-                        } else if !try_record_recovery(&mut runtime.recent_recovery_timestamps, now) {
+                        } else if !try_record_recovery(&mut runtime.recent_recovery_timestamps, now)
+                        {
                             runtime.state.enabled = false;
                             runtime.state.state = "stopped (recovery limit)".into();
                             runtime.state.last_error = format!(
@@ -965,27 +966,6 @@ pub fn run(
                 continue;
             }
 
-            if !try_record_recovery(&mut runtime.recent_recovery_timestamps, now) {
-                runtime.state.enabled = false;
-                runtime.state.state = "stopped (recovery limit)".into();
-                runtime.state.last_error = format!(
-                    "Automatic recovery limit exceeded (>{MAX_RECOVERIES_IN_WINDOW} relaunches in 15 minutes)"
-                );
-                let detail = format!(
-                    "{} ({}): relaunched more than {} times within 15 minutes (process absence). Monitoring stopped for this target.",
-                    runtime.target.name,
-                    runtime.target.package,
-                    MAX_RECOVERIES_IN_WINDOW
-                );
-                let _ = webhook.notify(
-                    "Recovery limit exceeded — monitoring stopped",
-                    &detail,
-                    &format!("recovery-limit:{}", runtime.target.name),
-                );
-                let _ = append_event(paths, &detail);
-                continue;
-            }
-
             // Re-check immediately before launch. Only a confirmed absent process
             // can produce a counted cold-start request.
             let was_running = match runtime.backend.is_process_running(&runtime.target.package) {
@@ -1008,6 +988,26 @@ pub fn run(
                 continue;
             }
             let is_initial_launch = runtime.launch_on_start;
+            if !is_initial_launch
+                && !try_record_recovery(&mut runtime.recent_recovery_timestamps, now)
+            {
+                runtime.state.enabled = false;
+                runtime.state.state = "stopped (recovery limit)".into();
+                runtime.state.last_error = format!(
+                    "Automatic recovery limit exceeded (>{MAX_RECOVERIES_IN_WINDOW} relaunches in 15 minutes)"
+                );
+                let detail = format!(
+                    "{} ({}): relaunched more than {} times within 15 minutes (process absence). Monitoring stopped for this target.",
+                    runtime.target.name, runtime.target.package, MAX_RECOVERIES_IN_WINDOW
+                );
+                let _ = webhook.notify(
+                    "Recovery limit exceeded — monitoring stopped",
+                    &detail,
+                    &format!("recovery-limit:{}", runtime.target.name),
+                );
+                let _ = append_event(paths, &detail);
+                continue;
+            }
             runtime.launch_on_start = false;
             if is_initial_launch {
                 ui::info(&format!(
@@ -1708,9 +1708,9 @@ mod tests {
         let later = now + super::RECOVERY_WINDOW + Duration::from_secs(10);
         assert!(super::try_record_recovery(&mut stamps, later));
         assert!(stamps.len() <= super::MAX_RECOVERIES_IN_WINDOW);
-        assert!(stamps.iter().all(|ts| {
-            later.saturating_duration_since(*ts) < super::RECOVERY_WINDOW
-        }));
+        assert!(stamps
+            .iter()
+            .all(|ts| { later.saturating_duration_since(*ts) < super::RECOVERY_WINDOW }));
     }
 
     #[test]
