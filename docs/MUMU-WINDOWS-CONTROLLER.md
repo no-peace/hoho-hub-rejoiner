@@ -1,6 +1,6 @@
-# Windows / MuMuPlayer Controller
+﻿# Windows / MuMuPlayer Controller
 
-The Windows build (`rejoiner-windows-x86_64-v0.1.0.exe`) discovers MuMuPlayer VMs via `MuMuManager`, resolves live ADB endpoints from inventory, and monitors each assigned account independently.
+The Windows build (`rejoiner-windows-x86_64-v0.1.2.exe`) discovers MuMuPlayer VMs via `MuMuManager`, resolves live ADB endpoints from inventory, and monitors each assigned account independently.
 
 ## Commands
 
@@ -49,6 +49,29 @@ You can also configure accounts and VM assignments interactively from `rejoiner`
    - **Ban (Error 267/600 / explicit ban):** Immediately stops only that VM and notifies.
    - **Unknown / Loading / Home / ADB loss:** Never triggers VM shutdown.
 4. **Shutdown:** Stopping Rejoiner (`Ctrl+C` or `rejoiner stop`) leaves MuMu VMs running. Use `rejoiner mumu stop VM_INDEX` to stop a VM manually.
+
+## Force-stop and MuMu "Root" (important)
+
+Windows Rejoiner **never needs Termux `su` or Magisk** on MuMu.
+
+| Mechanism | What it is | Needed for Rejoiner? |
+| :--- | :--- | :--- |
+| **ADB `am force-stop`** | Host-authorized shell command over ADB (`adb shell am force-stop com.roblox.client`) | **Yes — this is the recovery path** |
+| **MuMu device Root setting** | Turns on ADB-as-root (`adbd` already root, `persist.nemu.root_state=open`). Often ships KernelSU userspace (`dusk` / `ksud`) | **No** for force-stop; optional system feature |
+| **Classic `su` / Magisk for apps** | Per-app root binary so Termux or other apps can run as uid 0 | **Not present** on typical MuMu Root; not used by the Windows CLI |
+| **Termux `su` inside the VM** | Requires a root manager that installs a classic `su` and grants Termux a profile | **Not required** and often unavailable on MuMu Root without extra KernelSU profile setup |
+
+Live checks on MuMu Android 15 with Root enabled showed:
+
+- `adb root` → `adbd is already running as root`
+- `adb shell id` → `uid=0(root)`
+- No classic `/system/xbin/su` for apps
+- KernelSU CLI present at `/system/xbin/dusk` and `/data/adb/ksud`
+- `am force-stop com.roblox.client` succeeds **without** app-level `su` (PID gone after stop; new PID after cold relaunch)
+
+The Rust `AdbBackend::force_stop` path is intentionally **not root-dependent**: ADB's shell UID is allowed to issue `am force-stop`. Enabling MuMu Root does not change that path and does not give Termux a Magisk-style `su` automatically.
+
+If you only use **Windows + MuMu**, ignore Termux root entirely. If you later run the **Termux CLI inside a MuMu VM**, treat it like any other Android device: use Wireless Debugging / ADB (non-root path) or a real per-app root grant if your root stack provides one.
 
 ## Roblox Sign-In
 

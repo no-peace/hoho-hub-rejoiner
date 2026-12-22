@@ -86,7 +86,8 @@ build_android_target() {
     install -m 0755 "$binary" "$OUTPUT/$asset"
 }
 
-VERSION="$(sed -nE 's/^version[[:space:]]*=[[:space:]]*"([^"]+)"/\1/p' "$REPO_ROOT/Cargo.toml" | head -n 1)"
+# Strip CR so Windows-checked-out Cargo.toml cannot embed \r into asset filenames.
+VERSION="$(tr -d '\r' < "$REPO_ROOT/Cargo.toml" | sed -nE 's/^version[[:space:]]*=[[:space:]]*"([^"]+)"/\1/p' | head -n 1)"
 if [[ -z "$VERSION" ]]; then
     echo "Could not read package version from Cargo.toml." >&2
     exit 1
