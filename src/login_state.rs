@@ -536,6 +536,10 @@ pub fn classify_ocr(text: &str) -> LoginState {
 
     let loading_markers = [
         "loading",
+        "loading data",
+        "loading map",
+        "loading assets",
+        "downloading assets",
         "joining server",
         "joining experience",
         "connecting to server",

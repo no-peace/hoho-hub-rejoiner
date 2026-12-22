@@ -1,6 +1,8 @@
 #[cfg(windows)]
 use crate::mumu;
-use crate::{adb, commands, config, control, doctor, paths::AppPaths, ui, uninstall, update};
+use crate::{
+    adb, commands, config, control, doctor, paths::AppPaths, roblox_api, ui, uninstall, update,
+};
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 use std::io::IsTerminal;
@@ -176,6 +178,20 @@ enum Commands {
         #[command(subcommand)]
         command: TargetCommands,
     },
+    /// Search Roblox games by name and print their Place IDs.
+    Search {
+        /// Game name or keywords to search for.
+        #[arg(required = true)]
+        query: Vec<String>,
+        /// Maximum number of suggestions to display (1-25).
+        #[arg(long, default_value_t = 10)]
+        limit: usize,
+    },
+    /// Verify a Roblox Place ID against Roblox's public API and display the experience name.
+    Verify {
+        /// Numeric Place ID to check.
+        place_id: String,
+    },
     /// Show step-by-step setup guides for non-root phones (Termux Wireless Debugging and Android APK).
     Guide,
     /// Completely remove Hoho Rejoiner, its saved data, logs, PATH/alias entries, and executable.
@@ -315,6 +331,56 @@ pub fn run() -> Result<()> {
         #[cfg(windows)]
         Commands::Login { command } => commands::manage_login_status(&paths, command),
         Commands::Target { command } => commands::manage_target(&paths, command),
+        Commands::Search { query, limit } => {
+            let joined = query.join(" ");
+            let outcome = roblox_api::search_games(&joined, limit);
+            if outcome.results.is_empty() {
+                ui::warning(&format!("No Roblox games found for '{joined}'."));
+                return Ok(());
+            }
+            if outcome.from_fallback {
+                ui::info("Roblox search API unavailable; showing built-in catalog matches:");
+            }
+            for (index, item) in outcome.results.iter().enumerate() {
+                let players = roblox_api::format_player_count(item.playing);
+                let meta = match (players.is_empty(), item.creator.is_empty()) {
+                    (false, false) => format!(" · {players} · {}", item.creator),
+                    (false, true) => format!(" · {players}"),
+                    (true, false) => format!(" · {}", item.creator),
+                    (true, true) => String::new(),
+                };
+                println!(
+                    "  {:>2}. {} — Place ID {}{meta}",
+                    index + 1,
+                    item.name,
+                    item.place_id
+                );
+            }
+            Ok(())
+        }
+        Commands::Verify { place_id } => {
+            match roblox_api::verify_place_id(&place_id) {
+                roblox_api::PlaceLookup::Valid(info) => {
+                    let players = roblox_api::format_player_count(info.playing);
+                    let suffix = if players.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" · {players}")
+                    };
+                    ui::success(&format!(
+                        "Verified: {} (Place ID {}{suffix})",
+                        info.name, info.place_id
+                    ));
+                }
+                roblox_api::PlaceLookup::NotFound => {
+                    anyhow::bail!("Place ID '{}' was not found on Roblox.", place_id.trim());
+                }
+                roblox_api::PlaceLookup::Unavailable(reason) => {
+                    ui::warning(&format!("Could not verify Place ID right now: {reason}"));
+                }
+            }
+            Ok(())
+        }
         Commands::Guide => {
             config::print_setup_guides();
             Ok(())

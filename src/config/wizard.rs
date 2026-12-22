@@ -1,7 +1,7 @@
 use super::migrate::{find_legacy_config, migrate_legacy_config};
 use super::validate::{parse_public_place_id, valid_discord_webhook, valid_roblox_link};
 use super::{AppConfig, TargetConfig};
-use crate::{paths::AppPaths, platform, ui};
+use crate::{paths::AppPaths, platform, roblox_api, ui};
 use anyhow::{bail, Context, Result};
 use std::{
     fs,
@@ -33,14 +33,21 @@ fn prompt_target(
     let package = prompt_default("Android package", suggested_package)?;
 
     println!();
-    println!("  Select a game from your catalogue or add a custom one:");
+    println!("  Select a game from your catalogue, search Roblox by name, or enter a custom one:");
     let game_entries: Vec<_> = games.iter().collect();
     for (index, (game_name, place_id)) in game_entries.iter().enumerate() {
         println!("  {}. {} ({})", index + 1, game_name, place_id);
     }
+    println!("  S. Search Roblox games by name (auto-fills Place ID)");
     println!("  C. Custom game");
     let game_choice = prompt("Game choice: ")?;
-    let (game, default_place_id) = if let Ok(number) = game_choice.parse::<usize>() {
+    let (mut game, default_place_id) = if game_choice.eq_ignore_ascii_case("s") {
+        if let Some(found) = prompt_roblox_game_search()? {
+            (found.name, found.place_id)
+        } else {
+            (prompt_default("Game name", "Custom game")?, String::new())
+        }
+    } else if let Ok(number) = game_choice.parse::<usize>() {
         if let Some((name, place_id)) = game_entries.get(number.saturating_sub(1)) {
             ((*name).to_string(), (*place_id).to_string())
         } else {
@@ -60,13 +67,13 @@ fn prompt_target(
 
     let (place_id, private_link, access_code, job_id) = match mode {
         1 => {
-            let place_id = loop {
-                let value = prompt_default("Place ID or public game URL", &default_place_id)?;
-                match parse_public_place_id(&value) {
-                    Ok(place_id) => break place_id,
-                    Err(error) => ui::warning(&format!("{error:#}")),
+            let (place_id, verified_name) =
+                prompt_verified_place_id("Place ID or public game URL", &default_place_id)?;
+            if let Some(official) = verified_name {
+                if game.trim().is_empty() || game.eq_ignore_ascii_case("custom game") {
+                    game = official;
                 }
-            };
+            }
             (place_id, String::new(), String::new(), String::new())
         }
         2 => {
@@ -80,14 +87,15 @@ fn prompt_target(
             (String::new(), link, String::new(), String::new())
         }
         3 => {
-            let place_id = loop {
-                let value =
-                    prompt_default("Experience Place ID or public game URL", &default_place_id)?;
-                match parse_public_place_id(&value) {
-                    Ok(place_id) => break place_id,
-                    Err(error) => ui::warning(&format!("{error:#}")),
+            let (place_id, verified_name) = prompt_verified_place_id(
+                "Experience Place ID or public game URL",
+                &default_place_id,
+            )?;
+            if let Some(official) = verified_name {
+                if game.trim().is_empty() || game.eq_ignore_ascii_case("custom game") {
+                    game = official;
                 }
-            };
+            }
             let access_code = loop {
                 let value = prompt("Private server access code: ")?;
                 if !value.is_empty() {
@@ -117,6 +125,103 @@ fn prompt_target(
     }
     .validate()?;
     Ok(target)
+}
+
+fn prompt_roblox_game_search() -> Result<Option<roblox_api::RobloxGameInfo>> {
+    loop {
+        let query = prompt("Search Roblox game name (blank to cancel): ")?;
+        if query.is_empty() {
+            return Ok(None);
+        }
+        ui::info("Searching Roblox experiences...");
+        let outcome = roblox_api::search_games(&query, 10);
+        if outcome.results.is_empty() {
+            ui::warning("No games matched that search. Try another keyword.");
+            continue;
+        }
+        if outcome.from_fallback {
+            ui::info("Roblox search API unavailable; showing built-in catalog matches:");
+        }
+        for (idx, item) in outcome.results.iter().enumerate() {
+            let players = roblox_api::format_player_count(item.playing);
+            let meta = match (players.is_empty(), item.creator.is_empty()) {
+                (false, false) => format!(" · {players} · {}", item.creator),
+                (false, true) => format!(" · {players}"),
+                (true, false) => format!(" · {}", item.creator),
+                (true, true) => String::new(),
+            };
+            println!(
+                "  {:>2}. {} — ID {}{meta}",
+                idx + 1,
+                item.name,
+                item.place_id
+            );
+        }
+        println!("   R. Search again   B. Cancel");
+        let pick = prompt("Select a game number: ")?;
+        if pick.eq_ignore_ascii_case("r") {
+            continue;
+        }
+        if pick.eq_ignore_ascii_case("b") || pick.is_empty() {
+            return Ok(None);
+        }
+        if let Ok(number) = pick.parse::<usize>() {
+            if let Some(selected) = outcome.results.get(number.saturating_sub(1)) {
+                ui::success(&format!(
+                    "Selected {} (Place ID {})",
+                    selected.name, selected.place_id
+                ));
+                return Ok(Some(selected.clone()));
+            }
+        }
+        ui::warning("Invalid selection.");
+    }
+}
+
+fn prompt_verified_place_id(
+    label: &str,
+    default_place_id: &str,
+) -> Result<(String, Option<String>)> {
+    loop {
+        let value = prompt_default(label, default_place_id)?;
+        let place_id = match parse_public_place_id(&value) {
+            Ok(id) => id,
+            Err(error) => {
+                ui::warning(&format!("{error:#}"));
+                continue;
+            }
+        };
+        ui::info(&format!("Verifying Place ID {place_id} on Roblox..."));
+        match roblox_api::verify_place_id(&place_id) {
+            roblox_api::PlaceLookup::Valid(info) => {
+                let players = roblox_api::format_player_count(info.playing);
+                let suffix = if players.is_empty() {
+                    String::new()
+                } else {
+                    format!(" · {players}")
+                };
+                ui::success(&format!(
+                    "Verified on Roblox: {} (ID {}{suffix})",
+                    info.name, info.place_id
+                ));
+                return Ok((place_id, Some(info.name)));
+            }
+            roblox_api::PlaceLookup::NotFound => {
+                ui::warning(&format!(
+                    "Place ID {place_id} was not found on Roblox. Double-check the number."
+                ));
+                if prompt_yes_no("Keep this Place ID anyway? [y/N]: ")? {
+                    return Ok((place_id, None));
+                }
+            }
+            roblox_api::PlaceLookup::Unavailable(reason) => {
+                ui::info(&format!(
+                    "Could not verify Place ID online ({reason}); keeping {place_id}."
+                ));
+                return Ok((place_id, None));
+            }
+        }
+    }
 }
 
 fn prompt(label: &str) -> Result<String> {
@@ -924,25 +1029,32 @@ fn manage_games_menu(paths: &AppPaths) -> Result<()> {
         for (index, (name, place_id)) in config.games.iter().enumerate() {
             println!("  {}. {} — {}", index + 1, name, place_id);
         }
-        println!("\n  A. Add game\n  D. Delete game\n  B. Back");
+        println!("\n  S. Search Roblox games by name\n  A. Add game manually\n  D. Delete game\n  B. Back");
         match prompt("Choose an option: ")?
             .trim()
             .to_ascii_lowercase()
             .as_str()
         {
+            "s" => {
+                if let Some(found) = prompt_roblox_game_search()? {
+                    config.games.insert(found.name, found.place_id);
+                    config.save(&paths.config_file)?;
+                    ui::success("Game saved to catalogue.");
+                }
+            }
             "a" => {
-                let name = prompt("Game name: ")?;
+                let (place_id, verified_name) =
+                    prompt_verified_place_id("Place ID or public game URL", "")?;
+                let default_name = verified_name.as_deref().unwrap_or("");
+                let name = if default_name.is_empty() {
+                    prompt("Game name: ")?
+                } else {
+                    prompt_default("Game name", default_name)?
+                };
                 if name.trim().is_empty() {
                     ui::warning("Game name cannot be empty.");
                     continue;
                 }
-                let place_id = loop {
-                    let value = prompt("Place ID: ")?;
-                    match parse_public_place_id(&value) {
-                        Ok(value) => break value,
-                        Err(error) => ui::warning(&format!("{error:#}")),
-                    }
-                };
                 config.games.insert(name.trim().to_owned(), place_id);
                 config.save(&paths.config_file)?;
                 ui::success("Game saved.");

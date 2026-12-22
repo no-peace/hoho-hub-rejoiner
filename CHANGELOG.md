@@ -1,5 +1,18 @@
 # Changelog
 
+## Hoho Rejoiner v0.1.3 / Android APK v0.6.5 — 2026-12-22
+
+- **Roblox Public API Game Search & Place ID Verification (`src/roblox_api.rs`, `RobloxApi.kt`, `src/config/wizard.rs`, `src/cli.rs`, `MainActivity.kt`):**
+  - Search Roblox experiences by name without cookies or authentication (backed by Roblox's public Omni-Search API with a built-in offline popular-games fallback catalog).
+  - Verify numeric Place IDs against Roblox's public Universes and Games APIs (showing official experience name and live player count, warning on invalid IDs, and falling back gracefully when offline).
+  - **Android APK:** Added a debounced **Search Roblox games by name** bar with a scrollable suggestion list that auto-fills `Place ID` (and clears conflicting private links) on tap, plus a **Verify** button and live verification badge.
+  - **Rust CLI:** Added `rejoiner search <query>`, `rejoiner verify <place_id>`, and interactive **`S. Search Roblox games by name`** + Place ID verification in `rejoiner setup`, `rejoiner target add`, and **Manage Games**.
+- **Loading-Screen Stall Guard (`src/login_state.rs`, `src/monitor.rs`, `RejoinAccessibilityService.kt`):** Tracks sustained OCR loading screens (`joining server`, `connecting to server`, `loading data/map/assets`, `teleporting`, `please wait`) past `>= 90s` and automatically force-stops and relaunches Roblox fresh if an experience (such as Blox Fruits) hangs while loading.
+- **Audit Hardening & Reliability:**
+  - **Rust CLI:** POSIX shell-quoted ADB launch links (`&` query parameters in `accessCode`/`jobId`/share links), tightened URL metacharacter validation, `dumpsys window` fallback on truncated foreground output, multi-display `DisplayViewport` parsing, rooted Termux `su` detection when `/proc/1/status` is hidden, unique per-probe OCR temp files for `--all`, `force_stop == Ok(false)` guards, non-terminal `"paused"`/`"fixed"` recovery cleanup, per-key webhook deduplication, OCR checks in `rejoiner doctor`, and Windows updater/uninstaller rollback cleanup.
+  - **Android APK:** Android 11+ cloned Roblox package visibility via `roblox://` intent fallback, persisted pending updates across process restarts, Error Code `278` rule (`rules_version: 4`), automatic monitoring stop on explicit experience bans (`267`/`600`), `WindowManager.currentWindowMetrics` floating detection, streamed root APK upgrades (`pm install -r -S`), notification fallback when BAL blocks install confirmation, and HUD rotation re-clamping.
+  - **Installers & Docs:** Fixed duplicate asset validation in `install-windows.ps1`, added `*filename` checksum compatibility in `install.sh` and `install-windows.ps1`, respected `$XDG_*` in `uninstall.sh`, and cleaned UTF-8 BOM/mojibake encoding across documentation.
+
 ## Hoho Rejoiner v0.1.2 / Android APK v0.6.4 — 2026-12-22
 - Docs: Clarify MuMu Root ≠ Termux/Magisk su; Windows recovery uses ADB `am force-stop` only (verified on MuMu Android 15).
 

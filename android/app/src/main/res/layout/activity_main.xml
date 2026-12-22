@@ -127,13 +127,91 @@
             android:inputType="text"
             android:singleLine="true" />
 
-        <EditText
-            android:id="@+id/inputPlaceId"
+        <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:hint="Experience Place ID (numbers only)"
-            android:inputType="number"
-            android:singleLine="true" />
+            android:text="Search Roblox games by name (tap a result to auto-fill Place ID):"
+            android:textSize="13sp"
+            android:paddingTop="8dp"
+            android:paddingBottom="2dp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical">
+
+            <EditText
+                android:id="@+id/inputGameSearch"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:hint="Search e.g. Blox Fruits, Adopt Me…"
+                android:inputType="text"
+                android:imeOptions="actionSearch"
+                android:singleLine="true" />
+
+            <Button
+                android:id="@+id/btnSearchGame"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Search" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/gameSearchStatus"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textSize="12sp"
+            android:paddingBottom="4dp"
+            android:visibility="gone" />
+
+        <ScrollView
+            android:id="@+id/gameSuggestionsScroll"
+            android:layout_width="match_parent"
+            android:layout_height="190dp"
+            android:background="?attr/colorSurface"
+            android:padding="4dp"
+            android:nestedScrollingEnabled="true"
+            android:visibility="gone">
+
+            <LinearLayout
+                android:id="@+id/gameSuggestionsList"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical" />
+        </ScrollView>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:paddingTop="6dp">
+
+            <EditText
+                android:id="@+id/inputPlaceId"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:hint="Experience Place ID (numbers only)"
+                android:inputType="number"
+                android:singleLine="true" />
+
+            <Button
+                android:id="@+id/btnVerifyPlaceId"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Verify" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/placeVerifyStatus"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textSize="12sp"
+            android:paddingBottom="4dp"
+            android:visibility="gone" />
 
         <TextView
             android:layout_width="match_parent"

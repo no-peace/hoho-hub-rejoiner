@@ -15,6 +15,7 @@ mod ocr;
 mod paths;
 mod platform;
 mod process;
+mod roblox_api;
 mod ui;
 mod uninstall;
 mod update;

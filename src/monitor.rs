@@ -55,6 +55,8 @@ struct Runtime {
     session_probe_invalidated: bool,
     last_session_observation: Option<crate::login_state::LoginState>,
     last_session_observation_at: Option<Instant>,
+    loading_screen_since: Option<Instant>,
+    loading_stall_detected: bool,
     session_disconnect_checks: u32,
     session_recovery_until: Option<Instant>,
     session_kick_count: u32,
@@ -134,6 +136,8 @@ pub fn run(
                 session_probe_invalidated: false,
                 last_session_observation: None,
                 last_session_observation_at: None,
+                loading_screen_since: None,
+                loading_stall_detected: false,
                 session_disconnect_checks: 0,
                 session_recovery_until: None,
                 session_kick_count: 0,
@@ -300,14 +304,28 @@ pub fn run(
                             match observation {
                                 crate::login_state::LoginState::ExperienceActive => {
                                     runtime.session_disconnect_checks = 0;
+                                    runtime.loading_screen_since = None;
+                                    runtime.loading_stall_detected = false;
+                                }
+                                crate::login_state::LoginState::Loading => {
+                                    runtime.session_disconnect_checks = 0;
+                                    let since = *runtime.loading_screen_since.get_or_insert(now);
+                                    let stall_limit = loading_stall_timeout(&config.global);
+                                    if now.duration_since(since) >= stall_limit {
+                                        runtime.loading_stall_detected = true;
+                                    }
                                 }
                                 crate::login_state::LoginState::ExperienceDisconnected
                                 | crate::login_state::LoginState::NetworkError => {
+                                    runtime.loading_screen_since = None;
+                                    runtime.loading_stall_detected = false;
                                     runtime.session_disconnect_checks =
                                         runtime.session_disconnect_checks.saturating_add(1);
                                 }
                                 crate::login_state::LoginState::LoggedOut => {
                                     runtime.session_disconnect_checks = 0;
+                                    runtime.loading_screen_since = None;
+                                    runtime.loading_stall_detected = false;
                                     let msg =
                                         "Roblox appears logged out; manual sign-in is required.";
                                     if runtime.state.last_error != msg {
@@ -639,11 +657,13 @@ pub fn run(
                 let session_recovery_paused = runtime.state.state.starts_with("paused");
                 {
                     runtime.state.state = process_alive_state(&runtime.state.state).to_owned();
+                    let trigger_disconnect = session_disconnect_confirmed(
+                        runtime.session_disconnect_checks,
+                        config.global.disconnect_confirmations,
+                    );
+                    let trigger_loading_stall = runtime.loading_stall_detected;
                     if !session_recovery_paused
-                        && session_disconnect_confirmed(
-                            runtime.session_disconnect_checks,
-                            config.global.disconnect_confirmations,
-                        )
+                        && (trigger_disconnect || trigger_loading_stall)
                         && runtime
                             .session_recovery_until
                             .is_none_or(|deadline| now >= deadline)
@@ -697,6 +717,8 @@ pub fn run(
                                     runtime.last_session_observation = None;
                                     runtime.last_session_observation_at = None;
                                     runtime.session_disconnect_checks = 0;
+                                    runtime.loading_screen_since = None;
+                                    runtime.loading_stall_detected = false;
                                     runtime.session_recovery_until =
                                         Some(session_recovery_deadline(
                                             now,
@@ -710,14 +732,25 @@ pub fn run(
                                     );
                                     runtime.last_session_probe = Some(now);
                                     runtime.state.state = "rejoining".into();
-                                    runtime.state.last_error = "Disconnect detected. Roblox restarted; verifying experience reconnect...".into();
-                                    let detail = format!("{} ({}) was restarted after a confirmed disconnect. Waiting for visual confirmation that the experience is active.", runtime.target.name, runtime.target.package);
-                                    let _ = webhook.notify(
-                                        "Roblox recovery started",
-                                        &detail,
-                                        &format!("session-rejoin:{}", runtime.target.package),
-                                    );
-                                    let _ = append_event(paths, &format!("{}: Roblox restarted after disconnect; awaiting experience verification", runtime.target.name));
+                                    if trigger_loading_stall && !trigger_disconnect {
+                                        runtime.state.last_error = "Loading screen stalled. Roblox restarted; verifying experience reconnect...".into();
+                                        let detail = format!("{} ({}) stayed stuck on a Roblox loading screen and was restarted.", runtime.target.name, runtime.target.package);
+                                        let _ = webhook.notify(
+                                            "Roblox loading stall — restarted",
+                                            &detail,
+                                            &format!("loading-stall:{}", runtime.target.package),
+                                        );
+                                        let _ = append_event(paths, &format!("{}: Roblox restarted after loading-screen stall; awaiting verification", runtime.target.name));
+                                    } else {
+                                        runtime.state.last_error = "Disconnect detected. Roblox restarted; verifying experience reconnect...".into();
+                                        let detail = format!("{} ({}) was restarted after a confirmed disconnect. Waiting for visual confirmation that the experience is active.", runtime.target.name, runtime.target.package);
+                                        let _ = webhook.notify(
+                                            "Roblox recovery started",
+                                            &detail,
+                                            &format!("session-rejoin:{}", runtime.target.package),
+                                        );
+                                        let _ = append_event(paths, &format!("{}: Roblox restarted after disconnect; awaiting experience verification", runtime.target.name));
+                                    }
                                 }
                                 Err(error) => {
                                     runtime.session_recovery_until = Some(
@@ -806,6 +839,8 @@ pub fn run(
                 continue;
             }
             runtime.running_since = None;
+            runtime.loading_screen_since = None;
+            runtime.loading_stall_detected = false;
             runtime.state.experience = "not available (Roblox process absent)".into();
             {
                 runtime.last_session_observation = None;
@@ -1117,6 +1152,10 @@ fn session_observation_stale(observed: Option<Instant>, now: Instant) -> bool {
     observed.is_some_and(|observed| {
         now.saturating_duration_since(observed) >= SESSION_OBSERVATION_MAX_AGE
     })
+}
+
+fn loading_stall_timeout(config: &GlobalConfig) -> Duration {
+    Duration::from_secs(config.loading_timeout_seconds.max(90))
 }
 
 fn session_disconnect_confirmed(checks: u32, required: u32) -> bool {

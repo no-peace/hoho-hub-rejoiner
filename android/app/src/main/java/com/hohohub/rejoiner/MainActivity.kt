@@ -1,19 +1,30 @@
 package com.hohohub.rejoiner
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
+import android.text.Editable
 import android.text.TextUtils
+import android.text.TextWatcher
+import android.util.TypedValue
 import android.view.View
+import android.view.inputmethod.EditorInfo
+import android.widget.LinearLayout
+import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import com.hohohub.rejoiner.databinding.ActivityMainBinding
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -22,6 +33,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var binding: ActivityMainBinding
     private var rootCheckJob: Job? = null
     private var updateJob: Job? = null
+    private var gameSearchJob: Job? = null
+    private var placeVerifyJob: Job? = null
+    private var suppressPlaceVerifyWatcher = false
     private var pendingUpdateFile: File? = null
     private var pendingUpdateVersion: String? = null
     private val eventLogListener: () -> Unit = {
@@ -38,6 +52,7 @@ class MainActivity : AppCompatActivity() {
         setContentView(binding.root)
 
         loadIntoUi()
+        setupRobloxGameSearchAndVerify()
         refreshStatus()
         refreshUpdateSummary()
 
@@ -296,9 +311,11 @@ class MainActivity : AppCompatActivity() {
 
     private fun loadIntoUi() {
         val cfg = ConfigStore.load(this)
+        suppressPlaceVerifyWatcher = true
         binding.inputPackage.setText(cfg.packageName)
         binding.inputPlaceId.setText(cfg.placeId)
         binding.inputPrivateLink.setText(cfg.privateLink)
+        suppressPlaceVerifyWatcher = false
         binding.inputWebhook.setText(cfg.webhookUrl)
         binding.inputOcrInterval.setText(cfg.ocrIntervalSeconds.toString())
         binding.inputAbsenceInterval.setText(cfg.absenceCheckSeconds.toString())
@@ -310,6 +327,225 @@ class MainActivity : AppCompatActivity() {
         binding.checkKeepFloating.isChecked = cfg.keepFloatingWindow
         binding.btnToggleMonitoring.text =
             if (cfg.enabled) "Stop monitoring" else "Start monitoring"
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun setupRobloxGameSearchAndVerify() {
+        // Allow smooth vertical scrolling inside the suggestions box within the outer ScrollView.
+        binding.gameSuggestionsScroll.setOnTouchListener { v, _ ->
+            v.parent?.requestDisallowInterceptTouchEvent(true)
+            false
+        }
+
+        binding.btnSearchGame.setOnClickListener {
+            triggerGameSearch(binding.inputGameSearch.text.toString(), debounceMs = 0L)
+        }
+
+        binding.inputGameSearch.setOnEditorActionListener { _, actionId, _ ->
+            if (actionId == EditorInfo.IME_ACTION_SEARCH || actionId == EditorInfo.IME_ACTION_DONE) {
+                triggerGameSearch(binding.inputGameSearch.text.toString(), debounceMs = 0L)
+                true
+            } else {
+                false
+            }
+        }
+
+        binding.inputGameSearch.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                val q = s?.toString()?.trim().orEmpty()
+                if (q.length < 2) {
+                    gameSearchJob?.cancel()
+                    binding.gameSearchStatus.visibility = View.GONE
+                    binding.gameSuggestionsScroll.visibility = View.GONE
+                    binding.gameSuggestionsList.removeAllViews()
+                    return
+                }
+                triggerGameSearch(q, debounceMs = 450L)
+            }
+        })
+
+        binding.btnVerifyPlaceId.setOnClickListener {
+            val raw = binding.inputPlaceId.text.toString().trim()
+            if (raw.isEmpty()) {
+                Toast.makeText(this, "Enter a numeric Place ID first.", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            triggerPlaceVerification(raw, debounceMs = 0L)
+        }
+
+        binding.inputPlaceId.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                if (suppressPlaceVerifyWatcher) return
+                val raw = s?.toString()?.trim().orEmpty()
+                if (raw.isEmpty()) {
+                    placeVerifyJob?.cancel()
+                    binding.placeVerifyStatus.visibility = View.GONE
+                    return
+                }
+                if (Regex("^[0-9]{4,20}$").matches(raw)) {
+                    triggerPlaceVerification(raw, debounceMs = 700L)
+                } else {
+                    placeVerifyJob?.cancel()
+                    binding.placeVerifyStatus.visibility = View.GONE
+                }
+            }
+        })
+    }
+
+    private fun triggerGameSearch(rawQuery: String, debounceMs: Long) {
+        val query = rawQuery.trim()
+        gameSearchJob?.cancel()
+        if (query.isEmpty()) {
+            binding.gameSearchStatus.visibility = View.GONE
+            binding.gameSuggestionsScroll.visibility = View.GONE
+            binding.gameSuggestionsList.removeAllViews()
+            return
+        }
+        gameSearchJob = lifecycleScope.launch {
+            if (debounceMs > 0L) {
+                delay(debounceMs)
+            }
+            binding.gameSearchStatus.visibility = View.VISIBLE
+            binding.gameSearchStatus.text = "Searching Roblox for \"$query\"…"
+            val result = RobloxApi.searchGames(query, limit = 12)
+            if (isFinishing || isDestroyed) return@launch
+            renderGameSuggestions(query, result)
+        }
+    }
+
+    private fun renderGameSuggestions(query: String, result: RobloxApi.SearchResult) {
+        val list = binding.gameSuggestionsList
+        list.removeAllViews()
+        if (result.items.isEmpty()) {
+            binding.gameSearchStatus.visibility = View.VISIBLE
+            binding.gameSearchStatus.text = "No Roblox games matched \"$query\"."
+            binding.gameSuggestionsScroll.visibility = View.GONE
+            return
+        }
+
+        binding.gameSearchStatus.visibility = View.VISIBLE
+        binding.gameSearchStatus.text = if (result.fromFallback) {
+            "Offline catalog (${result.items.size}) — tap a game to auto-fill Place ID:"
+        } else {
+            "Found ${result.items.size} game(s) — scroll and tap one to auto-fill Place ID:"
+        }
+
+        val density = resources.displayMetrics.density
+        fun dp(v: Int) = (v * density + 0.5f).toInt()
+
+        for (item in result.items) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(10), dp(8), dp(10), dp(8))
+                isClickable = true
+                isFocusable = true
+                background = GradientDrawable().apply {
+                    setColor(Color.parseColor("#18808080"))
+                    cornerRadius = dp(8).toFloat()
+                }
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply {
+                    bottomMargin = dp(6)
+                }
+            }
+
+            val titleView = TextView(this).apply {
+                text = item.name
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                setTypeface(Typeface.DEFAULT_BOLD)
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+            }
+
+            val players = RobloxApi.formatPlayerCount(item.playing)
+            val subText = buildString {
+                append("Place ID: ")
+                append(item.placeId)
+                if (players.isNotEmpty()) {
+                    append(" · ")
+                    append(players)
+                }
+                if (item.creator.isNotEmpty()) {
+                    append(" · ")
+                    append(item.creator)
+                }
+            }
+            val subView = TextView(this).apply {
+                text = subText
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+            }
+
+            row.addView(titleView)
+            row.addView(subView)
+            row.setOnClickListener {
+                selectGameSuggestion(item)
+            }
+            list.addView(row)
+        }
+        binding.gameSuggestionsScroll.visibility = View.VISIBLE
+        binding.gameSuggestionsScroll.scrollTo(0, 0)
+    }
+
+    private fun selectGameSuggestion(item: RobloxApi.GameSuggestion) {
+        placeVerifyJob?.cancel()
+        suppressPlaceVerifyWatcher = true
+        binding.inputPlaceId.setText(item.placeId)
+        binding.inputPrivateLink.setText("")
+        suppressPlaceVerifyWatcher = false
+
+        binding.gameSuggestionsScroll.visibility = View.GONE
+        binding.gameSuggestionsList.removeAllViews()
+        binding.gameSearchStatus.visibility = View.GONE
+
+        val players = RobloxApi.formatPlayerCount(item.playing)
+        val suffix = if (players.isNotEmpty()) " · $players" else ""
+        binding.placeVerifyStatus.visibility = View.VISIBLE
+        binding.placeVerifyStatus.setTextColor(Color.parseColor("#16A34A"))
+        binding.placeVerifyStatus.text = "✓ Verified: ${item.name} (ID ${item.placeId}$suffix)"
+        Toast.makeText(
+            this,
+            "Selected ${item.name} (${item.placeId}) — tap Save settings",
+            Toast.LENGTH_SHORT
+        ).show()
+    }
+
+    private fun triggerPlaceVerification(placeId: String, debounceMs: Long) {
+        placeVerifyJob?.cancel()
+        placeVerifyJob = lifecycleScope.launch {
+            if (debounceMs > 0L) {
+                delay(debounceMs)
+            }
+            binding.placeVerifyStatus.visibility = View.VISIBLE
+            binding.placeVerifyStatus.setTextColor(Color.parseColor("#64748B"))
+            binding.placeVerifyStatus.text = "Checking Place ID $placeId on Roblox…"
+            when (val res = RobloxApi.verifyPlaceId(placeId)) {
+                is RobloxApi.PlaceVerifyResult.Valid -> {
+                    val players = RobloxApi.formatPlayerCount(res.game.playing)
+                    val suffix = if (players.isNotEmpty()) " · $players" else ""
+                    binding.placeVerifyStatus.setTextColor(Color.parseColor("#16A34A"))
+                    binding.placeVerifyStatus.text =
+                        "✓ Verified: ${res.game.name} (ID ${res.game.placeId}$suffix)"
+                }
+                is RobloxApi.PlaceVerifyResult.NotFound -> {
+                    binding.placeVerifyStatus.setTextColor(Color.parseColor("#DC2626"))
+                    binding.placeVerifyStatus.text =
+                        "✗ Place ID $placeId was not found on Roblox. Check the number."
+                }
+                is RobloxApi.PlaceVerifyResult.Unavailable -> {
+                    binding.placeVerifyStatus.setTextColor(Color.parseColor("#D97706"))
+                    binding.placeVerifyStatus.text =
+                        "Could not verify online (${res.reason}). You can still save."
+                }
+            }
+        }
     }
 
     private fun refreshStatus(force: Boolean = false) {

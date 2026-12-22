@@ -66,6 +66,20 @@ class RejoinAccessibilityService : AccessibilityService() {
         private const val FLOATING_TRANSITION_SETTLE_MS = 1_500L
         private const val COLD_LAUNCH_GRACE_MS = 15_000L
         private const val USER_EDIT_GRACE_MS = 6_000L
+        private const val LOADING_STALL_TIMEOUT_MS = 90_000L
+        private const val LOADING_STALL_MIN_SCANS = 3
+        private val LOADING_STALL_MARKERS = listOf(
+            "joining server",
+            "joining experience",
+            "connecting to server",
+            "teleporting",
+            "loading data",
+            "loading map",
+            "loading assets",
+            "downloading assets",
+            "loading...",
+            "please wait",
+        )
         private val BAN_PHRASES = listOf(
             "banned from this experience",
             "you have been banned",
@@ -132,6 +146,8 @@ class RejoinAccessibilityService : AccessibilityService() {
     private var consecutiveBad = 0
     private var consecutiveOcrBad = 0
     private var consecutiveAbsent = 0
+    private var loadingScreenSinceMs = 0L
+    private var consecutiveLoadingScans = 0
     private var recoveryInProgress = false
     private var scanInProgress = false
     private var foregroundActive = false
@@ -201,6 +217,8 @@ class RejoinAccessibilityService : AccessibilityService() {
                 consecutiveBad = 0
                 consecutiveOcrBad = 0
                 consecutiveAbsent = 0
+                loadingScreenSinceMs = 0L
+                consecutiveLoadingScans = 0
                 lastNotificationLine = null
                 ScreenOcrHelper.release()
                 statusOverlay?.hide()
@@ -626,6 +644,57 @@ class RejoinAccessibilityService : AccessibilityService() {
 
                 if (matchedRule == null) {
                     consecutiveOcrBad = 0
+                    val ocrText = ocr?.fullText.orEmpty()
+                    val isLoadingScreen = ocrText.isNotBlank() &&
+                        LOADING_STALL_MARKERS.any { ocrText.contains(it) }
+                    if (isLoadingScreen) {
+                        val nowMs = System.currentTimeMillis()
+                        if (loadingScreenSinceMs == 0L) {
+                            loadingScreenSinceMs = nowMs
+                        }
+                        consecutiveLoadingScans++
+                        val elapsedMs = nowMs - loadingScreenSinceMs
+                        if (consecutiveLoadingScans >= LOADING_STALL_MIN_SCANS &&
+                            elapsedMs >= LOADING_STALL_TIMEOUT_MS &&
+                            !recoveryInProgress &&
+                            RejoinEngine.canRejoinNow(cfg.rejoinCooldownSeconds)
+                        ) {
+                            loadingScreenSinceMs = 0L
+                            consecutiveLoadingScans = 0
+                            recoveryInProgress = true
+                            try {
+                                val latestCfg = ConfigStore.load(this@RejoinAccessibilityService)
+                                if (latestCfg.enabled) {
+                                    performDisconnectRecovery(
+                                        cfg = latestCfg,
+                                        matchedRule = "loading stall (${elapsedMs / 1000L}s)",
+                                        sourceLabel = "OCR",
+                                        launchBounds = lastFloatingBounds,
+                                    )
+                                }
+                            } catch (e: Exception) {
+                                Log.w(TAG, "Loading stall recovery error", e)
+                                EventLogStore.record(
+                                    fullMessage = "Loading stall recovery error: ${e.message ?: "unknown"}",
+                                    hudMessage = "Recovery error",
+                                )
+                            } finally {
+                                recoveryInProgress = false
+                            }
+                            waitOrWake((cfg.rejoinCooldownSeconds * 1_000L).coerceAtLeast(COLD_LAUNCH_GRACE_MS))
+                            continue
+                        }
+                        updateStatusBadge(
+                            StatusOverlayManager.State.STARTING,
+                            "Loading (${elapsedMs / 1000L}s)…",
+                        )
+                        waitOrWake(healthyDelayMs)
+                        continue
+                    } else {
+                        loadingScreenSinceMs = 0L
+                        consecutiveLoadingScans = 0
+                    }
+
                     if (targetWin.isFloating) {
                         updateStatusBadge(StatusOverlayManager.State.FLOATING, "Roblox floating · OK")
                     } else {
@@ -634,6 +703,9 @@ class RejoinAccessibilityService : AccessibilityService() {
                     waitOrWake(healthyDelayMs)
                     continue
                 }
+
+                loadingScreenSinceMs = 0L
+                consecutiveLoadingScans = 0
 
                 consecutiveOcrBad++
                 Log.i(

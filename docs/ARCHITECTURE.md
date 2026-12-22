@@ -2,8 +2,8 @@
 
 Hoho Rejoiner ships two independent applications from one repository:
 
-1. **Rust CLI (`rejoiner`, `v0.1.2`)** — runs on Windows (controlling MuMuPlayer VMs or ADB devices) and on Android/Termux (Root or Non-Root via Wireless Debugging).
-2. **Android APK (`com.hohohub.rejoiner`, `v0.6.4`)** — standalone Android Accessibility app with on-device window-scoped ML Kit OCR, full force-stop + fresh relaunch disconnect recovery, draggable floating status HUD with shared event logging, fast event-driven crash auto-relaunch, floating-window support, and cache-free GitHub auto-updates with live download progress.
+1. **Rust CLI (`rejoiner`, `v0.1.3`)** — runs on Windows (controlling MuMuPlayer VMs or ADB devices) and on Android/Termux (Root or Non-Root via Wireless Debugging).
+2. **Android APK (`com.hohohub.rejoiner`, `v0.6.5`)** — standalone Android Accessibility app with Roblox game search & Place ID verification, on-device window-scoped ML Kit OCR, loading-screen stall guard, full force-stop + fresh relaunch disconnect recovery, draggable floating status HUD with shared event logging, fast event-driven crash auto-relaunch, floating-window support, and cache-free GitHub auto-updates with live download progress.
 
 The CLI and APK do not share runtime state. Do not run both against the same Roblox package at the same time.
 
@@ -43,6 +43,7 @@ The CLI and APK do not share runtime state. Do not run both against the same Rob
 | `device.rs` | Shared `DeviceBackend` trait |
 | `platform.rs` | Termux local backend (`pidof`/`ps`, `am start`, root `am force-stop` and raw `screencap`) and non-root `/proc` visibility remediation |
 | `process.rs` | Exact primary-package `ps` parser (ignores `:network`/`:game` child processes) |
+| `roblox_api.rs` | Unauthenticated Roblox public API client for experience search (`omni-search` + offline fallback) and Place ID verification (`universes` + `games`) |
 | `adb.rs` | ADB discovery, Wireless Debugging `pair`/`connect`, serial-scoped ops, multi-display physical ID lookup, `exec-out screencap`, and Windows UIAutomator fallback |
 | `mumu.rs` | MuMu CLI discovery, live inventory parsing (`adb_host_ip`/`adb_port`), VM start/stop, and reconnect |
 | `ocr.rs` | Cross-platform local OCR: WinRT `Windows.Media.Ocr` on Windows; streaming box-averaged inverted PGM + single-threaded `tesseract` on Android/Termux |
@@ -72,6 +73,7 @@ The CLI and APK do not share runtime state. Do not run both against the same Rob
 | `RejoinEngine.kt` | Deeplink launch (`roblox://experiences/start?placeId=...` or private link) with optional `ActivityOptions.setLaunchBounds()` for floating windows, cooldown gating, optional root force-stop, and Discord webhook POST |
 | `ConfigStore.kt` | `SharedPreferences` config, validation, public `/games/<id>` URL normalization, HUD position/minimized state, and cached live detection rules |
 | `RootHelper.kt` | Optional off-UI-thread `libsu` force-stop/screencap/silent-install and `RootBeer` indicator check |
+| `RobloxApi.kt` | Unauthenticated Roblox public API client for debounced experience search (with offline fallback) and Place ID verification |
 | `GitHubUpdater.kt` & `UpdateInstallReceiver.kt` | Silent `updates/rules.json` sync + SHA-256 verified in-app APK upgrades via `PackageInstaller.Session` |
 
 
