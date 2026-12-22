@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.os.Build
+import android.os.SystemClock
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -18,14 +19,16 @@ import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
 import java.security.MessageDigest
+import java.util.Locale
 
 /**
  * Two-layer GitHub auto-updater:
  *  1. Zero-APK live rules sync (updates/rules.json): silently updates disconnect
  *     text patterns and reconnect button labels with no package install or restart.
  *  2. Full in-app GitHub release update (updates/stable.json + GitHub Releases):
- *     downloads into private cache, verifies SHA-256 against SHA256SUMS.txt, and
- *     installs via PackageInstaller.Session (or silent root install when root mode is enabled).
+ *     downloads into private cache with real-time progress callbacks, verifies
+ *     SHA-256 against SHA256SUMS.txt, and installs via PackageInstaller.Session
+ *     (or silent root install when root mode is enabled).
  */
 object GitHubUpdater {
     private const val TAG = "HohoUpdater"
@@ -38,12 +41,26 @@ object GitHubUpdater {
     private const val AUTO_CHECK_INTERVAL_MS = 24L * 60L * 60L * 1000L
     private const val MAX_JSON_BYTES = 256 * 1024
     private const val MAX_PACKAGE_BYTES = 64L * 1024L * 1024L
+    private const val PROGRESS_EMIT_INTERVAL_MS = 120L
 
-    private fun manifestUrl(): String =
-        URI("https", HOST_RAW, "/$REPO_OWNER/$REPO_NAME/main/updates/stable.json", null).toASCIIString()
+    data class UpdateProgress(
+        val message: String,
+        val indeterminate: Boolean = true,
+        val percent: Int? = null,
+        val isActiveTransfer: Boolean = false,
+    )
 
-    private fun rulesUrl(): String =
-        URI("https", HOST_RAW, "/$REPO_OWNER/$REPO_NAME/main/updates/rules.json", null).toASCIIString()
+    private fun manifestUrl(bustCache: Boolean): String {
+        val query = if (bustCache) "t=${System.currentTimeMillis()}" else null
+        return URI("https", HOST_RAW, "/$REPO_OWNER/$REPO_NAME/main/updates/stable.json", query, null)
+            .toASCIIString()
+    }
+
+    private fun rulesUrl(bustCache: Boolean): String {
+        val query = if (bustCache) "t=${System.currentTimeMillis()}" else null
+        return URI("https", HOST_RAW, "/$REPO_OWNER/$REPO_NAME/main/updates/rules.json", query, null)
+            .toASCIIString()
+    }
 
     private fun releaseApiUrl(tag: String): String =
         URI("https", HOST_API, "/repos/$REPO_OWNER/$REPO_NAME/releases/tags/$tag", null).toASCIIString()
@@ -90,7 +107,7 @@ object GitHubUpdater {
         context: Context,
         force: Boolean,
         allowRootSilentInstall: Boolean,
-        onStatus: (String) -> Unit = {},
+        onProgress: (UpdateProgress) -> Unit = {},
     ): UpdateOutcome = withContext(Dispatchers.IO) {
         val appCtx = context.applicationContext
         val currentVersion = currentAppVersion(appCtx)
@@ -100,11 +117,11 @@ object GitHubUpdater {
         }
 
         // Layer 1: Zero-APK live rules update (never requires APK install or restart).
-        val rulesUpdatedTo = syncLiveRules(appCtx)
+        val rulesUpdatedTo = syncLiveRules(appCtx, bustCache = force)
 
         // Layer 2: Check stable.json for full app release.
-        onStatus("Checking GitHub releases…")
-        val manifestText = httpGetText(manifestUrl(), currentVersion)
+        onProgress(UpdateProgress("Checking GitHub releases…", indeterminate = true))
+        val manifestText = httpGetText(manifestUrl(bustCache = force), currentVersion)
             ?: return@withContext UpdateOutcome.Failed(
                 "Could not reach GitHub update manifest. Check internet connection.",
                 rulesUpdatedTo
@@ -150,7 +167,13 @@ object GitHubUpdater {
             return@withContext UpdateOutcome.UpToDate(currentVersion, rulesUpdatedTo)
         }
 
-        onStatus("Update v$targetVersion found. Fetching release metadata…")
+        onProgress(
+            UpdateProgress(
+                message = "Update v$targetVersion found. Fetching release metadata…",
+                indeterminate = true,
+                isActiveTransfer = true,
+            )
+        )
         val releaseText = httpGetText(
             releaseApiUrl(tag),
             currentVersion,
@@ -186,6 +209,7 @@ object GitHubUpdater {
 
         var packageAssetName: String? = null
         var packageUrl: String? = null
+        var packageExpectedBytes = -1L
         var sumsUrl: String? = null
         var apkSumsUrl: String? = null
 
@@ -193,15 +217,18 @@ object GitHubUpdater {
             val item = assets.optJSONObject(i) ?: continue
             val name = item.optString("name", "")
             val url = item.optString("browser_download_url", "")
+            val size = item.optLong("size", -1L)
             if (!url.startsWith(expectedPrefix)) continue
             when (name) {
                 preferredName -> {
                     packageAssetName = name
                     packageUrl = url
+                    packageExpectedBytes = size
                 }
                 fallbackName -> if (packageUrl == null) {
                     packageAssetName = name
                     packageUrl = url
+                    packageExpectedBytes = size
                 }
                 "SHA256SUMS.txt" -> sumsUrl = url
                 "SHA256SUMS-apk.txt" -> apkSumsUrl = url
@@ -236,8 +263,36 @@ object GitHubUpdater {
         updatesDir.listFiles()?.forEach { old -> old.delete() }
         val stagedFile = File(updatesDir, "rejoiner-update-$targetVersion.apk")
 
-        onStatus("Downloading update v$targetVersion…")
-        if (!httpDownloadToFile(packageUrl, stagedFile, currentVersion)) {
+        onProgress(
+            UpdateProgress(
+                message = formatDownloadProgress(targetVersion, 0L, packageExpectedBytes),
+                indeterminate = packageExpectedBytes <= 0L,
+                percent = if (packageExpectedBytes > 0L) 0 else null,
+                isActiveTransfer = true,
+            )
+        )
+        val downloaded = httpDownloadToFile(
+            urlStr = packageUrl,
+            dest = stagedFile,
+            appVersion = currentVersion,
+            knownTotalBytes = packageExpectedBytes,
+            onBytesProgress = { written, total ->
+                val pct = if (total > 0L) {
+                    ((written * 100L) / total).toInt().coerceIn(0, 100)
+                } else {
+                    null
+                }
+                onProgress(
+                    UpdateProgress(
+                        message = formatDownloadProgress(targetVersion, written, total),
+                        indeterminate = pct == null,
+                        percent = pct,
+                        isActiveTransfer = true,
+                    )
+                )
+            }
+        )
+        if (!downloaded) {
             stagedFile.delete()
             return@withContext UpdateOutcome.Failed(
                 "Download failed for v$targetVersion.",
@@ -245,7 +300,13 @@ object GitHubUpdater {
             )
         }
 
-        onStatus("Verifying SHA-256 integrity…")
+        onProgress(
+            UpdateProgress(
+                message = "Verifying SHA-256 integrity…",
+                indeterminate = true,
+                isActiveTransfer = true,
+            )
+        )
         val actualSha = sha256File(stagedFile)
         if (!actualSha.equals(expectedSha, ignoreCase = true)) {
             stagedFile.delete()
@@ -256,7 +317,13 @@ object GitHubUpdater {
         }
 
         if (allowRootSilentInstall && RootHelper.checkRoot(forceRefresh = false)) {
-            onStatus("Installing v$targetVersion silently (root)…")
+            onProgress(
+                UpdateProgress(
+                    message = "Installing v$targetVersion silently (root)…",
+                    indeterminate = true,
+                    isActiveTransfer = true,
+                )
+            )
             if (RootHelper.installUpdateSilently(appCtx, stagedFile)) {
                 stagedFile.delete()
                 return@withContext UpdateOutcome.InstalledSilently(targetVersion, rulesUpdatedTo)
@@ -273,7 +340,13 @@ object GitHubUpdater {
             )
         }
 
-        onStatus("Preparing system update installer…")
+        onProgress(
+            UpdateProgress(
+                message = "Preparing system update installer…",
+                indeterminate = true,
+                isActiveTransfer = true,
+            )
+        )
         val committed = commitPackageInstallerSession(appCtx, stagedFile)
         stagedFile.delete()
         if (!committed) {
@@ -299,10 +372,24 @@ object GitHubUpdater {
             ok
         }
 
-    private fun syncLiveRules(context: Context): Int? {
+    private fun formatDownloadProgress(version: String, downloaded: Long, total: Long): String {
+        val dlMb = formatMegabytes(downloaded)
+        return if (total > 0L) {
+            val totMb = formatMegabytes(total)
+            val pct = ((downloaded * 100L) / total).toInt().coerceIn(0, 100)
+            "Downloading v$version… $dlMb / $totMb MB ($pct%)"
+        } else {
+            "Downloading v$version… $dlMb MB"
+        }
+    }
+
+    private fun formatMegabytes(bytes: Long): String =
+        String.format(Locale.US, "%.1f", bytes.coerceAtLeast(0L) / (1024.0 * 1024.0))
+
+    private fun syncLiveRules(context: Context, bustCache: Boolean): Int? {
         return try {
             val version = currentAppVersion(context)
-            val body = httpGetText(rulesUrl(), version) ?: return null
+            val body = httpGetText(rulesUrl(bustCache), version) ?: return null
             val json = JSONObject(body)
             if (json.optInt("schema_version", -1) != 1) return null
             val remoteVersion = json.optInt("rules_version", 0)
@@ -429,10 +516,13 @@ object GitHubUpdater {
             if (url.protocol != "https") return null
             conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
+                useCaches = false
                 instanceFollowRedirects = true
                 connectTimeout = 10_000
                 readTimeout = 12_000
                 setRequestProperty("User-Agent", "Hoho-Rejoiner-Android/$appVersion")
+                setRequestProperty("Cache-Control", "no-cache, no-store, max-age=0")
+                setRequestProperty("Pragma", "no-cache")
                 if (accept != null) setRequestProperty("Accept", accept)
             }
             if (conn.responseCode !in 200..299) return null
@@ -455,20 +545,41 @@ object GitHubUpdater {
         }
     }
 
-    private fun httpDownloadToFile(urlStr: String, dest: File, appVersion: String): Boolean {
+    private fun httpDownloadToFile(
+        urlStr: String,
+        dest: File,
+        appVersion: String,
+        knownTotalBytes: Long,
+        onBytesProgress: (Long, Long) -> Unit,
+    ): Boolean {
         var conn: HttpURLConnection? = null
         return try {
             val url = URL(urlStr)
             if (url.protocol != "https") return false
             conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
+                useCaches = false
                 instanceFollowRedirects = true
                 connectTimeout = 15_000
                 readTimeout = 30_000
                 setRequestProperty("User-Agent", "Hoho-Rejoiner-Android/$appVersion")
+                setRequestProperty("Cache-Control", "no-cache")
             }
             if (conn.responseCode !in 200..299) return false
+            val headerLength = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                conn.contentLengthLong
+            } else {
+                conn.contentLength.toLong()
+            }
+            val totalBytes = when {
+                headerLength > 0L -> headerLength
+                knownTotalBytes > 0L -> knownTotalBytes
+                else -> -1L
+            }
+
             var written = 0L
+            var lastEmitMs = 0L
+            var lastPct = -1
             conn.inputStream.use { input ->
                 FileOutputStream(dest).use { out ->
                     val buffer = ByteArray(64 * 1024)
@@ -478,9 +589,26 @@ object GitHubUpdater {
                         written += read
                         if (written > MAX_PACKAGE_BYTES) return false
                         out.write(buffer, 0, read)
+
+                        val nowMs = SystemClock.elapsedRealtime()
+                        val pct = if (totalBytes > 0L) {
+                            ((written * 100L) / totalBytes).toInt().coerceIn(0, 100)
+                        } else {
+                            -1
+                        }
+                        if (nowMs - lastEmitMs >= PROGRESS_EMIT_INTERVAL_MS ||
+                            (pct >= 0 && pct != lastPct && (pct == 100 || pct - lastPct >= 2))
+                        ) {
+                            lastEmitMs = nowMs
+                            lastPct = pct
+                            onBytesProgress(written, totalBytes)
+                        }
                     }
                     out.fd.sync()
                 }
+            }
+            if (written > 0L) {
+                onBytesProgress(written, if (totalBytes > 0L) totalBytes else written)
             }
             written > 0L
         } catch (e: Exception) {

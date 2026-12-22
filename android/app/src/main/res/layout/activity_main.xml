@@ -347,6 +347,16 @@
             android:textSize="12sp"
             android:paddingBottom="6dp" />
 
+        <ProgressBar
+            android:id="@+id/updateProgressBar"
+            style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:max="100"
+            android:progress="0"
+            android:visibility="gone"
+            android:paddingBottom="6dp" />
+
         <Button
             android:id="@+id/btnCheckUpdate"
             android:layout_width="match_parent"

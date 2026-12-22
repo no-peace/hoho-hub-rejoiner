@@ -8,6 +8,7 @@ import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
 import android.text.TextUtils
+import android.view.View
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
@@ -477,12 +478,27 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun showUpdateProgress(indeterminate: Boolean, percent: Int? = null) {
+        binding.updateProgressBar.visibility = View.VISIBLE
+        binding.updateProgressBar.isIndeterminate = indeterminate
+        if (!indeterminate && percent != null) {
+            binding.updateProgressBar.progress = percent.coerceIn(0, 100)
+        }
+    }
+
+    private fun hideUpdateProgress() {
+        binding.updateProgressBar.visibility = View.GONE
+        binding.updateProgressBar.isIndeterminate = false
+        binding.updateProgressBar.progress = 0
+    }
+
     private fun runUpdateCheck(force: Boolean) {
         if (updateJob?.isActive == true) return
         val cfg = ConfigStore.load(this)
         if (force) {
             binding.btnCheckUpdate.isEnabled = false
             binding.btnCheckUpdate.text = "Checking GitHub…"
+            showUpdateProgress(indeterminate = true)
             refreshUpdateSummary("Checking GitHub for updates…")
         }
 
@@ -492,14 +508,25 @@ class MainActivity : AppCompatActivity() {
                     context = this@MainActivity,
                     force = force,
                     allowRootSilentInstall = cfg.useRoot,
-                    onStatus = { status ->
+                    onProgress = { progress ->
                         runOnUiThread {
-                            refreshUpdateSummary(status)
+                            if (isFinishing || isDestroyed) return@runOnUiThread
+                            if (force || progress.isActiveTransfer) {
+                                binding.btnCheckUpdate.isEnabled = false
+                                showUpdateProgress(progress.indeterminate, progress.percent)
+                                binding.btnCheckUpdate.text = when {
+                                    progress.percent != null -> "Downloading… ${progress.percent}%"
+                                    progress.isActiveTransfer -> "Updating…"
+                                    else -> "Checking GitHub…"
+                                }
+                                refreshUpdateSummary(progress.message)
+                            }
                         }
                     }
                 )
                 handleUpdateOutcome(outcome, interactive = force)
             } finally {
+                hideUpdateProgress()
                 binding.btnCheckUpdate.isEnabled = true
                 binding.btnCheckUpdate.text = "Check & install update now"
             }
@@ -578,15 +605,24 @@ class MainActivity : AppCompatActivity() {
         pendingUpdateFile = null
         pendingUpdateVersion = null
         lifecycleScope.launch {
+            binding.btnCheckUpdate.isEnabled = false
+            binding.btnCheckUpdate.text = "Installing…"
+            showUpdateProgress(indeterminate = true)
             refreshUpdateSummary("Installing verified update v$version…")
-            val ok = GitHubUpdater.installVerifiedStagedFile(this@MainActivity, staged)
-            val msg = if (ok) {
-                "Verified v$version; confirm the Android update prompt to finish."
-            } else {
-                "Could not start Android installer for v$version."
+            try {
+                val ok = GitHubUpdater.installVerifiedStagedFile(this@MainActivity, staged)
+                val msg = if (ok) {
+                    "Verified v$version; confirm the Android update prompt to finish."
+                } else {
+                    "Could not start Android installer for v$version."
+                }
+                refreshUpdateSummary(msg)
+                appendLog(msg)
+            } finally {
+                hideUpdateProgress()
+                binding.btnCheckUpdate.isEnabled = true
+                binding.btnCheckUpdate.text = "Check & install update now"
             }
-            refreshUpdateSummary(msg)
-            appendLog(msg)
         }
     }
 

@@ -2,6 +2,11 @@
 
 All notable changes to Hoho Rejoiner are documented here.
 
+## Android APK [0.6.2] — 2026-12-22
+
+- **In-app update progress bar & live download readout (`activity_main.xml`, `GitHubUpdater.kt`, `MainActivity.kt`):** Shows an indeterminate horizontal progress bar while checking GitHub release metadata, verifying SHA-256, and preparing installation; switches to a determinate percentage bar with live MB progress (e.g., `Downloading v0.6.2… 18.4 / 43.4 MB (42%)`) during APK downloads; hides automatically when idle.
+- **Instant cache-free update checks (`GitHubUpdater.kt`):** Disables Android HTTP caching (`useCaches = false`, `Cache-Control: no-cache, no-store, max-age=0`) and appends a cache-busting query parameter on manual **Check & install update now** taps so newly published releases are detected immediately instead of waiting on `raw.githubusercontent.com`'s 5-minute CDN cache.
+
 ## Android APK [0.6.1] — 2026-12-21
 
 - **Draggable, minimizable Floating Status HUD (`StatusOverlayManager.kt`):** Lightweight native-View overlay (`TYPE_APPLICATION_OVERLAY` with `TYPE_ACCESSIBILITY_OVERLAY` fallback, ~1–2 MB RAM) displaying live status (`Running`, `Floating`, `Working`, `Waiting`), the last 4 timestamped events, a **Minimize (`—`)** pill toggle, and a one-tap **Stop (`■`)** button.
