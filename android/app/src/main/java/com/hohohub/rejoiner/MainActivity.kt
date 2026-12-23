@@ -1,6 +1,7 @@
 package com.hohohub.rejoiner
 
 import android.annotation.SuppressLint
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
@@ -213,7 +214,16 @@ class MainActivity : AppCompatActivity() {
         }
 
         binding.btnTestRejoin.setOnClickListener {
-            val cfg = ConfigStore.load(this)
+            val existing = ConfigStore.load(this)
+            val cfg = readConfigFromUi(enabled = existing.enabled) ?: return@setOnClickListener
+            try {
+                ConfigStore.validate(cfg)
+            } catch (e: IllegalArgumentException) {
+                val msg = e.message ?: "Enter a valid Place ID or Roblox link first."
+                appendLog("Test launch blocked: $msg")
+                Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                return@setOnClickListener
+            }
             binding.btnTestRejoin.isEnabled = false
             binding.btnTestRejoin.text = "Sending test…"
             lifecycleScope.launch {
@@ -636,7 +646,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun isAccessibilityEnabled(): Boolean {
-        val expected = "$packageName/${RejoinAccessibilityService::class.java.canonicalName}"
+        val expectedComponent = ComponentName(this, RejoinAccessibilityService::class.java)
+        val expectedFlat = expectedComponent.flattenToString()
+        val expectedShort = expectedComponent.flattenToShortString()
         return try {
             val enabled = Settings.Secure.getInt(
                 contentResolver,
@@ -650,7 +662,14 @@ class MainActivity : AppCompatActivity() {
             val splitter = TextUtils.SimpleStringSplitter(':')
             splitter.setString(setting)
             while (splitter.hasNext()) {
-                if (splitter.next().equals(expected, ignoreCase = true)) return true
+                val entry = splitter.next().trim()
+                val parsed = ComponentName.unflattenFromString(entry)
+                if (parsed == expectedComponent ||
+                    entry.equals(expectedFlat, ignoreCase = true) ||
+                    entry.equals(expectedShort, ignoreCase = true)
+                ) {
+                    return true
+                }
             }
             false
         } catch (_: Exception) {

@@ -131,11 +131,20 @@ fn run_android(paths: &AppPaths, check_root: bool) -> Result<()> {
     }
 
     let ocr_ready = crate::ocr::is_available();
+    let eng_ready = ocr_ready && crate::ocr::has_english_traineddata();
     checks.push(Check {
         name: "Local OCR (tesseract)",
-        status: if ocr_ready { "PASS" } else { "INFO" },
-        detail: if ocr_ready {
-            "tesseract found; disconnect-screen OCR is enabled".into()
+        status: if eng_ready {
+            "PASS"
+        } else if ocr_ready {
+            "WARN"
+        } else {
+            "INFO"
+        },
+        detail: if eng_ready {
+            "tesseract and eng.traineddata found; disconnect-screen OCR is enabled".into()
+        } else if ocr_ready {
+            "tesseract found, but eng.traineddata is missing; reinstall tesseract ('pkg reinstall -y tesseract') or set TESSDATA_PREFIX".into()
         } else {
             "tesseract not found (optional; install with 'pkg install -y tesseract' for disconnect-screen OCR)".into()
         },
@@ -233,9 +242,10 @@ fn run_android(paths: &AppPaths, check_root: bool) -> Result<()> {
             .as_deref()
             .is_some_and(|serial| ready_serials.iter().any(|ready| ready == serial));
 
+        let root_shell_ready = restricted && platform::can_use_root_shell();
         checks.push(Check {
             name: "Cross-process /proc visibility",
-            status: if restricted && !assigned_ready {
+            status: if restricted && !assigned_ready && !root_shell_ready {
                 "WARN"
             } else {
                 "INFO"
@@ -245,6 +255,8 @@ fn run_android(paths: &AppPaths, check_root: bool) -> Result<()> {
                     "Local /proc is restricted, but Wireless Debugging ADB is ready ({} device(s)) and assigned.",
                     ready_serials.len()
                 )
+            } else if root_shell_ready {
+                "Local /proc is restricted for non-root, but root shell access is available for process checks.".into()
             } else if restricted {
                 "Termux can read its own /proc entry but cannot read /proc/1/status. Wireless Debugging ADB (or the Android APK) is required on non-root Android 11-15.".into()
             } else {
@@ -259,7 +271,7 @@ fn run_android(paths: &AppPaths, check_root: bool) -> Result<()> {
             adb_installed,
             assigned_serial,
             ready_adb_serials: ready_serials,
-            proc_restricted: restricted,
+            proc_restricted: restricted && !root_shell_ready,
         };
         if let Some(steps) = platform::non_root_remediation_steps(&report) {
             unmet_android_steps = steps;

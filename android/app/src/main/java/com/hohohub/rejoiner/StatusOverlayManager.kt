@@ -57,8 +57,6 @@ class StatusOverlayManager(
     private var layoutParams: WindowManager.LayoutParams? = null
     private var expandedCard: LinearLayout? = null
     private var minimizedPill: LinearLayout? = null
-    private var expandedDot: View? = null
-    private var minimizedDot: View? = null
     private var expandedDotDrawable: GradientDrawable? = null
     private var minimizedDotDrawable: GradientDrawable? = null
     private var statusTitleView: TextView? = null
@@ -145,6 +143,31 @@ class StatusOverlayManager(
         }
     }
 
+    /**
+     * Re-clamps the overlay position after a screen rotation or display size change
+     * so the HUD never disappears off-screen.
+     */
+    fun clampToDisplay() {
+        runOnMain {
+            val view = rootView ?: return@runOnMain
+            val params = layoutParams ?: return@runOnMain
+            if (!isShowing) return@runOnMain
+            val metrics = service.resources.displayMetrics
+            val maxX = (metrics.widthPixels - dp(48)).coerceAtLeast(0)
+            val maxY = (metrics.heightPixels - dp(48)).coerceAtLeast(0)
+            val clampedX = params.x.coerceIn(0, maxX)
+            val clampedY = params.y.coerceIn(0, maxY)
+            if (clampedX != params.x || clampedY != params.y) {
+                params.x = clampedX
+                params.y = clampedY
+                try {
+                    wm?.updateViewLayout(view, params)
+                } catch (_: Exception) {
+                }
+            }
+        }
+    }
+
     private fun resolveWindowType(): Int {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && Settings.canDrawOverlays(service)) {
             return WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
@@ -157,16 +180,16 @@ class StatusOverlayManager(
         layoutParams = null
         expandedCard = null
         minimizedPill = null
-        expandedDot = null
-        minimizedDot = null
+        expandedDotDrawable = null
+        minimizedDotDrawable = null
         statusTitleView = null
         logBodyView = null
         isShowing = false
     }
 
     private fun refreshViews() {
-        expandedDot?.background = makeCircle(currentState.dotColor)
-        minimizedDot?.background = makeCircle(currentState.dotColor)
+        expandedDotDrawable?.setColor(currentState.dotColor)
+        minimizedDotDrawable?.setColor(currentState.dotColor)
         statusTitleView?.text = "Hoho · ${currentState.label}"
         val recent = EventLogStore.recentForHud(MAX_LINES)
         logBodyView?.text = if (recent.isEmpty()) {
@@ -302,8 +325,8 @@ class StatusOverlayManager(
 
         expandedCard = card
         minimizedPill = pill
-        expandedDot = dot
-        minimizedDot = minDot
+        expandedDotDrawable = expDotDrawable
+        minimizedDotDrawable = minDotDrawable
         statusTitleView = title
         logBodyView = logView
 

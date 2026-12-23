@@ -31,8 +31,6 @@ import kotlin.math.max
  *    (AccessibilityService.takeScreenshotOfWindow on Android 14+, or bounds-cropped
  *    display capture on Android 11-13). Other apps and our status HUD are never scanned.
  *  - Downscales captured bitmaps to <= 960px on the longest edge before OCR.
- *  - Maps recognized button coordinates back to absolute screen coordinates
- *    (scaleBack + window offset) so tapping Reconnect hits inside floating windows accurately.
  *  - Immediately closes HardwareBuffers, recycles intermediate Bitmaps, and releases
  *    ML Kit native buffers when idle.
  */
@@ -93,12 +91,12 @@ object ScreenOcrHelper {
             !windowBounds.isEmpty &&
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
         ) {
-            val winCap = captureWindowViaAccessibility(service, windowId, windowBounds)
-            if (winCap != null) {
+            val winBitmap = captureWindowViaAccessibility(service, windowId)
+            if (winBitmap != null) {
                 val res = try {
-                    recognizeBitmap(winCap.bitmap)
+                    recognizeBitmap(winBitmap)
                 } finally {
-                    try { winCap.bitmap.recycle() } catch (_: Exception) { }
+                    try { winBitmap.recycle() } catch (_: Exception) { }
                 }
                 if (res != null && res.fullText.isNotBlank()) {
                     return@withContext res
@@ -112,11 +110,11 @@ object ScreenOcrHelper {
         } else {
             null
         }
-        var scaledCapture: ScaledCapture? = null
+        var capturedBitmap: Bitmap? = null
 
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                scaledCapture = captureViaAccessibility(service, displayId, cropRect)
+                capturedBitmap = captureViaAccessibility(service, displayId, cropRect)
                     ?: if (displayId != Display.DEFAULT_DISPLAY) {
                         captureViaAccessibility(service, Display.DEFAULT_DISPLAY, cropRect)
                     } else {
@@ -124,37 +122,28 @@ object ScreenOcrHelper {
                     }
             }
 
-            if (scaledCapture == null && allowRootFallback) {
-                scaledCapture = captureViaRoot(service.applicationContext, cropRect)
+            if (capturedBitmap == null && allowRootFallback) {
+                capturedBitmap = captureViaRoot(service.applicationContext, cropRect)
             }
 
-            val cap = scaledCapture ?: return@withContext null
-            recognizeBitmap(cap.bitmap)
+            val bitmap = capturedBitmap ?: return@withContext null
+            recognizeBitmap(bitmap)
         } catch (e: Exception) {
             Log.d(TAG, "Screen OCR scan skipped: ${e.message}")
             null
         } finally {
             try {
-                scaledCapture?.bitmap?.recycle()
+                capturedBitmap?.recycle()
             } catch (_: Exception) {
             }
         }
     }
 
-    private data class ScaledCapture(
-        val bitmap: Bitmap,
-        val scaleBackX: Float,
-        val scaleBackY: Float,
-        val offsetX: Float,
-        val offsetY: Float,
-    )
-
     @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
     private suspend fun captureWindowViaAccessibility(
         service: AccessibilityService,
         windowId: Int,
-        windowBounds: Rect,
-    ): ScaledCapture? = withTimeoutOrNull(SCREENSHOT_TIMEOUT_MS) {
+    ): Bitmap? = withTimeoutOrNull(SCREENSHOT_TIMEOUT_MS) {
         suspendCancellableCoroutine { cont ->
             try {
                 service.takeScreenshotOfWindow(
@@ -178,19 +167,12 @@ object ScreenOcrHelper {
                                     if (cont.isActive) cont.resume(null)
                                     return
                                 }
-                                // Map window-local bitmap coordinates back to windowBounds on screen.
-                                val scaled = downscaleAndRecycle(
-                                    source = swBitmap,
-                                    origW = windowBounds.width().coerceAtLeast(1),
-                                    origH = windowBounds.height().coerceAtLeast(1),
-                                    offsetX = windowBounds.left.toFloat(),
-                                    offsetY = windowBounds.top.toFloat(),
-                                )
+                                val scaled = downscaleAndRecycle(swBitmap)
                                 swBitmap = null
                                 if (cont.isActive) {
                                     cont.resume(scaled)
                                 } else {
-                                    scaled.bitmap.recycle()
+                                    scaled.recycle()
                                 }
                             } catch (e: Exception) {
                                 Log.d(TAG, "Window screenshot buffer conversion failed", e)
@@ -220,7 +202,7 @@ object ScreenOcrHelper {
         service: AccessibilityService,
         displayId: Int,
         cropBounds: Rect?,
-    ): ScaledCapture? = withTimeoutOrNull(SCREENSHOT_TIMEOUT_MS) {
+    ): Bitmap? = withTimeoutOrNull(SCREENSHOT_TIMEOUT_MS) {
         suspendCancellableCoroutine { cont ->
             try {
                 service.takeScreenshot(
@@ -251,7 +233,7 @@ object ScreenOcrHelper {
                                 if (cont.isActive) {
                                     cont.resume(scaled)
                                 } else {
-                                    scaled?.bitmap?.recycle()
+                                    scaled.recycle()
                                 }
                             } catch (e: Exception) {
                                 Log.d(TAG, "Screenshot buffer conversion failed", e)
@@ -276,7 +258,7 @@ object ScreenOcrHelper {
         }
     }
 
-    private suspend fun captureViaRoot(context: Context, cropBounds: Rect?): ScaledCapture? =
+    private suspend fun captureViaRoot(context: Context, cropBounds: Rect?): Bitmap? =
         withContext(Dispatchers.IO) {
             val file = File(context.cacheDir, "hoho-ocr-cap.png")
             try {
@@ -311,7 +293,7 @@ object ScreenOcrHelper {
         origW: Int,
         origH: Int,
         cropBounds: Rect?,
-    ): ScaledCapture? {
+    ): Bitmap {
         if (cropBounds != null && !cropBounds.isEmpty) {
             val sx = source.width.toFloat() / origW.toFloat()
             val sy = source.height.toFloat() / origH.toFloat()
@@ -326,34 +308,18 @@ object ScreenOcrHelper {
                 if (cropped !== source) {
                     source.recycle()
                 }
-                val origCropLeft = (cLeft / sx)
-                val origCropTop = (cTop / sy)
-                val origCropW = (cW / sx).toInt().coerceAtLeast(1)
-                val origCropH = (cH / sy).toInt().coerceAtLeast(1)
-                return downscaleAndRecycle(cropped, origCropW, origCropH, origCropLeft, origCropTop)
+                return downscaleAndRecycle(cropped)
             }
         }
-        return downscaleAndRecycle(source, origW, origH, 0f, 0f)
+        return downscaleAndRecycle(source)
     }
 
-    private fun downscaleAndRecycle(
-        source: Bitmap,
-        origW: Int,
-        origH: Int,
-        offsetX: Float,
-        offsetY: Float,
-    ): ScaledCapture {
+    private fun downscaleAndRecycle(source: Bitmap): Bitmap {
         val w = source.width
         val h = source.height
         val longest = max(w, h)
         if (longest <= MAX_OCR_DIMENSION) {
-            return ScaledCapture(
-                bitmap = source,
-                scaleBackX = origW.toFloat() / w.toFloat(),
-                scaleBackY = origH.toFloat() / h.toFloat(),
-                offsetX = offsetX,
-                offsetY = offsetY,
-            )
+            return source
         }
         val ratio = MAX_OCR_DIMENSION.toFloat() / longest.toFloat()
         val targetW = max(1, (w * ratio).toInt())
@@ -362,13 +328,7 @@ object ScreenOcrHelper {
         if (resized !== source) {
             source.recycle()
         }
-        return ScaledCapture(
-            bitmap = resized,
-            scaleBackX = origW.toFloat() / targetW.toFloat(),
-            scaleBackY = origH.toFloat() / targetH.toFloat(),
-            offsetX = offsetX,
-            offsetY = offsetY,
-        )
+        return resized
     }
 
     private suspend fun recognizeBitmap(

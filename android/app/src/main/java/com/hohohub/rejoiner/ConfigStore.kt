@@ -29,7 +29,7 @@ object ConfigStore {
     private const val PREFS = "hoho_rejoiner"
     private const val RULES_SEP = "\n"
     private val packagePattern = Regex("^[A-Za-z][A-Za-z0-9_]*(?:\\.[A-Za-z][A-Za-z0-9_]*)+$")
-    private val placePattern = Regex("^[0-9]{1,20}$")
+    private val placePattern = Regex("^(?!0+$)[0-9]{1,20}$")
 
     val DEFAULT_BAD_TEXT = listOf(
         "disconnected",
@@ -198,7 +198,7 @@ object ConfigStore {
             "Enter a valid Android package name, for example com.roblox.client."
         }
         require(cfg.placeId.isBlank() || placePattern.matches(cfg.placeId.trim())) {
-            "Place ID must contain only numbers."
+            "Place ID must be a positive number."
         }
         require(cfg.privateLink.isNotBlank() || cfg.placeId.isNotBlank()) {
             "Enter a Place ID or a Roblox share/private-server link."
@@ -217,7 +217,7 @@ object ConfigStore {
                 (uri.port == -1 || uri.port == 443) && uri.fragment == null
             val validRoblox = uri.scheme.equals("roblox", true) &&
                 uri.host == "experiences" && uri.path == "/start" &&
-                uri.query?.split("&")?.any { it.matches(Regex("placeId=[0-9]{1,20}")) } == true
+                uri.query?.split("&")?.any { it.matches(Regex("placeId=(?!0+$)[0-9]{1,20}")) } == true
             require(validHttps || validRoblox) {
                 "Use an HTTPS Roblox link or a roblox:// link."
             }

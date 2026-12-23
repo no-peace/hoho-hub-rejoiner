@@ -107,6 +107,48 @@ mod imp {
 }
 
 #[cfg(not(windows))]
+pub fn has_english_traineddata() -> bool {
+    if let Some(dir) = std::env::var_os("TESSDATA_PREFIX") {
+        let base = std::path::PathBuf::from(dir);
+        if base.join("eng.traineddata").is_file() || base.join("tessdata/eng.traineddata").is_file()
+        {
+            return true;
+        }
+    }
+    if let Some(prefix) = std::env::var_os("PREFIX") {
+        if std::path::PathBuf::from(prefix)
+            .join("share/tessdata/eng.traineddata")
+            .is_file()
+        {
+            return true;
+        }
+    }
+    for dir in [
+        "/usr/share/tesseract-ocr/5/tessdata",
+        "/usr/share/tesseract-ocr/4.00/tessdata",
+        "/usr/share/tessdata",
+    ] {
+        if Path::new(dir).join("eng.traineddata").is_file() {
+            return true;
+        }
+    }
+    if let Some(tesseract) = find_tesseract() {
+        if let Ok(output) = std::process::Command::new(tesseract)
+            .arg("--list-langs")
+            .output()
+        {
+            if output.status.success() {
+                let text = String::from_utf8_lossy(&output.stdout);
+                if text.lines().any(|line| line.trim() == "eng") {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+#[cfg(not(windows))]
 fn find_tesseract() -> Option<std::path::PathBuf> {
     if let Some(explicit) = std::env::var_os("HOHO_TESSERACT") {
         let p = std::path::PathBuf::from(explicit);
@@ -205,7 +247,7 @@ mod imp {
                 for px in row_buf.as_chunks::<4>().0 {
                     let lum = ((px[0] as u32 * 77 + px[1] as u32 * 150 + px[2] as u32 * 29) >> 8)
                         .min(255) as u8;
-                    out_row.push(255u8.saturating_sub(lum));
+                    out_row.push(contrast_stretch_invert(lum));
                 }
                 writer.write_all(&out_row)?;
             }
@@ -228,7 +270,7 @@ mod imp {
                     out_row.clear();
                     for bx in 0..out_w {
                         let avg = (acc_sum[bx] / acc_cnt[bx].max(1)).min(255) as u8;
-                        out_row.push(255u8.saturating_sub(avg));
+                        out_row.push(contrast_stretch_invert(avg));
                         acc_sum[bx] = 0;
                         acc_cnt[bx] = 0;
                     }
@@ -329,6 +371,22 @@ mod imp {
     }
 }
 
+/// Stretch luminance into crisp inverted grayscale for white-on-dark Roblox
+/// error modals: dark backgrounds (`lum <= 90`, e.g. `#393B3D`) map to pure
+/// white (`255`), bright white text (`lum >= 180`) maps to pure black (`0`),
+/// and midtones map linearly. This prevents bright gameplay scenes behind the
+/// modal from skewing Tesseract's global binarization threshold.
+#[cfg(any(not(windows), test))]
+fn contrast_stretch_invert(lum: u8) -> u8 {
+    if lum <= 90 {
+        255
+    } else if lum >= 180 {
+        0
+    } else {
+        (255 - ((lum as u32 - 90) * 255 / 90)) as u8
+    }
+}
+
 /// Recognize text from a temporary PNG using Windows OCR.
 #[cfg(windows)]
 pub fn recognize_png(path: &Path) -> Result<Zeroizing<String>> {
@@ -347,4 +405,19 @@ pub fn recognize_raw_screencap(path: &Path) -> Result<Zeroizing<String>> {
         bail!("Screenshot is empty or exceeds the safe OCR size limit");
     }
     imp::recognize_raw_screencap(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::contrast_stretch_invert;
+
+    #[test]
+    fn contrast_stretch_inverts_dark_modal_cards_and_white_text() {
+        assert_eq!(contrast_stretch_invert(0), 255);
+        assert_eq!(contrast_stretch_invert(59), 255); // #393B3D Roblox modal background
+        assert_eq!(contrast_stretch_invert(90), 255);
+        assert_eq!(contrast_stretch_invert(135), 128);
+        assert_eq!(contrast_stretch_invert(180), 0);
+        assert_eq!(contrast_stretch_invert(255), 0); // crisp white modal text
+    }
 }

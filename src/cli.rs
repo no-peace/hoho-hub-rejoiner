@@ -212,10 +212,14 @@ pub fn run() -> Result<()> {
     if cli.command.is_none() && std::io::stdin().is_terminal() && std::io::stdout().is_terminal() {
         match update::check_and_prompt(&paths, false) {
             Ok(update::CheckResult::Available(version)) => {
-                ui::success(&format!(
-                    "Downloaded update v{version}. Close Rejoiner so the replacement can complete, then relaunch it."
-                ));
                 #[cfg(windows)]
+                ui::success(&format!(
+                    "Downloaded update v{version}. Exiting so the replacement can complete; relaunch Rejoiner in a moment."
+                ));
+                #[cfg(not(windows))]
+                ui::success(&format!(
+                    "Installed update v{version}. Relaunch Rejoiner to use the new version."
+                ));
                 return Ok(());
             }
             Ok(update::CheckResult::Declined(version)) => {

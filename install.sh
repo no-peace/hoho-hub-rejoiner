@@ -4,7 +4,7 @@ set -Eeuo pipefail
 REPO="no-peace/hoho-hub-rejoiner"
 RAW_BASE="https://raw.githubusercontent.com/${REPO}/main"
 APP_BIN="${PREFIX:-}/bin/rejoiner"
-CONFIG_FILE="${HOME:-}/.config/hoho-rejoiner/config.json"
+CONFIG_FILE="${XDG_CONFIG_HOME:-${HOME:-}/.config}/hoho-rejoiner/config.json"
 META_DIR="${PREFIX:-}/share/hoho-rejoiner"
 
 info() { printf '\033[36m›\033[0m %s\n' "$*"; }

@@ -1,6 +1,6 @@
 # Windows / MuMuPlayer Controller
 
-The Windows build (`rejoiner-windows-x86_64-v0.1.3.exe`) discovers MuMuPlayer VMs via `MuMuManager`, resolves live ADB endpoints from inventory, and monitors each assigned account independently.
+The Windows build (`rejoiner-windows-x86_64-v0.1.4.exe`) discovers MuMuPlayer VMs via `mumu-cli.exe`, resolves live ADB endpoints from inventory, and monitors each assigned account independently.
 
 ## Commands
 
@@ -45,8 +45,9 @@ You can also configure accounts and VM assignments interactively from `rejoiner`
 2. **ADB reconnect:** Transient ADB errors trigger an inventory refresh and bounded reconnect. Ambiguous launch timeouts are not blindly repeated.
 3. **Visual OCR recovery:** Captures the physical SurfaceFlinger display hosting Roblox (supporting multi-display MuMu Android 15) and runs native Windows OCR (`Windows.Media.Ocr`):
    - **Disconnect / network error:** Force-stops Roblox via ADB and relaunches after `disconnect_confirmations` consecutive matches.
-   - **Kick (Error 268 / explicit kick):** Force-stops and relaunches; 3 distinct kicks within 10 minutes stop only that VM and notify.
-   - **Ban (Error 267/600 / explicit ban):** Immediately stops only that VM and notifies.
+   - **Kick (Error 268 / explicit kick):** Force-stops and relaunches; 3 distinct kicks within 10 minutes stop only that VM (or force-stop Roblox on non-MuMu ADB devices) and notify.
+   - **Ban (Error 267/600 / explicit ban):** Immediately stops only that VM (or force-stop Roblox on non-MuMu ADB devices) and notify.
+   - **Rolling recovery limit:** More than 5 automatic recoveries within 15 minutes stops monitoring that target and sends a notification.
    - **Unknown / Loading / Home / ADB loss:** Never triggers VM shutdown.
 4. **Shutdown:** Stopping Rejoiner (`Ctrl+C` or `rejoiner stop`) leaves MuMu VMs running. Use `rejoiner mumu stop VM_INDEX` to stop a VM manually.
 

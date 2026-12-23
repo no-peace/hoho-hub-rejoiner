@@ -8,6 +8,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.content.res.Configuration
 import android.graphics.Rect
 import android.os.Build
 import android.os.PowerManager
@@ -212,6 +213,11 @@ class RejoinAccessibilityService : AccessibilityService() {
         ScreenOcrHelper.release()
         serviceScope.cancel()
         super.onDestroy()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        statusOverlay?.clampToDisplay()
     }
 
     override fun onInterrupt() {}

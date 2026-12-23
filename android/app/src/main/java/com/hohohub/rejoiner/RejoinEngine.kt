@@ -9,6 +9,8 @@ import android.os.Build
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.Executors
@@ -151,13 +153,11 @@ object RejoinEngine {
                 conn.connectTimeout = 5000
                 conn.readTimeout = 5000
                 conn.doOutput = true
-                val escaped = text
-                    .replace("\\", "\\\\")
-                    .replace("\"", "\\\"")
-                    .replace("\n", "\\n")
-                    .replace("\r", "\\r")
-                    .take(1800)
-                val body = "{\"content\":\"$escaped\"}"
+                val payload = JSONObject().apply {
+                    put("content", text.take(1800))
+                    put("allowed_mentions", JSONObject().put("parse", JSONArray()))
+                }
+                val body = payload.toString()
                 conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
                 conn.responseCode
             } catch (e: Exception) {

@@ -84,5 +84,5 @@ rejoiner start
    - Open **Settings → Apps → Hoho Rejoiner**.
    - Tap the **3-dot menu (⋮)** in the top-right corner → tap **Allow restricted settings** and authenticate.
 4. Return to Hoho Rejoiner and tap **Step 1 · Enable Accessibility**, then enable **Hoho Rejoiner**.
-5. Return to the app and tap **Step 2 · Allow Unrestricted Battery** so Android does not pause the service.
-6. Tap **Start monitoring** — the app immediately launches Roblox into your target experience, switches the button to **Stop monitoring**, and watches for disconnects or crashes automatically. (Use **Step 3 · Test rejoin** anytime for a manual test launch.)
+5. Return to the app and tap **Step 2 · Allow Unrestricted Battery** and **Step 3 · Allow Display Over Other Apps** so Android does not pause the service or block background relaunches.
+6. Tap **Start monitoring** — the app immediately launches Roblox into your target experience, switches the button to **Stop monitoring**, and watches for disconnects or crashes automatically. (Use **Test rejoin now** anytime for a manual test launch.)

@@ -207,7 +207,7 @@ pub fn verify_place_id(raw_place_id: &str) -> PlaceLookup {
 /// Search Roblox experiences by name via Roblox's public Omni-Search API,
 /// falling back to a curated offline catalog if Roblox is unreachable.
 pub fn search_games(query: &str, max_results: usize) -> SearchOutcome {
-    let trimmed = query.trim();
+    let trimmed: String = query.trim().chars().take(128).collect();
     let limit = max_results.clamp(1, 25);
     if trimmed.is_empty() {
         return SearchOutcome {
@@ -216,7 +216,7 @@ pub fn search_games(query: &str, max_results: usize) -> SearchOutcome {
         };
     }
 
-    let encoded = url_encode(trimmed);
+    let encoded = url_encode(&trimmed);
     let session = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
@@ -236,7 +236,7 @@ pub fn search_games(query: &str, max_results: usize) -> SearchOutcome {
     }
 
     SearchOutcome {
-        results: fallback_matches(trimmed, limit),
+        results: fallback_matches(&trimmed, limit),
         from_fallback: true,
     }
 }

@@ -74,13 +74,18 @@ Android assigns a new Wireless Debugging port on every reboot. You do **not** ne
 
 ### Disconnect modal stays on screen while Roblox is open (Termux CLI)
 
-Install `tesseract` so Termux CLI can run local disconnect-screen OCR:
+Install `tesseract` (with `eng.traineddata`) so Termux CLI can run local disconnect-screen OCR:
 
 ```sh
 pkg install -y tesseract
+rejoiner doctor
 ```
 
-Without `tesseract`, Termux CLI runs in process-only crash-recovery mode.
+If `rejoiner doctor` reports `eng.traineddata is missing`, reinstall Tesseract (`pkg reinstall -y tesseract`) or point `TESSDATA_PREFIX` to the directory containing `eng.traineddata`. Without `tesseract`, Termux CLI runs in process-only crash-recovery mode.
+
+### Monitoring stopped with "recovery limit"
+
+Both the Rust CLI and Android APK stop monitoring a target if it triggers more than **5 automatic recoveries within 15 minutes** (or **3 kicks within 10 minutes**, or an explicit **experience ban**) to avoid infinite relaunch loops. Check your internet connection, target Place ID/link, or account status, then restart monitoring manually.
 
 ### Termux pauses monitoring in the background
 
@@ -103,7 +108,7 @@ Do not chase Termux `su` for the Windows + MuMu workflow. If you need in-guest T
 
 ### MuMu is not detected
 
-Run `rejoiner mumu list`. If MuMuManager is installed in a custom path, set `HOHO_MUMU_CLI` to the full path of `mumu-cli.exe` (usually under `Netease\\MuMuPlayer\\nx_main\\`).
+Run `rejoiner mumu list`. If MuMuPlayer is installed in a custom path, set `HOHO_MUMU_CLI` to the full path of `mumu-cli.exe` (usually under `Netease\\MuMuPlayer\\nx_main\\`).
 
 ### Assigned account has no MuMu VM or duplicate VM error
 
@@ -130,7 +135,7 @@ Do not sign into the **same** Roblox account in two VMs simultaneously (common i
 
 ## Discord Webhooks & Safe Log Sharing
 
-- Only HTTPS `discord.com` / `discordapp.com` webhook URLs are accepted. Webhook failures never stop monitoring.
+- Only HTTPS `discord.com`, `canary.discord.com`, `ptb.discord.com`, and `discordapp.com` webhook URLs are accepted. Webhook failures never stop monitoring.
 - Before sharing logs or `doctor` reports, review them and never paste `config.json`, private-server links, webhook URLs, or Roblox account credentials.
 
 See also: [Installation](INSTALLATION.md), [Storage](STORAGE.md), and [Security](SECURITY.md).

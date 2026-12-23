@@ -141,7 +141,11 @@ finally {
     $sha256.Dispose()
 }
 if (-not $sumLines) { Stop-Build "No release binaries were produced." }
-$sumLines | Set-Content -Path (Join-Path $output "SHA256SUMS.txt") -Encoding ascii
+[System.IO.File]::WriteAllText(
+    (Join-Path $output "SHA256SUMS.txt"),
+    (($sumLines -join "`n") + "`n"),
+    [System.Text.UTF8Encoding]::new($false)
+)
 
 Write-Host ""
 Write-Host "Release artifacts created in $output" -ForegroundColor Green

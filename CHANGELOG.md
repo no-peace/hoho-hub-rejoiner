@@ -1,5 +1,19 @@
 # Changelog
 
+## Hoho Rejoiner v0.1.4 / Android APK v0.6.7 — 2026-12-23
+
+- **Rust CLI Audit Hardening & Bug Fixes:**
+  - `monitor.rs`: Set `terminal_stopped = true` and included `"stopped (recovery limit)"` in `needs_attention()` and `process_alive_state()` so rolling 15-minute recovery stops stay stopped; prevented `session_recovery_until` from overwriting failed-recovery `"cooldown"` with `"rejoining"`; added `backend.force_stop()` fallback for Windows non-MuMu ADB terminal stops; cleared non-terminal `"paused"` after 25s healthy stability when OCR is disabled.
+  - `commands.rs` & `config/wizard.rs`: Avoided calling `mumu::instances()?` when a targeted Windows profile already has `adb_serial`; allowed `start --all` on Android for the same package across distinct ADB devices; exited `run_menu()` cleanly after deleting the last account; fixed Windows/Android update completion flows, empty-target toggle guard, and `adb_serial` clear messages.
+  - `platform.rs`, `login_state.rs`, `control.rs`, `adb.rs`, `validate.rs`, `ocr.rs`, `doctor.rs`, `uninstall.rs`, `roblox_api.rs`: Cached `can_use_root_shell()` via `OnceLock<bool>`; stripped `#fragment` when parsing `/games/<id>`; matched `"loading"` on word boundaries; cleaned up corrupt/truncated Windows `control.json`; verified numeric `first_pid` in ADB `is_process_running`; rejected all-zero Place IDs; applied contrast-stretched luminance inversion (`lum <= 90 -> 255`, `lum >= 180 -> 0`) in Android Tesseract OCR preprocessing so white-on-dark Roblox disconnect modals read cleanly over bright gameplay; checked `eng.traineddata` and suppressed non-root hints when rooted `su` works in `rejoiner doctor`; removed `EnableDelayedExpansion` from the Windows self-delete batch script (preserving `!` in paths); capped Roblox search queries at 128 characters.
+- **Android APK (`v0.6.7`, `versionCode = 13`) Audit Fixes:**
+  - `RejoinEngine.kt`: Truncates Discord webhook content before `JSONObject` escaping (safely escaping `\t` and control characters) and sets `allowed_mentions.parse = []`.
+  - `GitHubUpdater.kt`: Enforces HTTPS after redirects, checks coroutine cancellation in `httpGetText`, and rethrows `CancellationException` in `httpGetText`, `syncLiveRules`, and `httpDownloadToFile`.
+  - `StatusOverlayManager.kt` & `RejoinAccessibilityService.kt`: Reuses cached dot drawables instead of allocating per refresh and re-clamps HUD coordinates on screen rotation (`onConfigurationChanged`).
+  - `MainActivity.kt`, `EventLogStore.kt`, `ConfigStore.kt`, `ScreenOcrHelper.kt`: Matched Accessibility services via `ComponentName.unflattenFromString`, surfaced validation errors on `Test rejoin now`, expanded `ocrUnsafeTokens` (`error 267/278/600`, `banned`, `you were kicked`, `please check your internet`), rejected all-zero Place IDs, and removed unused `constraintlayout`, `notification_text`, `ic_launcher_foreground`, and dead OCR scale fields.
+- **Installers, Build Scripts & Docs:**
+  - Fixed literal `` `n `` syntax error in `install-windows.ps1`, hardened `install.sh` / `uninstall.sh` / `scripts/build-*-wsl.sh` / `scripts/build-release.ps1`, removed stale `VERSION` and `docs/ROADMAP.md`, and synced all documentation.
+
 ## Android APK v0.6.6 + CLI recovery parity — 2026-12-22
 
 - **CLI-Aligned Safety Limits & Auto-Stop (`RejoinAccessibilityService.kt`):**

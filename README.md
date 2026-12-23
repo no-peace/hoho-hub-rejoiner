@@ -2,7 +2,7 @@
 
 Hoho Rejoiner automatically detects Roblox crashes, exits, and disconnect screens and rejoins your saved experience. It works with **any Roblox game** using a numeric Place ID, public game URL, share link, private-server link, or access code.
 
-**Latest Release:** [`v0.1.3`](https://github.com/no-peace/hoho-hub-rejoiner/releases) — CLI `v0.1.3` (Windows + Android/Termux) & Android APK `v0.6.6`
+**Latest Release:** [`v0.1.4`](https://github.com/no-peace/hoho-hub-rejoiner/releases) — CLI `v0.1.4` (Windows + Android/Termux) & Android APK `v0.6.7`
 **License:** MIT
 
 ---
@@ -13,8 +13,8 @@ Pick the option that matches your device. You do **not** need Rust, Android Stud
 
 | Type | Best For | Requirements | Download / Install |
 | :--- | :--- | :--- | :--- |
-| **1. Android App (APK)** | Phone-only users (easiest setup, no terminal) | Android 7.0+ (Android 11+ for screen OCR), no root needed | `rejoiner-android-apk-v0.6.6.apk` from [Releases](https://github.com/no-peace/hoho-hub-rejoiner/releases) |
-| **2. Windows PC + MuMuPlayer** | Running 1 or more Roblox accounts on PC | Windows 10/11 x64 + MuMuPlayer (or ADB device) | PowerShell installer or `rejoiner-windows-x86_64-v0.1.3.exe` |
+| **1. Android App (APK)** | Phone-only users (easiest setup, no terminal) | Android 7.0+ (Android 11+ for screen OCR), no root needed | `rejoiner-android-apk-v0.6.7.apk` from [Releases](https://github.com/no-peace/hoho-hub-rejoiner/releases) |
+| **2. Windows PC + MuMuPlayer** | Running 1 or more Roblox accounts on PC | Windows 10/11 x64 + MuMuPlayer (or ADB device) | PowerShell installer or `rejoiner-windows-x86_64-v0.1.4.exe` |
 | **3. Android Termux (Non-Root)** | Phone-only CLI without root | Termux + Android 11–15 Wireless Debugging (`android-tools`, optional `tesseract`) | Termux installer (`install.sh`) |
 | **4. Android Termux (Rooted)** | Rooted Android phones or rooted emulators | Termux + root manager (`su`, optional `tesseract`) | Termux installer (`install.sh`) |
 
@@ -40,7 +40,7 @@ Full details: [Android APK Guide](android/README.md)
 
 ### 2. Windows PC + MuMuPlayer
 
-1. Install using the one-line PowerShell command in [Installation & Setup Guide](docs/INSTALLATION.md#2-windows-pc--mumuplayer), or download **`rejoiner-windows-x86_64-v0.1.3.exe`** directly from [Releases](https://github.com/no-peace/hoho-hub-rejoiner/releases).
+1. Install using the one-line PowerShell command in [Installation & Setup Guide](docs/INSTALLATION.md#2-windows-pc--mumuplayer), or download **`rejoiner-windows-x86_64-v0.1.4.exe`** directly from [Releases](https://github.com/no-peace/hoho-hub-rejoiner/releases).
 2. Close and reopen PowerShell so `rejoiner` is available on your `PATH`.
 3. In **MuMuPlayer**, create one VM per Roblox account, open Roblox in each VM, and sign in manually.
 4. Configure and start monitoring:
@@ -88,6 +88,7 @@ Full walkthrough (including reconnecting after a phone reboot): [Non-Root Androi
 
 ## Key Features & Commands
 
+- **Rolling Safety Limits:** Stops monitoring a target automatically on an explicit ban (Error 267/600), 3 kicks in 10 minutes, or more than 5 automatic recoveries in 15 minutes, logging the event and sending a Discord webhook alert if configured.
 - **Speed Presets:** Tune recovery speed vs. RAM/CPU usage anytime:
   - CLI: `rejoiner config speed fast` / `balanced` / `conservative` (or **Settings → Speed** in the menu).
   - Android APK: **Fast** / **Balanced** / **Low RAM** buttons + labeled timing fields.
@@ -107,6 +108,8 @@ Full walkthrough (including reconnecting after a phone reboot): [Non-Root Androi
 | `rejoiner status` (`--json`) | Show monitor status |
 | `rejoiner config speed <fast\|balanced\|conservative>` | Apply a speed preset (or custom timing flags) |
 | `rejoiner doctor` | Check device, ADB, OCR, and package readiness |
+| `rejoiner search <query>` | Search Roblox experiences by name (public API + offline fallback) |
+| `rejoiner verify <place_id>` | Verify a Roblox Place ID and show its title & live player count |
 | `rejoiner guide` | Print built-in setup guides in the terminal |
 | `rejoiner target list` / `add` / `remove` / `enable` / `disable` | Manage account profiles |
 | `rejoiner target mumu NAME VM_INDEX` | Assign a MuMu VM (Windows) |

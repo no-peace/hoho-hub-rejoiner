@@ -1,16 +1,9 @@
 config.json
-__pycache__/
-*.pyc
-*.pyo
 .env
 .hoho-rejoiner.pid
 *.log
 .DS_Store
 
-.pytest_cache/
-.ruff_cache/
-.coverage
-.venv/
 /target/
 
 # Locally generated release packages and removable Android NDK / Gradle caches.

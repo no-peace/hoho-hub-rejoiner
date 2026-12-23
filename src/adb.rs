@@ -383,14 +383,9 @@ impl AdbBackend {
         }
 
         if let Ok(text) = self.capture_foreground_screenshot_text(package) {
-            let state = crate::login_state::classify_ocr(&text);
-            if state != crate::login_state::LoginState::Unknown {
-                return Ok(state);
-            }
-            // Screenshot OCR already succeeded on the Roblox display; if it found
-            // no error or HUD markers (e.g. a loading/team-select screen), return
-            // Unknown cleanly instead of failing on SurfaceView UIAutomator dumps.
-            return Ok(crate::login_state::LoginState::Unknown);
+            // Screenshot OCR already succeeded on the Roblox display; return its
+            // classification directly instead of falling through to SurfaceView UIAutomator.
+            return Ok(crate::login_state::classify_ocr(&text));
         }
 
         #[cfg(not(windows))]
@@ -582,7 +577,7 @@ impl DeviceBackend for AdbBackend {
         if pid.timed_out {
             bail!("ADB process lookup timed out on the selected device.");
         }
-        if pid.success() && !pid.stdout.trim().is_empty() {
+        if pid.success() && first_pid(&pid.stdout).is_some() {
             return Ok(true);
         }
 

@@ -242,8 +242,8 @@ fn extract_public_game_place_id(raw_url: &str) -> Option<&str> {
         return None;
     }
     let mut parts = path_and_query.splitn(2, '?');
-    let path = parts.next().unwrap_or("");
-    if let Some(query) = parts.next() {
+    let path = parts.next().unwrap_or("").split('#').next().unwrap_or("");
+    if let Some(query) = parts.next().map(|q| q.split('#').next().unwrap_or("")) {
         let has_private_param = query.split('&').any(|pair| {
             pair.split_once('=').is_some_and(|(key, _)| {
                 key.eq_ignore_ascii_case("privateServerLinkCode")
@@ -263,6 +263,7 @@ fn extract_public_game_place_id(raw_url: &str) -> Option<&str> {
     if place_id.is_empty()
         || place_id.len() > 20
         || !place_id.bytes().all(|byte| byte.is_ascii_digit())
+        || place_id.bytes().all(|byte| byte == b'0')
     {
         return None;
     }
@@ -425,12 +426,16 @@ fn running_as_root() -> bool {
 
 #[cfg(not(windows))]
 pub fn can_use_root_shell() -> bool {
-    if running_as_root() {
-        return true;
-    }
-    run_privileged("id -u", Duration::from_secs(3))
-        .map(|output| output.success() && output.stdout.trim() == "0")
-        .unwrap_or(false)
+    use std::sync::OnceLock;
+    static ROOT_SHELL_AVAILABLE: OnceLock<bool> = OnceLock::new();
+    *ROOT_SHELL_AVAILABLE.get_or_init(|| {
+        if running_as_root() {
+            return true;
+        }
+        run_privileged("id -u", Duration::from_secs(3))
+            .map(|output| output.success() && output.stdout.trim() == "0")
+            .unwrap_or(false)
+    })
 }
 
 #[cfg(not(windows))]

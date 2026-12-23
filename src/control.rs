@@ -334,7 +334,17 @@ mod windows_impl {
         if !path.exists() {
             return Ok(());
         }
-        let info = read_info(path)?;
+        if !path.is_file() {
+            bail!(
+                "Monitor control path exists but is not a regular file; refusing to replace it: {}",
+                path.display()
+            );
+        }
+        let Ok(info) = read_info(path) else {
+            fs::remove_file(path)
+                .context("Could not remove corrupt monitor control information")?;
+            return Ok(());
+        };
         match TcpStream::connect_timeout(
             &SocketAddrV4::new(Ipv4Addr::LOCALHOST, info.port).into(),
             Duration::from_millis(500),

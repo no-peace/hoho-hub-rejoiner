@@ -442,7 +442,7 @@ object GitHubUpdater {
     private fun formatMegabytes(bytes: Long): String =
         String.format(Locale.US, "%.1f", bytes.coerceAtLeast(0L) / (1024.0 * 1024.0))
 
-    private fun syncLiveRules(context: Context, bustCache: Boolean): Int? {
+    private suspend fun syncLiveRules(context: Context, bustCache: Boolean): Int? {
         return try {
             val version = currentAppVersion(context)
             val body = httpGetText(rulesUrl(bustCache), version) ?: return null
@@ -460,6 +460,8 @@ object GitHubUpdater {
             ConfigStore.saveRules(context, DetectionRules(remoteVersion, badList, clickList))
             Log.i(TAG, "Updated live detection rules to v$remoteVersion (no APK install needed)")
             remoteVersion
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.d(TAG, "Live rules sync skipped", e)
             null
@@ -561,7 +563,7 @@ object GitHubUpdater {
         )
     }
 
-    private fun httpGetText(
+    private suspend fun httpGetText(
         urlStr: String,
         appVersion: String,
         accept: String? = null,
@@ -582,10 +584,12 @@ object GitHubUpdater {
                 if (accept != null) setRequestProperty("Accept", accept)
             }
             if (conn.responseCode !in 200..299) return null
+            if (!conn.url.protocol.equals("https", ignoreCase = true)) return null
             conn.inputStream.use { input ->
                 val bytes = ByteArray(MAX_JSON_BYTES + 1)
                 var total = 0
                 while (total < bytes.size) {
+                    currentCoroutineContext().ensureActive()
                     val n = input.read(bytes, total, bytes.size - total)
                     if (n <= 0) break
                     total += n
@@ -593,6 +597,8 @@ object GitHubUpdater {
                 if (total > MAX_JSON_BYTES) return null
                 String(bytes, 0, total, Charsets.UTF_8)
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.d(TAG, "HTTP GET failed for $urlStr", e)
             null
@@ -669,6 +675,8 @@ object GitHubUpdater {
                 onBytesProgress(written, if (totalBytes > 0L) totalBytes else written)
             }
             written > 0L
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.w(TAG, "Download failed for $urlStr", e)
             false

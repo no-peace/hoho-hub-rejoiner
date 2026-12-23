@@ -130,9 +130,13 @@ pub(super) fn test_target(paths: &AppPaths, query: &str) -> Result<()> {
     let config = AppConfig::load(&paths.config_file)?;
     #[cfg(windows)]
     let mut config = config;
-    #[cfg(windows)]
-    assign_default_mumu_instances(paths, &mut config)?;
     let target_index = find_target_index(&config, query)?;
+    #[cfg(windows)]
+    if config.targets[target_index].mumu_vm_index.is_none()
+        && config.targets[target_index].adb_serial.is_none()
+    {
+        assign_default_mumu_instances(paths, &mut config)?;
+    }
     let target = &config.targets[target_index];
     if !target.enabled {
         anyhow::bail!(
@@ -528,10 +532,18 @@ fn validate_all_profiles(config: &AppConfig) -> Result<()> {
         return Ok(());
     }
 
-    let mut packages = std::collections::HashSet::new();
+    let mut device_packages = std::collections::HashSet::new();
     for target in enabled {
-        if !packages.insert(target.package.to_ascii_lowercase()) {
-            anyhow::bail!("'rejoiner start --all' cannot monitor multiple accounts that use the same Roblox app package on one Android device. Select one account or run separate Roblox installations.");
+        let key = (
+            target
+                .adb_serial
+                .as_deref()
+                .unwrap_or("")
+                .to_ascii_lowercase(),
+            target.package.to_ascii_lowercase(),
+        );
+        if !device_packages.insert(key) {
+            anyhow::bail!("'rejoiner start --all' cannot monitor multiple accounts that use the same Roblox app package on the same Android device. Select one account, use separate ADB devices, or run separate Roblox installations.");
         }
     }
     Ok(())
@@ -609,15 +621,19 @@ fn set_target_device(paths: &AppPaths, name: &str, serial: Option<&str>) -> Resu
         Some(value) => ui::success(&format!(
             "Profile '{label}' now uses ADB / Wireless Debugging device {value}."
         )),
-        None => ui::success(&format!("Profile '{label}' now uses local Android mode.")),
+        None => {
+            #[cfg(windows)]
+            ui::success(&format!(
+                "Cleared ADB device assignment for profile '{label}'."
+            ));
+            #[cfg(not(windows))]
+            ui::success(&format!("Profile '{label}' now uses local Android mode."));
+        }
     }
     Ok(())
 }
 #[cfg(windows)]
 fn set_target_mumu(paths: &AppPaths, name: &str, vm_index: Option<u32>) -> Result<()> {
-    if !cfg!(windows) {
-        anyhow::bail!("MuMu VM assignments are available only in the Windows build.");
-    }
     let mut config = AppConfig::load(&paths.config_file)?;
     let index = find_target_index(&config, name)?;
     if let Some(vm_index) = vm_index {
@@ -856,9 +872,8 @@ pub(super) fn start_monitor(
 ) -> Result<()> {
     let mut config = AppConfig::load(&paths.config_file)?;
     config.validate()?;
-    #[cfg(windows)]
-    assign_default_mumu_instances(paths, &mut config)?;
-    let selected = if let Some(query) = requested_target {
+    #[cfg_attr(not(windows), allow(unused_mut))]
+    let mut selected = if let Some(query) = requested_target {
         let target = &config.targets[find_target_index(&config, query)?];
         if !target.enabled {
             anyhow::bail!(
@@ -868,18 +883,40 @@ pub(super) fn start_monitor(
         }
         Some(target.clone())
     } else if all {
-        validate_all_profiles(&config)?;
         None
     } else {
         match select_profile(&config)? {
             ProfileSelection::Target(target) => Some(*target),
-            ProfileSelection::All => {
-                validate_all_profiles(&config)?;
-                None
-            }
+            ProfileSelection::All => None,
             ProfileSelection::Cancel => return Ok(()),
         }
     };
+
+    #[cfg(windows)]
+    {
+        let needs_mumu_default = match &selected {
+            Some(target) => target.mumu_vm_index.is_none() && target.adb_serial.is_none(),
+            None => config.targets.iter().any(|target| {
+                target.enabled && target.mumu_vm_index.is_none() && target.adb_serial.is_none()
+            }),
+        };
+        if needs_mumu_default {
+            assign_default_mumu_instances(paths, &mut config)?;
+            if let Some(target) = &selected {
+                if let Some(updated) = config
+                    .targets
+                    .iter()
+                    .find(|item| item.name.eq_ignore_ascii_case(&target.name))
+                {
+                    selected = Some(updated.clone());
+                }
+            }
+        }
+    }
+
+    if selected.is_none() {
+        validate_all_profiles(&config)?;
+    }
 
     if let Some(target) = &selected {
         config.targets = vec![target.clone()];

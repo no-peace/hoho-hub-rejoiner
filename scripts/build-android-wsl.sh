@@ -4,6 +4,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd -- "$SCRIPT_DIR/.." && pwd)"
 OUTPUT_REL="${1:-dist/release}"
+OUTPUT_REL="${OUTPUT_REL%$'\r'}"
 API_LEVEL="${ANDROID_API_LEVEL:-23}"
 
 if [[ "$OUTPUT_REL" = /* ]]; then

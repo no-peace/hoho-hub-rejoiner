@@ -452,12 +452,15 @@ pub fn print_setup_guides() {
     println!("     If Android greys out Accessibility, open Settings -> Apps -> Hoho Rejoiner ->");
     println!("     tap the 3-dot menu (top right) -> 'Allow restricted settings'.");
     println!("  4. Tap 'Step 1 · Enable Accessibility' and enable Hoho Rejoiner.");
-    println!("  5. Tap 'Step 2 · Review battery settings' and allow Unrestricted battery.");
-    println!("  6. Tap 'Start monitoring' and verify with 'Step 3 · Test rejoin'.");
+    println!("  5. Tap 'Step 2 · Allow Unrestricted Battery' and 'Step 3 · Allow Display Over Other Apps'.");
+    println!("  6. Tap 'Start monitoring' and verify with 'Test rejoin now' anytime.");
     println!("  Note: Do not run the APK monitor and Termux CLI monitor at the same time.");
     println!();
     println!("PC USERS · Windows + MuMuPlayer");
-    println!("  Use the separate Windows build (rejoiner-windows-x86_64.exe) on your PC.");
+    println!(
+        "  Use the separate Windows build (rejoiner-windows-x86_64-v{}.exe) on your PC.",
+        env!("CARGO_PKG_VERSION")
+    );
     println!(
         "  It adds MuMu VM auto-start, visual disconnect/kick/ban checks, and multi-VM isolation."
     );
@@ -488,6 +491,10 @@ pub fn run_menu(paths: &AppPaths) -> Result<Option<String>> {
     }
 
     loop {
+        if !paths.config_file.exists() {
+            ui::info("No saved configuration exists. Run 'rejoiner setup' to add accounts.");
+            return Ok(None);
+        }
         let config = AppConfig::load(&paths.config_file)?;
         println!();
         ui::header("Hoho Rejoiner", env!("CARGO_PKG_VERSION"));
@@ -578,7 +585,11 @@ pub fn run_menu(paths: &AppPaths) -> Result<Option<String>> {
                 }
             }
             #[cfg(not(windows))]
-            "7" => run_update_check_from_menu(paths),
+            "7" => {
+                if run_update_check_from_menu(paths) {
+                    return Ok(None);
+                }
+            }
             #[cfg(not(windows))]
             "8" => {
                 ui::info("Running device diagnostics...");
@@ -593,7 +604,11 @@ pub fn run_menu(paths: &AppPaths) -> Result<Option<String>> {
                 }
             }
             #[cfg(windows)]
-            "5" => run_update_check_from_menu(paths),
+            "5" => {
+                if run_update_check_from_menu(paths) {
+                    return Ok(None);
+                }
+            }
             #[cfg(windows)]
             "6" => {
                 ui::info("Running device diagnostics...");
@@ -613,21 +628,35 @@ pub fn run_menu(paths: &AppPaths) -> Result<Option<String>> {
     }
 }
 
-fn run_update_check_from_menu(paths: &AppPaths) {
+/// Returns `true` when the menu should exit so an installed/scheduled update can take effect.
+fn run_update_check_from_menu(paths: &AppPaths) -> bool {
     match crate::update::check_and_prompt(paths, true) {
         Ok(crate::update::CheckResult::Current) => ui::success("You are up to date."),
         Ok(crate::update::CheckResult::Disabled) => {
             ui::info("Updates are currently disabled by the maintainer.")
         }
         Ok(crate::update::CheckResult::Unavailable) => ui::warning("Update check is unavailable."),
-        Ok(crate::update::CheckResult::Available(version)) => ui::success(&format!(
-            "Downloaded update v{version}. Close Rejoiner so the replacement can complete."
-        )),
+        Ok(crate::update::CheckResult::Available(version)) => {
+            #[cfg(windows)]
+            {
+                ui::success(&format!(
+                    "Downloaded update v{version}. Exiting so the replacement can complete; relaunch Rejoiner in a moment."
+                ));
+                return true;
+            }
+            #[cfg(not(windows))]
+            {
+                ui::success(&format!(
+                    "Installed update v{version}. Relaunch Rejoiner to use the new version."
+                ));
+                return true;
+            }
+        }
         Ok(crate::update::CheckResult::Declined(version)) => {
             ui::info(&format!("Update v{version} skipped."))
         }
         Ok(crate::update::CheckResult::NotInteractive) => {
-            ui::info("Run 'rejoiner update' in an interactive Termux session.")
+            ui::info("Run 'rejoiner update' in an interactive terminal session.")
         }
         Ok(crate::update::CheckResult::Throttled) => {
             ui::info("Update check was performed recently.")
@@ -636,6 +665,7 @@ fn run_update_check_from_menu(paths: &AppPaths) {
             "Update failed; current version is unchanged: {error:#}"
         )),
     }
+    false
 }
 
 #[cfg(not(windows))]
@@ -790,9 +820,14 @@ fn assign_adb_serial_to_account(paths: &AppPaths, prefilled_serial: Option<&str>
         Some(serial) => ui::success(&format!(
             "Account '{name}' now uses ADB / Wireless Debugging device {serial}."
         )),
-        None => ui::success(&format!(
-            "Cleared ADB assignment for '{name}' (local Android mode)."
-        )),
+        None => {
+            #[cfg(windows)]
+            ui::success(&format!("Cleared ADB assignment for '{name}'."));
+            #[cfg(not(windows))]
+            ui::success(&format!(
+                "Cleared ADB assignment for '{name}' (local Android mode)."
+            ));
+        }
     }
     Ok(())
 }
@@ -967,7 +1002,11 @@ fn manage_accounts_menu(paths: &AppPaths) -> Result<()> {
             }
             "t" => {
                 let mut updated = AppConfig::load(&paths.config_file)?;
-                let number = prompt_number("Account number", 1, updated.targets.len().max(1))?;
+                if updated.targets.is_empty() {
+                    ui::warning("No accounts saved.");
+                    continue;
+                }
+                let number = prompt_number("Account number", 1, updated.targets.len())?;
                 if let Some(account) = updated.targets.get_mut(number - 1) {
                     account.enabled = !account.enabled;
                     let name = account.name.clone();
@@ -1084,7 +1123,7 @@ fn manage_games_menu(paths: &AppPaths) -> Result<()> {
                 );
             }
             "b" => return Ok(()),
-            _ => ui::warning("Choose A, D, or B."),
+            _ => ui::warning("Choose S, A, D, or B."),
         }
     }
 }

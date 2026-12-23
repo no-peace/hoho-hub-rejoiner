@@ -535,7 +535,6 @@ pub fn classify_ocr(text: &str) -> LoginState {
     }
 
     let loading_markers = [
-        "loading",
         "loading data",
         "loading map",
         "loading assets",
@@ -546,7 +545,10 @@ pub fn classify_ocr(text: &str) -> LoginState {
         "teleporting",
         "please wait",
     ];
-    if contains_any(&normalized, &loading_markers) {
+    let has_loading_word = normalized
+        .split(|character: char| !character.is_ascii_alphanumeric())
+        .any(|word| word == "loading");
+    if has_loading_word || contains_any(&normalized, &loading_markers) {
         return LoginState::Loading;
     }
 
@@ -680,7 +682,6 @@ pub fn classify_ocr(text: &str) -> LoginState {
         "button",
         "next",
         "previous",
-        "finished",
     ];
     // Only two distinct gameplay markers and five distinct content words are
     // needed. Track those small bounded sets directly instead of allocating a
@@ -985,6 +986,10 @@ mod tests {
         assert_eq!(
             classify_ocr("Joining server, please wait"),
             LoginState::Loading
+        );
+        assert_eq!(
+            classify_ocr("Reloading weapon Ammo 12 Health 100 Team Blue Score 50 Battle Arena"),
+            LoginState::ExperienceActive
         );
     }
 

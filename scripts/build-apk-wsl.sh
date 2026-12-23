@@ -12,7 +12,32 @@ if [[ "$OUTPUT_REL" = /* ]]; then
     exit 1
 fi
 
-OUTPUT="$REPO_ROOT/$OUTPUT_REL"
+OUTPUT="$REPO_ROOT"
+IFS='/' read -r -a OUTPUT_PARTS <<< "$OUTPUT_REL"
+for part in "${OUTPUT_PARTS[@]}"; do
+    case "$part" in
+        ""|".") continue ;;
+        "..")
+            echo "Output directory cannot contain '..'." >&2
+            exit 1
+            ;;
+        *)
+            OUTPUT="$OUTPUT/$part"
+            if [[ -L "$OUTPUT" ]]; then
+                echo "Output directory contains a symbolic link; refusing to write through it." >&2
+                exit 1
+            fi
+            ;;
+    esac
+done
+if [[ "$OUTPUT" == "$REPO_ROOT" ]]; then
+    echo "Output directory must be a child of the repository." >&2
+    exit 1
+fi
+if [[ -e "$OUTPUT" && ! -d "$OUTPUT" ]]; then
+    echo "Output path exists and is not a directory." >&2
+    exit 1
+fi
 APK_VERSION="$(tr -d '\r' < "$REPO_ROOT/android/app/build.gradle.kts" | sed -nE 's/^[[:space:]]*versionName[[:space:]]*=[[:space:]]*"([^"]+)"/\1/p' | head -n 1)"
 if [[ -z "$APK_VERSION" ]]; then
     echo "Could not read Android APK versionName from android/app/build.gradle.kts." >&2
@@ -73,8 +98,10 @@ else
 fi
 
 BUILD_DIR="/tmp/hoho-rejoiner-apk-build"
+trap 'rm -rf "$BUILD_DIR"' EXIT
 rm -rf "$BUILD_DIR"
-cp -r "$REPO_ROOT/android" "$BUILD_DIR"
+mkdir -p "$BUILD_DIR"
+tar -C "$REPO_ROOT/android" --exclude='.gradle' --exclude='build' --exclude='app/build' -cf - . | tar -C "$BUILD_DIR" -xf -
 (
     cd "$BUILD_DIR"
     if [[ "$BUILD_MODE" == "release" ]]; then

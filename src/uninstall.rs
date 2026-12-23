@@ -375,14 +375,14 @@ fn schedule_windows_self_delete(exe_path: &Path, install_dir: Option<&Path>) -> 
     let batch_path = temp_dir.join(format!("hoho-rejoiner-cleanup-{}.cmd", std::process::id()));
     let batch = concat!(
         "@echo off\r\n",
-        "setlocal EnableDelayedExpansion\r\n",
+        "setlocal\r\n",
         "for /L %%i in (1,1,30) do (\r\n",
-        "  del /F /Q \"!HOHO_UNINSTALL_EXE!\" >nul 2>&1\r\n",
-        "  if not exist \"!HOHO_UNINSTALL_EXE!\" goto :rmdir_check\r\n",
+        "  del /F /Q \"%HOHO_UNINSTALL_EXE%\" >nul 2>&1\r\n",
+        "  if not exist \"%HOHO_UNINSTALL_EXE%\" goto :rmdir_check\r\n",
         "  ping -n 2 127.0.0.1 >nul\r\n",
         ")\r\n",
         ":rmdir_check\r\n",
-        "if not \"!HOHO_UNINSTALL_DIR!\"==\"\" rmdir \"!HOHO_UNINSTALL_DIR!\" >nul 2>&1\r\n",
+        "if not \"%HOHO_UNINSTALL_DIR%\"==\"\" rmdir \"%HOHO_UNINSTALL_DIR%\" >nul 2>&1\r\n",
         "(goto) 2>nul & del /F /Q \"%~f0\" >nul 2>&1\r\n"
     );
     fs::write(&batch_path, batch)

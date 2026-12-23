@@ -79,7 +79,8 @@ try {
     if ([string]::IsNullOrWhiteSpace($asset.browser_download_url) -or [string]::IsNullOrWhiteSpace($sums.browser_download_url)) {
         Stop-Install "The release contains an asset without a download URL."
     }
-    $releaseHost = "https://" + "github.com/" + $Repository + "/releases/download/" + $manifest.tag + "/"`n    if (-not $asset.browser_download_url.StartsWith($releaseHost, [System.StringComparison]::OrdinalIgnoreCase) -or -not $sums.browser_download_url.StartsWith($releaseHost, [System.StringComparison]::OrdinalIgnoreCase)) {
+    $releaseHost = "https://" + "github.com/" + $Repository + "/releases/download/" + $manifest.tag + "/"
+    if (-not $asset.browser_download_url.StartsWith($releaseHost, [System.StringComparison]::OrdinalIgnoreCase) -or -not $sums.browser_download_url.StartsWith($releaseHost, [System.StringComparison]::OrdinalIgnoreCase)) {
         Stop-Install "GitHub returned an unexpected release asset URL."
     }
 

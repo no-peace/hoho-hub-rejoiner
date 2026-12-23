@@ -17,16 +17,16 @@ See [config.example.json](../config.example.json) for a valid starter file.
 
 | Field | Balanced Default | Range / Values | Purpose |
 | :--- | :--- | :--- | :--- |
-| `strictness` | `"balanced"` | `fast`, `balanced`, `conservative` | Controls process absence hysteresis |
-| `healthy_poll_seconds` | `1.5` | `0.3–60.0` | Process check interval while Roblox is running |
-| `suspect_poll_seconds` | `0.6` | `0.2–30.0` | Faster recheck interval when Roblox appears absent |
-| `loading_timeout_seconds` | `90` | `15–600` | Wait window for a launched Roblox session to settle |
-| `recovery_cooldown_seconds` | `12` | `3–300` | Minimum wait between recovery launches |
-| `ocr_probe_interval_seconds` | `12` | `3–120` | Interval between local OCR disconnect-screen scans |
-| `disconnect_confirmations` | `2` | `1–3` | Consecutive OCR matches required before rejoining (`1` = fastest) |
-| `max_backoff_seconds` | `3600` | `>= recovery_cooldown_seconds` | Upper cap on exponential retry backoff |
-| `max_consecutive_failures` | `5` | `>= 1` | Failures before backoff escalation |
-| `backoff_multiplier` | `1.6` | `> 1.0` | Multiplier applied after consecutive failures |
+| `strictness` | `"balanced"` | `fast`, `aggressive`, `balanced`, `conservative` | Controls process absence hysteresis |
+| `healthy_poll_seconds` | `1.5` | `0.2–3600.0` | Process check interval while Roblox is running |
+| `suspect_poll_seconds` | `0.6` | `0.2–3600.0` | Faster recheck interval when Roblox appears absent |
+| `loading_timeout_seconds` | `90` | `5–3600` | Wait window for a launched Roblox session to settle |
+| `recovery_cooldown_seconds` | `12` | `1–86400` | Minimum wait between recovery launches |
+| `ocr_probe_interval_seconds` | `12` | `3–300` | Interval between local OCR disconnect-screen scans |
+| `disconnect_confirmations` | `2` | `1–5` | Consecutive OCR matches required before rejoining (`1` = fastest) |
+| `max_backoff_seconds` | `3600` | `30–86400` | Upper cap on exponential retry backoff |
+| `max_consecutive_failures` | `5` | `1–100` | Consecutive failures before recovery pauses |
+| `backoff_multiplier` | `1.6` | `1.0–10.0` | Multiplier applied after consecutive failures |
 | `webhook_url` | `""` | Discord HTTPS webhook URL | Optional notifications |
 
 ### Speed Presets
@@ -39,7 +39,7 @@ rejoiner config speed balanced      # default
 rejoiner config speed conservative  # 3.0s/1.0s poll, 20s OCR, 2 confirmations, 20s cooldown, 120s timeout
 ```
 
-You can also override individual values with flags (for example `rejoiner config speed fast --ocr-seconds 8`) or use **Settings → Speed** in the interactive `rejoiner` menu.
+You can also override individual values with flags (for example `rejoiner config speed fast --ocr-interval 8`) or use **Settings → Speed** in the interactive `rejoiner` menu.
 
 ### `accounts` (targets) fields
 
@@ -78,8 +78,9 @@ rejoiner target mumu "Account 1" 0
 rejoiner target device "Main Phone" 192.168.1.5:41234
 ```
 
-- Each enabled account in `rejoiner start --all` must map to a distinct VM/device (Windows) or distinct Roblox package (local Termux).
+- Each enabled account in `rejoiner start --all` must map to a distinct VM/device (Windows) or a distinct `(adb_serial, package)` pair (Android/Termux — allowing the same package across separate ADB devices, or separate cloned packages locally).
 - Assigning a MuMu VM clears `adb_serial`, and assigning an `adb_serial` clears `mumu_vm_index`.
+- A rolling safety cap stops monitoring for a target if it triggers more than 5 automatic recoveries within 15 minutes (or 3 kicks within 10 minutes, or any explicit experience ban).
 - `config show`, `target list`, and the interactive picker automatically redact private-server links, access codes, Job IDs, and webhook URLs.
 
 ## Legacy Config Import
@@ -88,4 +89,4 @@ If no `config.json` exists yet, Rejoiner checks legacy Python config locations u
 
 ## Discord Webhooks
 
-Only `https://discord.com/api/webhooks/...` and `https://discordapp.com/api/webhooks/...` URLs are accepted. Delivery is best-effort with bounded timeouts, no redirects, duplicate suppression, and rate-limit retries.
+Only `https://discord.com/api/webhooks/...`, `https://canary.discord.com/api/webhooks/...`, `https://ptb.discord.com/api/webhooks/...`, and `https://discordapp.com/api/webhooks/...` URLs are accepted. Delivery is best-effort with bounded timeouts, no redirects, `allowed_mentions.parse=[]`, duplicate suppression, and rate-limit retries.

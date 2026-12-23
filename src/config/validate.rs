@@ -74,8 +74,11 @@ impl AppConfig {
             if !names.insert(target.name.to_lowercase()) {
                 bail!("Duplicate profile name: {}", target.name);
             }
-            if !target.place_id.is_empty() && !target.place_id.bytes().all(|b| b.is_ascii_digit()) {
-                bail!("{label}.place_id must contain digits only");
+            if !target.place_id.is_empty()
+                && (!target.place_id.bytes().all(|b| b.is_ascii_digit())
+                    || target.place_id.bytes().all(|b| b == b'0'))
+            {
+                bail!("{label}.place_id must be a positive numeric Place ID");
             }
             if target.place_id.len() > 20 {
                 bail!("{label}.place_id is too long");
@@ -143,6 +146,9 @@ impl AppConfig {
 pub(super) fn parse_public_place_id(input: &str) -> Result<String> {
     let value = input.trim();
     if !value.is_empty() && value.len() <= 20 && value.bytes().all(|byte| byte.is_ascii_digit()) {
+        if value.bytes().all(|byte| byte == b'0') {
+            bail!("Place ID must be a positive number.");
+        }
         return Ok(value.to_owned());
     }
     if !valid_roblox_link(value) {
@@ -155,12 +161,22 @@ pub(super) fn parse_public_place_id(input: &str) -> Result<String> {
         .split_once('/')
         .context("The Roblox game URL is missing its path")?;
     let mut url_parts = path_and_query.splitn(2, '?');
-    let path = url_parts.next().unwrap_or("");
+    let path = url_parts
+        .next()
+        .unwrap_or("")
+        .split('#')
+        .next()
+        .unwrap_or("");
     if url_parts.next().is_some_and(|query| {
-        query.split('&').any(|part| {
-            part.split_once('=')
-                .is_some_and(|(key, _)| key.eq_ignore_ascii_case("privateServerLinkCode"))
-        })
+        query
+            .split('#')
+            .next()
+            .unwrap_or("")
+            .split('&')
+            .any(|part| {
+                part.split_once('=')
+                    .is_some_and(|(key, _)| key.eq_ignore_ascii_case("privateServerLinkCode"))
+            })
     }) {
         bail!("That URL contains a private-server link code. Choose the private server/share-link option instead.");
     }
@@ -172,8 +188,9 @@ pub(super) fn parse_public_place_id(input: &str) -> Result<String> {
     if place_id.is_empty()
         || place_id.len() > 20
         || !place_id.bytes().all(|byte| byte.is_ascii_digit())
+        || place_id.bytes().all(|byte| byte == b'0')
     {
-        bail!("Could not read a numeric Place ID from that Roblox game URL.");
+        bail!("Could not read a positive numeric Place ID from that Roblox game URL.");
     }
     Ok(place_id.to_owned())
 }
@@ -242,7 +259,9 @@ pub(super) fn valid_roblox_link(value: &str) -> bool {
             if key == "placeId" {
                 if place_id.is_some()
                     || value.is_empty()
+                    || value.len() > 20
                     || !value.bytes().all(|byte| byte.is_ascii_digit())
+                    || value.bytes().all(|byte| byte == b'0')
                 {
                     return false;
                 }

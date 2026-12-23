@@ -436,11 +436,19 @@ pub fn run(
                     runtime.terminal_stopped = true;
                     let reason = runtime.terminal_failure_reason.clone();
                     #[cfg(windows)]
-                    let stop_result = match runtime.target.mumu_vm_index {
+                    let is_mumu_vm = runtime.target.mumu_vm_index.is_some();
+                    #[cfg(windows)]
+                    let stop_result: Result<()> = match runtime.target.mumu_vm_index {
                         Some(vm_index) => crate::mumu::stop(vm_index),
-                        None => Err(anyhow::anyhow!(
-                            "This profile has no assigned MuMu VM to stop."
-                        )),
+                        None => match runtime.backend.force_stop(&runtime.target.package) {
+                            Ok(true) => Ok(()),
+                            Ok(false) => Err(anyhow::anyhow!(
+                                "Device backend did not confirm the Roblox force-stop; the operation may be unsupported or skipped."
+                            )),
+                            Err(error) => Err(error.context(
+                                "Could not force-stop Roblox after an experience restriction",
+                            )),
+                        },
                     };
                     #[cfg(not(windows))]
                     let stop_result: Result<()> = match
@@ -457,22 +465,30 @@ pub fn run(
                             runtime.state.state = "stopped (experience restriction)".into();
                             runtime.state.last_error = reason.clone();
                             #[cfg(windows)]
-                            let detail = format!(
-                                "{} · VM {} stopped. {}",
-                                runtime.target.name,
-                                runtime
-                                    .target
-                                    .mumu_vm_index
-                                    .map_or_else(|| "unknown".into(), |vm| vm.to_string()),
-                                reason
+                            let (title, detail) = if is_mumu_vm {
+                                (
+                                    "Roblox experience restriction — MuMu stopped",
+                                    format!(
+                                        "{} · VM {} stopped. {}",
+                                        runtime.target.name,
+                                        runtime
+                                            .target
+                                            .mumu_vm_index
+                                            .map_or_else(|| "unknown".into(), |vm| vm.to_string()),
+                                        reason
+                                    ),
+                                )
+                            } else {
+                                (
+                                    "Roblox experience restriction — stopped",
+                                    format!("{} · Roblox stopped. {}", runtime.target.name, reason),
+                                )
+                            };
+                            #[cfg(not(windows))]
+                            let (title, detail) = (
+                                "Roblox experience restriction — stopped",
+                                format!("{} · Roblox stopped. {}", runtime.target.name, reason),
                             );
-                            #[cfg(not(windows))]
-                            let detail =
-                                format!("{} · Roblox stopped. {}", runtime.target.name, reason);
-                            #[cfg(windows)]
-                            let title = "Roblox experience restriction — MuMu stopped";
-                            #[cfg(not(windows))]
-                            let title = "Roblox experience restriction — stopped";
                             let _ = webhook.notify(
                                 title,
                                 &detail,
@@ -482,25 +498,28 @@ pub fn run(
                         }
                         Err(error) => {
                             #[cfg(windows)]
-                            {
+                            let fail_title = if is_mumu_vm {
                                 runtime.state.state = "paused (VM stop failed)".into();
                                 runtime.state.last_error =
                                     format!("{reason}; MuMu shutdown failed: {error:#}");
-                            }
-                            #[cfg(not(windows))]
-                            {
+                                "Roblox restriction detected — VM shutdown failed"
+                            } else {
                                 runtime.state.state = "paused (force-stop failed)".into();
                                 runtime.state.last_error =
                                     format!("{reason}; Roblox force-stop failed: {error:#}");
-                            }
+                                "Roblox restriction detected — force-stop failed"
+                            };
+                            #[cfg(not(windows))]
+                            let fail_title = {
+                                runtime.state.state = "paused (force-stop failed)".into();
+                                runtime.state.last_error =
+                                    format!("{reason}; Roblox force-stop failed: {error:#}");
+                                "Roblox restriction detected — force-stop failed"
+                            };
                             let detail = format!(
                                 "{} · {}. Automatic recovery is paused to avoid repeated joins.",
                                 runtime.target.name, runtime.state.last_error
                             );
-                            #[cfg(windows)]
-                            let fail_title = "Roblox restriction detected — VM shutdown failed";
-                            #[cfg(not(windows))]
-                            let fail_title = "Roblox restriction detected — force-stop failed";
                             let _ = webhook.notify(
                                 fail_title,
                                 &detail,
@@ -515,6 +534,7 @@ pub fn run(
                 if runtime.session_kick_pending {
                     runtime.session_kick_pending = false;
                     if !try_record_recovery(&mut runtime.recent_recovery_timestamps, now) {
+                        runtime.terminal_stopped = true;
                         runtime.state.enabled = false;
                         runtime.state.state = "stopped (recovery limit)".into();
                         runtime.state.last_error = format!(
@@ -638,6 +658,9 @@ pub fn run(
                 {
                     runtime.state.consecutive_failures = 0;
                     runtime.state.last_error.clear();
+                    if runtime.state.state == "paused" {
+                        runtime.state.state = "running".into();
+                    }
                 }
                 runtime.launch_on_start = false;
                 if runtime.pending_launch_accepted {
@@ -724,6 +747,7 @@ pub fn run(
                             }
                         } else if !try_record_recovery(&mut runtime.recent_recovery_timestamps, now)
                         {
+                            runtime.terminal_stopped = true;
                             runtime.state.enabled = false;
                             runtime.state.state = "stopped (recovery limit)".into();
                             runtime.state.last_error = format!(
@@ -815,8 +839,17 @@ pub fn run(
                             }
                         }
                     }
-                    if !session_recovery_paused {
-                        if runtime
+                    if !session_recovery_paused && runtime.state.state != "stopped (recovery limit)"
+                    {
+                        if runtime.state.state == "cooldown" {
+                            if runtime
+                                .session_recovery_until
+                                .is_some_and(|deadline| now >= deadline)
+                            {
+                                runtime.session_recovery_until = None;
+                                runtime.state.state = "running".into();
+                            }
+                        } else if runtime
                             .session_recovery_until
                             .is_some_and(|deadline| now < deadline)
                         {
@@ -991,6 +1024,7 @@ pub fn run(
             if !is_initial_launch
                 && !try_record_recovery(&mut runtime.recent_recovery_timestamps, now)
             {
+                runtime.terminal_stopped = true;
                 runtime.state.enabled = false;
                 runtime.state.state = "stopped (recovery limit)".into();
                 runtime.state.last_error = format!(
@@ -1364,6 +1398,10 @@ fn process_alive_state(current: &str) -> &'static str {
         } else {
             "paused"
         }
+    } else if current == "stopped (recovery limit)" {
+        "stopped (recovery limit)"
+    } else if current == "cooldown" {
+        "cooldown"
     } else if current == "fixed" {
         "fixed"
     } else if current == "recovery unconfirmed" {
@@ -1384,6 +1422,7 @@ fn needs_attention(state: &str) -> bool {
             | "paused (VM stop failed)"
             | "paused (force-stop failed)"
             | "stopped (experience restriction)"
+            | "stopped (recovery limit)"
     )
 }
 
@@ -1570,6 +1609,11 @@ mod tests {
             process_alive_state("paused (force-stop failed)"),
             "paused (force-stop failed)"
         );
+        assert_eq!(
+            process_alive_state("stopped (recovery limit)"),
+            "stopped (recovery limit)"
+        );
+        assert_eq!(process_alive_state("cooldown"), "cooldown");
         assert_eq!(process_alive_state("rejoining"), "running");
     }
 
@@ -1584,6 +1628,7 @@ mod tests {
             "paused (VM stop failed)",
             "paused (force-stop failed)",
             "stopped (experience restriction)",
+            "stopped (recovery limit)",
         ] {
             assert!(needs_attention(state), "{state} should need attention");
         }
