@@ -1,4 +1,8 @@
 # Changelog
+## Hoho Rejoiner v0.1.5 / Android APK v0.6.8 - 2026-12-23
+
+- **CLI 0.1.5:** recovery-limit terminal stop, Windows control.json PID liveness, Zeroizing tokens, OnceLock root shell, multi-display and RGBA screencap OCR, HTTPS-only updater, Place ID validation, and installer script hardening.
+- **Android APK 0.6.8 (versionCode 14):** minify and resource shrink on, package-scoped launches, HUD clamp, cancellation-safe updater, live rule sync, and signing-verified release APK.
 
 ## Hoho Rejoiner v0.1.4 / Android APK v0.6.7 — 2026-12-23
 

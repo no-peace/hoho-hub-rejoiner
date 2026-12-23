@@ -18,6 +18,7 @@ mod unix_impl {
     };
 
     use crate::paths::AppPaths;
+    use zeroize::Zeroizing;
 
     pub struct ControlServer {
         socket_path: PathBuf,
@@ -51,7 +52,6 @@ mod unix_impl {
                 token_file.sync_all()?;
                 fs::set_permissions(&token_path, fs::Permissions::from_mode(0o600))?;
                 fs::set_permissions(&socket_path, fs::Permissions::from_mode(0o600))?;
-                listener.set_nonblocking(true)?;
                 Ok(())
             })();
             if let Err(error) = token_result {
@@ -60,17 +60,22 @@ mod unix_impl {
                 return Err(error).context("Could not secure the local monitor control channel");
             }
 
-            let expected = token.into_bytes();
+            let expected = Zeroizing::new(token.as_bytes().to_vec());
             let thread_running = Arc::clone(&running);
             let monitor_thread = thread::current();
+            // Blocking accept eliminates 100ms battery busy-polling in Termux;
+            // Drop wakes the blocked accept via a local connect after setting running=false.
             thread::spawn(move || {
                 while thread_running.load(Ordering::SeqCst) {
                     match listener.accept() {
                         Ok((mut stream, _)) => {
+                            if !thread_running.load(Ordering::SeqCst) {
+                                break;
+                            }
                             let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
-                            let mut supplied = [0_u8; 64];
-                            let authenticated = stream.read_exact(&mut supplied).is_ok()
-                                && constant_time_equal(&expected, &supplied);
+                            let mut supplied = Zeroizing::new([0_u8; 64]);
+                            let authenticated = stream.read_exact(supplied.as_mut()).is_ok()
+                                && constant_time_equal(&expected, supplied.as_ref());
                             if authenticated {
                                 thread_running.store(false, Ordering::SeqCst);
                                 let _ = stream.write_all(b"OK");
@@ -80,9 +85,7 @@ mod unix_impl {
                                 let _ = stream.write_all(b"NO");
                             }
                         }
-                        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                            thread::sleep(Duration::from_millis(100));
-                        }
+                        Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
                         Err(_) => break,
                     }
                 }
@@ -98,6 +101,7 @@ mod unix_impl {
     impl Drop for ControlServer {
         fn drop(&mut self) {
             self.running.store(false, Ordering::SeqCst);
+            let _ = UnixStream::connect(&self.socket_path);
             let _ = fs::remove_file(&self.socket_path);
             let _ = fs::remove_file(&self.token_path);
         }
@@ -245,15 +249,19 @@ mod windows_impl {
     };
 
     use crate::paths::AppPaths;
+    use zeroize::Zeroizing;
 
     #[derive(Serialize, Deserialize)]
     struct ControlInfo {
         port: u16,
         token: String,
+        #[serde(default)]
+        pid: u32,
     }
 
     pub struct ControlServer {
         info_path: PathBuf,
+        port: u16,
         running: Arc<AtomicBool>,
     }
 
@@ -265,14 +273,14 @@ mod windows_impl {
 
             let listener = TcpListener::bind(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0))
                 .context("Could not bind the local Windows monitor control endpoint")?;
-            listener.set_nonblocking(true)?;
             let port = listener.local_addr()?.port();
-            let token = create_token()?;
+            let token = Zeroizing::new(create_token()?);
             let info = ControlInfo {
                 port,
-                token: token.clone(),
+                token: token.to_string(),
+                pid: std::process::id(),
             };
-            let bytes = serde_json::to_vec(&info)?;
+            let bytes = Zeroizing::new(serde_json::to_vec(&info)?);
             let mut file = OpenOptions::new()
                 .write(true)
                 .create_new(true)
@@ -281,17 +289,20 @@ mod windows_impl {
             file.write_all(&bytes)?;
             file.sync_all()?;
 
-            let expected = token.into_bytes();
+            let expected = Zeroizing::new(token.as_bytes().to_vec());
             let thread_running = Arc::clone(&running);
             let monitor_thread = thread::current();
             thread::spawn(move || {
                 while thread_running.load(Ordering::SeqCst) {
                     match listener.accept() {
                         Ok((mut stream, _)) => {
+                            if !thread_running.load(Ordering::SeqCst) {
+                                break;
+                            }
                             let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
-                            let mut supplied = [0_u8; 64];
-                            let authenticated = stream.read_exact(&mut supplied).is_ok()
-                                && constant_time_equal(&expected, &supplied);
+                            let mut supplied = Zeroizing::new([0_u8; 64]);
+                            let authenticated = stream.read_exact(supplied.as_mut()).is_ok()
+                                && constant_time_equal(&expected, supplied.as_ref());
                             if authenticated {
                                 thread_running.store(false, Ordering::SeqCst);
                                 let _ = stream.write_all(b"OK");
@@ -301,21 +312,27 @@ mod windows_impl {
                                 let _ = stream.write_all(b"NO");
                             }
                         }
-                        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                            thread::sleep(Duration::from_millis(100));
-                        }
+                        Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
                         Err(_) => break,
                     }
                 }
             });
 
-            Ok(Self { info_path, running })
+            Ok(Self {
+                info_path,
+                port,
+                running,
+            })
         }
     }
 
     impl Drop for ControlServer {
         fn drop(&mut self) {
             self.running.store(false, Ordering::SeqCst);
+            let _ = TcpStream::connect_timeout(
+                &SocketAddrV4::new(Ipv4Addr::LOCALHOST, self.port).into(),
+                Duration::from_millis(100),
+            );
             let _ = fs::remove_file(&self.info_path);
         }
     }
@@ -328,6 +345,34 @@ mod windows_impl {
             bail!("Monitor control information is malformed.");
         }
         Ok(info)
+    }
+
+    /// Check whether a Windows PID is still running so an ephemeral TCP port
+    /// reused by an unrelated service after a crash never locks out the monitor
+    /// or receives our 64-byte control token.
+    fn is_process_alive(pid: u32) -> bool {
+        if pid == 0 {
+            return true;
+        }
+        const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+        const STILL_ACTIVE: u32 = 259;
+        #[link(name = "Kernel32")]
+        extern "system" {
+            fn OpenProcess(desired_access: u32, inherit_handle: i32, process_id: u32) -> isize;
+            fn GetExitCodeProcess(process: isize, exit_code: *mut u32) -> i32;
+            fn CloseHandle(object: isize) -> i32;
+        }
+        // SAFETY: OpenProcess returns a valid handle or 0; handle is always closed before return.
+        unsafe {
+            let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if handle == 0 {
+                return false;
+            }
+            let mut exit_code: u32 = 0;
+            let ok = GetExitCodeProcess(handle, &mut exit_code);
+            let _ = CloseHandle(handle);
+            ok != 0 && exit_code == STILL_ACTIVE
+        }
     }
 
     fn prepare_control_path(path: &Path) -> Result<()> {
@@ -345,6 +390,10 @@ mod windows_impl {
                 .context("Could not remove corrupt monitor control information")?;
             return Ok(());
         };
+        if info.pid != 0 && !is_process_alive(info.pid) {
+            fs::remove_file(path).context("Could not remove stale monitor control information")?;
+            return Ok(());
+        }
         match TcpStream::connect_timeout(
             &SocketAddrV4::new(Ipv4Addr::LOCALHOST, info.port).into(),
             Duration::from_millis(500),
@@ -361,6 +410,7 @@ mod windows_impl {
     pub fn is_monitor_active(paths: &AppPaths) -> bool {
         read_info(&paths.runtime_dir.join("control.json"))
             .ok()
+            .filter(|info| is_process_alive(info.pid))
             .and_then(|info| {
                 TcpStream::connect_timeout(
                     &SocketAddrV4::new(Ipv4Addr::LOCALHOST, info.port).into(),
@@ -373,6 +423,9 @@ mod windows_impl {
 
     pub fn request_stop(paths: &AppPaths) -> Result<()> {
         let info = read_info(&paths.runtime_dir.join("control.json"))?;
+        if info.pid != 0 && !is_process_alive(info.pid) {
+            bail!("The recorded monitor process is no longer running.");
+        }
         let address = SocketAddrV4::new(Ipv4Addr::LOCALHOST, info.port);
         let mut stream = TcpStream::connect_timeout(&address.into(), Duration::from_secs(3))
             .context("Could not connect to the monitor. It may already have stopped.")?;

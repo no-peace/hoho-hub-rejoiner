@@ -22,7 +22,6 @@ data class RejoinConfig(
 data class DetectionRules(
     val rulesVersion: Int,
     val badText: List<String>,
-    val clickLabels: List<String>,
 )
 
 object ConfigStore {
@@ -32,9 +31,12 @@ object ConfigStore {
     private val placePattern = Regex("^(?!0+$)[0-9]{1,20}$")
 
     val DEFAULT_BAD_TEXT = listOf(
-        "disconnected",
         "disconnected from the game",
         "disconnected from this experience",
+        "you were disconnected from this experience",
+        "disconnected for being idle",
+        "lost connection to the game server",
+        "lost connection to game server",
         "connection lost",
         "lost connection",
         "error code: 266",
@@ -47,12 +49,16 @@ object ConfigStore {
         "error code: 277",
         "error code 277",
         "error 277",
+        "code:277",
+        "code: 277",
         "error code: 278",
         "error code 278",
         "error 278",
         "error code: 279",
         "error code 279",
         "error 279",
+        "code:279",
+        "code: 279",
         "error code: 529",
         "error code 529",
         "error code: 1026",
@@ -60,16 +66,11 @@ object ConfigStore {
         "please check your internet",
         "roblox has stopped",
         "left the game",
+        "you were kicked",
         "kicked from",
         "network error",
         "unable to connect",
         "failed to connect"
-    )
-
-    val DEFAULT_CLICK_LABELS = listOf(
-        "reconnect",
-        "retry",
-        "try again"
     )
 
     fun load(ctx: Context): RejoinConfig {
@@ -145,21 +146,24 @@ object ConfigStore {
 
     fun loadRules(ctx: Context): DetectionRules {
         val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val version = p.getInt("rules_version", 4)
+        val version = p.getInt("rules_version", 5)
         val rawBad = p.getString("rules_bad_text", null)
-        val rawClick = p.getString("rules_click_labels", null)
-        val bad = rawBad?.split(RULES_SEP)?.map { it.trim() }?.filter { it.isNotEmpty() }
-            ?.takeIf { it.isNotEmpty() } ?: DEFAULT_BAD_TEXT
-        val click = rawClick?.split(RULES_SEP)?.map { it.trim() }?.filter { it.isNotEmpty() }
-            ?.takeIf { it.isNotEmpty() } ?: DEFAULT_CLICK_LABELS
-        return DetectionRules(version, bad, click)
+        // Migrate older cached rules (< v5) that contained the bare "disconnected" rule.
+        val bad = if (version < 5) {
+            DEFAULT_BAD_TEXT
+        } else {
+            rawBad?.split(RULES_SEP)?.map { it.trim() }?.filter { it.isNotEmpty() && it != "disconnected" }
+                ?.takeIf { it.isNotEmpty() } ?: DEFAULT_BAD_TEXT
+        }
+        return DetectionRules(version.coerceAtLeast(5), bad)
     }
 
     fun saveRules(ctx: Context, rules: DetectionRules) {
+        val sanitized = rules.badText.filter { it != "disconnected" }
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putInt("rules_version", rules.rulesVersion)
-            .putString("rules_bad_text", rules.badText.joinToString(RULES_SEP))
-            .putString("rules_click_labels", rules.clickLabels.joinToString(RULES_SEP))
+            .putString("rules_bad_text", sanitized.joinToString(RULES_SEP))
+            .remove("rules_click_labels")
             .apply()
     }
 
@@ -265,13 +269,16 @@ object ConfigStore {
         val host = uri.host?.lowercase().orEmpty()
         if (host != "roblox.com" && !host.endsWith(".roblox.com")) return null
         val query = uri.rawQuery.orEmpty()
-        if (query.contains("privateServerLinkCode=", ignoreCase = true) ||
-            query.contains("linkCode=", ignoreCase = true) ||
-            query.contains("code=", ignoreCase = true)
-        ) {
+        val hasPrivateParam = query.split("&").any { pair ->
+            val key = pair.substringBefore("=", "")
+            key.equals("privateServerLinkCode", ignoreCase = true) ||
+                key.equals("linkCode", ignoreCase = true) ||
+                key.equals("code", ignoreCase = true)
+        }
+        if (hasPrivateParam) {
             return null
         }
-        val match = Regex("^/games/([0-9]{1,20})(?:/.*)?$").matchEntire(uri.path.orEmpty())
+        val match = Regex("^/games/((?!0+$)[0-9]{1,20})(?:/.*)?$").matchEntire(uri.path.orEmpty())
         return match?.groupValues?.getOrNull(1)
     }
 

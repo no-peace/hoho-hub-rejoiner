@@ -196,6 +196,8 @@ class RejoinAccessibilityService : AccessibilityService() {
         statusOverlay = StatusOverlayManager(this) {
             stopMonitoringFromExternal(this)
         }
+        val rules = ConfigStore.loadRules(this)
+        EventLogStore.updateDynamicUnsafeTokens(rules.badText)
         val cfg = ConfigStore.load(this)
         syncMonitorUiState(cfg.enabled, if (cfg.enabled) "Monitoring active" else null)
         startPeriodicOcrLoop()
@@ -408,14 +410,23 @@ class RejoinAccessibilityService : AccessibilityService() {
             activePackage = pkg
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 var activeWinRoot: AccessibilityNodeInfo? = null
+                var activeWinInfo: AccessibilityWindowInfo? = null
                 try {
                     activeWinRoot = rootInActiveWindow
-                    val dId = activeWinRoot?.window?.displayId
+                    activeWinInfo = activeWinRoot?.window
+                    val dId = activeWinInfo?.displayId
                     if (dId != null && dId >= 0) {
                         activeDisplayId = dId
                     }
                 } catch (_: Exception) {
                 } finally {
+                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                        try {
+                            @Suppress("DEPRECATION")
+                            activeWinInfo?.recycle()
+                        } catch (_: Exception) {
+                        }
+                    }
                     activeWinRoot.recycleCompat()
                 }
             }
@@ -564,6 +575,8 @@ class RejoinAccessibilityService : AccessibilityService() {
                 if (!isScreenInteractive()) {
                     consecutiveOcrBad = 0
                     consecutiveAbsent = 0
+                    loadingScreenSinceMs = 0L
+                    consecutiveLoadingScans = 0
                     ScreenOcrHelper.release()
                     waitOrWake(OCR_INTERVAL_IDLE_MS)
                     continue

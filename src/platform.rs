@@ -17,7 +17,15 @@ use std::time::Duration;
 static LOCAL_SCREENSHOT_SEQUENCE: AtomicU64 = AtomicU64::new(1);
 
 pub fn installed_roblox_packages() -> Vec<String> {
-    let Ok(output) = command::run("pm", &["list", "packages"], Duration::from_secs(12)) else {
+    #[cfg(not(windows))]
+    let output_res = if can_use_root_shell() {
+        run_privileged("/system/bin/pm list packages", Duration::from_secs(12))
+    } else {
+        command::run("pm", &["list", "packages"], Duration::from_secs(12))
+    };
+    #[cfg(windows)]
+    let output_res = command::run("pm", &["list", "packages"], Duration::from_secs(12));
+    let Ok(output) = output_res else {
         return Vec::new();
     };
     if !output.success() {
@@ -40,6 +48,18 @@ pub fn is_package_installed(package: &str) -> Result<bool> {
     if !valid_package(package) {
         bail!("Invalid Android package identifier");
     }
+    #[cfg(not(windows))]
+    let output = if can_use_root_shell() {
+        run_privileged(
+            &format!("/system/bin/pm path {package}"),
+            Duration::from_secs(5),
+        )
+        .context("Could not execute Android package manager (pm)")?
+    } else {
+        command::run("pm", &["path", package], Duration::from_secs(5))
+            .context("Could not execute Android package manager (pm)")?
+    };
+    #[cfg(windows)]
     let output = command::run("pm", &["path", package], Duration::from_secs(5))
         .context("Could not execute Android package manager (pm)")?;
     if output.timed_out {
@@ -96,7 +116,7 @@ pub fn running_packages(packages: &[String]) -> Result<std::collections::HashSet
         let result = command::run("pidof", &[package.as_str()], Duration::from_secs(3));
 
         match result {
-            Ok(output) if output.success() && !output.stdout.trim().is_empty() => {
+            Ok(output) if output.success() && has_numeric_pid(&output.stdout) => {
                 running.insert(package.clone());
             }
             _ => fallback.push(package.clone()),
@@ -171,6 +191,34 @@ pub fn launch_target(target: &TargetConfig) -> Result<()> {
         bail!("Invalid Android package identifier");
     }
     let link = target_link(target)?;
+    #[cfg(not(windows))]
+    let output = if can_use_root_shell() {
+        let quoted = shell_quote(&link);
+        run_privileged(
+            &format!(
+                "/system/bin/am start -a android.intent.action.VIEW -d {quoted} -p {}",
+                target.package
+            ),
+            Duration::from_secs(15),
+        )
+        .context("Could not execute Android Activity Manager (am)")?
+    } else {
+        command::run(
+            "am",
+            &[
+                "start",
+                "-a",
+                "android.intent.action.VIEW",
+                "-d",
+                &link,
+                "-p",
+                &target.package,
+            ],
+            Duration::from_secs(15),
+        )
+        .context("Could not execute Android Activity Manager (am)")?
+    };
+    #[cfg(windows)]
     let output = command::run(
         "am",
         &[
@@ -198,6 +246,27 @@ pub fn launch_target(target: &TargetConfig) -> Result<()> {
         );
     }
     Ok(())
+}
+
+fn has_numeric_pid(output: &str) -> bool {
+    output
+        .split_whitespace()
+        .any(|candidate| candidate.parse::<u32>().is_ok_and(|pid| pid > 0))
+}
+
+#[cfg(not(windows))]
+fn shell_quote(value: &str) -> String {
+    let mut quoted = String::with_capacity(value.len() + 2);
+    quoted.push('\'');
+    for ch in value.chars() {
+        if ch == '\'' {
+            quoted.push_str("'\\''");
+        } else {
+            quoted.push(ch);
+        }
+    }
+    quoted.push('\'');
+    quoted
 }
 
 pub(crate) fn target_link(target: &TargetConfig) -> Result<String> {
@@ -426,16 +495,34 @@ fn running_as_root() -> bool {
 
 #[cfg(not(windows))]
 pub fn can_use_root_shell() -> bool {
-    use std::sync::OnceLock;
-    static ROOT_SHELL_AVAILABLE: OnceLock<bool> = OnceLock::new();
-    *ROOT_SHELL_AVAILABLE.get_or_init(|| {
-        if running_as_root() {
-            return true;
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Mutex,
+    };
+    use std::time::Instant;
+
+    static ROOT_GRANTED: AtomicBool = AtomicBool::new(false);
+    static LAST_NEGATIVE_PROBE: Mutex<Option<Instant>> = Mutex::new(None);
+    const NEGATIVE_CACHE_TTL: Duration = Duration::from_secs(15);
+
+    if ROOT_GRANTED.load(Ordering::Relaxed) || running_as_root() {
+        ROOT_GRANTED.store(true, Ordering::Relaxed);
+        return true;
+    }
+    if let Ok(guard) = LAST_NEGATIVE_PROBE.lock() {
+        if guard.is_some_and(|ts| ts.elapsed() < NEGATIVE_CACHE_TTL) {
+            return false;
         }
-        run_privileged("id -u", Duration::from_secs(3))
-            .map(|output| output.success() && output.stdout.trim() == "0")
-            .unwrap_or(false)
-    })
+    }
+    let granted = run_privileged("id -u", Duration::from_secs(12))
+        .map(|output| output.success() && output.stdout.trim() == "0")
+        .unwrap_or(false);
+    if granted {
+        ROOT_GRANTED.store(true, Ordering::Relaxed);
+    } else if let Ok(mut guard) = LAST_NEGATIVE_PROBE.lock() {
+        *guard = Some(Instant::now());
+    }
+    granted
 }
 
 #[cfg(not(windows))]
@@ -461,41 +548,86 @@ pub fn local_force_stop(package: &str) -> Result<bool> {
 }
 
 #[cfg(not(windows))]
+fn local_foreground_package() -> Option<String> {
+    if let Ok(activity) = run_privileged(
+        "dumpsys activity activities | grep -E 'topDisplayFocusedRootTask|topResumedActivity|mResumedActivity|resumedActivity'",
+        Duration::from_secs(5),
+    ) {
+        if activity.success() {
+            if let Some(pkg) = crate::adb::parse_foreground_package(&activity.stdout) {
+                return Some(pkg);
+            }
+        }
+    }
+    if let Ok(window) = run_privileged("dumpsys window", Duration::from_secs(5)) {
+        if window.success() {
+            return crate::adb::parse_foreground_package(&window.stdout);
+        }
+    }
+    None
+}
+
+#[cfg(not(windows))]
 pub fn probe_local_login_state(package: &str) -> Result<crate::login_state::LoginState> {
     if !valid_package(package) || !crate::ocr::is_available() {
         return Ok(crate::login_state::LoginState::Unknown);
     }
+
+    // Locate the logical display currently hosting Roblox; never capture an unrelated foreground app.
+    let logical_display = run_privileged(
+        "dumpsys activity activities | grep -E 'Display #|topResumedActivity|mResumedActivity|resumedActivity'",
+        Duration::from_secs(5),
+    )
+    .ok()
+    .filter(|o| o.success() && !o.stdout.trim().is_empty())
+    .and_then(|o| crate::adb::parse_resumed_display_id(&o.stdout, package))
+    .or_else(|| {
+        let windows = run_privileged("dumpsys window displays", Duration::from_secs(5)).ok()?;
+        if !windows.success() {
+            return None;
+        }
+        crate::adb::parse_focused_display_id(&windows.stdout, package)
+    });
+
+    let physical_display = if let Some(logical) = logical_display {
+        let mapped = (|| -> Option<String> {
+            let viewport_lines = run_privileged(
+                "dumpsys display | grep DisplayViewport",
+                Duration::from_secs(5),
+            )
+            .ok();
+            if let Some(vp) =
+                viewport_lines.filter(|o| o.success() && o.stdout.contains("DisplayViewport{"))
+            {
+                if let Some(phys) = crate::adb::parse_physical_display_id(&vp.stdout, logical) {
+                    return Some(phys);
+                }
+            }
+            let displays = run_privileged("dumpsys display", Duration::from_secs(5)).ok()?;
+            if !displays.success() {
+                return None;
+            }
+            crate::adb::parse_physical_display_id(&displays.stdout, logical)
+        })();
+        if mapped.is_none() && logical != 0 {
+            // Do not blindly screenshot Display 0 when Roblox is on a secondary display.
+            return Ok(crate::login_state::LoginState::Unknown);
+        }
+        mapped
+    } else {
+        // Confirm Roblox is actually foreground on Display 0 before screenshotting.
+        if local_foreground_package().as_deref() != Some(package) {
+            return Ok(crate::login_state::LoginState::Unknown);
+        }
+        None
+    };
+
     let sequence = LOCAL_SCREENSHOT_SEQUENCE.fetch_add(1, Ordering::Relaxed);
     let tmp_path = std::env::temp_dir().join(format!(
         "hoho-rejoiner-screen-{}-{sequence}.raw",
         std::process::id()
     ));
     let _ = std::fs::remove_file(&tmp_path);
-
-    let physical_display = (|| -> Option<String> {
-        let viewport_lines = run_privileged(
-            "dumpsys display | grep DisplayViewport",
-            Duration::from_secs(5),
-        )
-        .ok();
-        let windows = run_privileged("dumpsys window displays", Duration::from_secs(5)).ok()?;
-        if !windows.success() {
-            return None;
-        }
-        let logical = crate::adb::parse_focused_display_id(&windows.stdout, package)?;
-        if let Some(vp) =
-            viewport_lines.filter(|o| o.success() && o.stdout.contains("DisplayViewport{"))
-        {
-            if let Some(phys) = crate::adb::parse_physical_display_id(&vp.stdout, logical) {
-                return Some(phys);
-            }
-        }
-        let displays = run_privileged("dumpsys display", Duration::from_secs(5)).ok()?;
-        if !displays.success() {
-            return None;
-        }
-        crate::adb::parse_physical_display_id(&displays.stdout, logical)
-    })();
 
     let cap_cmd = match physical_display {
         Some(ref phys) => format!("unset LD_LIBRARY_PATH LD_PRELOAD; screencap -d {phys}"),

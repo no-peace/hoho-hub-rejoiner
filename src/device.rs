@@ -19,7 +19,6 @@ pub trait DeviceBackend: Send + Sync {
 
     /// True when the backend successfully issued a package-scoped force-stop; false means unsupported or skipped.
     /// Reserved as an optional capability; normal recovery does not require it.
-    #[allow(dead_code)]
     fn force_stop(&self, _package: &str) -> Result<bool> {
         Ok(false)
     }

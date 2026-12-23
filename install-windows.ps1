@@ -1,9 +1,9 @@
 $ErrorActionPreference = "Stop"
+$ProgressPreference = "SilentlyContinue"
 
 $Repository = "no-peace/hoho-hub-rejoiner"
 $InstallDirectory = Join-Path $env:LOCALAPPDATA "Programs\HohoRejoiner"
 $Executable = Join-Path $InstallDirectory "rejoiner.exe"
-$AssetName = "rejoiner-windows-x86_64.exe"
 $ManifestUrl = "https://raw.githubusercontent.com/$Repository/main/updates/stable.json"
 $ApiBase = "https://api.github.com/repos/$Repository"
 $Stage = Join-Path $env:TEMP ("hoho-rejoiner-" + [guid]::NewGuid().ToString("N"))
@@ -32,7 +32,7 @@ try {
     New-Item -ItemType Directory -Force -Path $Stage | Out-Null
     Write-Host "Checking Hoho Rejoiner stable release..." -ForegroundColor Cyan
     $cacheBust = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
-    $manifest = Invoke-RestMethod -Uri "$ManifestUrl?t=$cacheBust" -Headers @{ "User-Agent" = "Hoho-Rejoiner-Installer"; "Cache-Control" = "no-cache" }
+    $manifest = Invoke-RestMethod -UseBasicParsing -TimeoutSec 30 -Uri "$ManifestUrl?t=$cacheBust" -Headers @{ "User-Agent" = "Hoho-Rejoiner-Installer"; "Cache-Control" = "no-cache" }
     if ($manifest.schema_version -ne 1 -or $manifest.channel -ne "stable") {
         Stop-Install "The stable release manifest is invalid."
     }
@@ -47,7 +47,7 @@ try {
     }
 
     try {
-        $release = Invoke-RestMethod -Uri "$ApiBase/releases/tags/$($manifest.tag)" -Headers @{ "User-Agent" = "Hoho-Rejoiner-Installer"; "Accept" = "application/vnd.github+json" }
+        $release = Invoke-RestMethod -UseBasicParsing -TimeoutSec 30 -Uri "$ApiBase/releases/tags/$($manifest.tag)" -Headers @{ "User-Agent" = "Hoho-Rejoiner-Installer"; "Accept" = "application/vnd.github+json" }
     }
     catch {
         $statusCode = $null
@@ -86,8 +86,8 @@ try {
 
     $binaryPath = Join-Path $Stage $AssetName
     $sumsPath = Join-Path $Stage "SHA256SUMS.txt"
-    Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $binaryPath
-    Invoke-WebRequest -Uri $sums.browser_download_url -OutFile $sumsPath
+    Invoke-WebRequest -UseBasicParsing -TimeoutSec 180 -Uri $asset.browser_download_url -OutFile $binaryPath
+    Invoke-WebRequest -UseBasicParsing -TimeoutSec 30 -Uri $sums.browser_download_url -OutFile $sumsPath
 
     $sumLine = Get-Content $sumsPath | Where-Object { $_ -match ('\s+\*?' + [regex]::Escape($AssetName) + '$') } | Select-Object -First 1
     if (-not $sumLine -or $sumLine -notmatch '^([a-fA-F0-9]{64})\s+') {

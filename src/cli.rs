@@ -94,7 +94,7 @@ pub(super) enum LoginCommands {
 pub(super) enum TargetCommands {
     /// List saved game profiles without displaying private values.
     List,
-    /// Add a game profile through guided prompts with hidden private values.
+    /// Add a game profile through guided prompts.
     Add,
     /// Remove a saved profile by its name or unambiguous package identifier.
     Remove { name: String },

@@ -93,8 +93,9 @@ class StatusOverlayManager(
                 ).apply {
                     gravity = Gravity.TOP or Gravity.START
                     val metrics = service.resources.displayMetrics
-                    val maxX = (metrics.widthPixels - dp(48)).coerceAtLeast(0)
-                    val maxY = (metrics.heightPixels - dp(48)).coerceAtLeast(0)
+                    val minVisibleW = if (isMinimized) dp(64) else dp(236)
+                    val maxX = (metrics.widthPixels - minVisibleW).coerceAtLeast(0)
+                    val maxY = (metrics.heightPixels - dp(64)).coerceAtLeast(0)
                     x = savedX.coerceIn(0, maxX)
                     y = savedY.coerceIn(0, maxY)
                 }
@@ -153,8 +154,10 @@ class StatusOverlayManager(
             val params = layoutParams ?: return@runOnMain
             if (!isShowing) return@runOnMain
             val metrics = service.resources.displayMetrics
-            val maxX = (metrics.widthPixels - dp(48)).coerceAtLeast(0)
-            val maxY = (metrics.heightPixels - dp(48)).coerceAtLeast(0)
+            val visibleW = view.width.takeIf { it > 0 } ?: if (isMinimized) dp(64) else dp(236)
+            val visibleH = view.height.takeIf { it > 0 } ?: dp(64)
+            val maxX = (metrics.widthPixels - visibleW).coerceAtLeast(0)
+            val maxY = (metrics.heightPixels - visibleH).coerceAtLeast(0)
             val clampedX = params.x.coerceIn(0, maxX)
             val clampedY = params.y.coerceIn(0, maxY)
             if (clampedX != params.x || clampedY != params.y) {
@@ -384,11 +387,13 @@ class StatusOverlayManager(
                     }
                     if (dragged) {
                         val metrics = service.resources.displayMetrics
-                        val maxX = (metrics.widthPixels - dp(48)).coerceAtLeast(0)
-                        val maxY = (metrics.heightPixels - dp(48)).coerceAtLeast(0)
-                        params.x = (startX + dx).coerceIn(0, maxX)
-                        params.y = (startY + dy).coerceAtLeast(0).coerceAtMost(maxY)
                         val view = rootView
+                        val visibleW = view?.width?.takeIf { it > 0 } ?: if (isMinimized) dp(64) else dp(236)
+                        val visibleH = view?.height?.takeIf { it > 0 } ?: dp(64)
+                        val maxX = (metrics.widthPixels - visibleW).coerceAtLeast(0)
+                        val maxY = (metrics.heightPixels - visibleH).coerceAtLeast(0)
+                        params.x = (startX + dx).coerceIn(0, maxX)
+                        params.y = (startY + dy).coerceIn(0, maxY)
                         if (view != null && isShowing) {
                             try {
                                 wm?.updateViewLayout(view, params)

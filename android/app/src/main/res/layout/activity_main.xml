@@ -38,8 +38,7 @@
             android:layout_height="wrap_content"
             android:text="Accessibility: checking"
             android:padding="12dp"
-            android:background="?attr/colorSurface"
-            android:paddingBottom="8dp" />
+            android:background="?attr/colorSurface" />
 
         <TextView
             android:id="@+id/rootStatusText"

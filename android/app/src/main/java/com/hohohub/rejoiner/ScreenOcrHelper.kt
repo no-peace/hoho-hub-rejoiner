@@ -123,7 +123,7 @@ object ScreenOcrHelper {
             }
 
             if (capturedBitmap == null && allowRootFallback) {
-                capturedBitmap = captureViaRoot(service.applicationContext, cropRect)
+                capturedBitmap = captureViaRoot(service.applicationContext, cropRect, displayId)
             }
 
             val bitmap = capturedBitmap ?: return@withContext null
@@ -258,11 +258,15 @@ object ScreenOcrHelper {
         }
     }
 
-    private suspend fun captureViaRoot(context: Context, cropBounds: Rect?): Bitmap? =
+    private suspend fun captureViaRoot(
+        context: Context,
+        cropBounds: Rect?,
+        displayId: Int,
+    ): Bitmap? =
         withContext(Dispatchers.IO) {
             val file = File(context.cacheDir, "hoho-ocr-cap.png")
             try {
-                if (!RootHelper.captureScreenToCache(context, file)) return@withContext null
+                if (!RootHelper.captureScreenToCache(context, file, displayId)) return@withContext null
 
                 val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 BitmapFactory.decodeFile(file.absolutePath, bounds)

@@ -22,16 +22,24 @@ fn find_cli() -> Result<PathBuf> {
     }
 
     let mut candidates = Vec::new();
-    for variable in ["ProgramFiles", "ProgramFiles(x86)"] {
+    for variable in ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"] {
         if let Some(root) = std::env::var_os(variable) {
             let root = PathBuf::from(root);
             candidates.push(root.join("Netease/MuMuPlayer/nx_main/mumu-cli.exe"));
             candidates.push(root.join("Netease/MuMu Player 12/nx_main/mumu-cli.exe"));
         }
     }
-    candidates.push(PathBuf::from(
-        r"C:\Program Files\Netease\MuMuPlayer\nx_main\mumu-cli.exe",
-    ));
+    for drive in ["C", "D", "E"] {
+        candidates.push(PathBuf::from(format!(
+            r"{drive}:\Program Files\Netease\MuMuPlayer\nx_main\mumu-cli.exe"
+        )));
+        candidates.push(PathBuf::from(format!(
+            r"{drive}:\Program Files\Netease\MuMu Player 12\nx_main\mumu-cli.exe"
+        )));
+        candidates.push(PathBuf::from(format!(
+            r"{drive}:\MuMuPlayer\nx_main\mumu-cli.exe"
+        )));
+    }
 
     candidates
         .into_iter()
@@ -42,7 +50,7 @@ fn find_cli() -> Result<PathBuf> {
 }
 
 #[cfg(windows)]
-fn run_cli_with_timeout(args: &[&str], timeout: Duration) -> Result<()> {
+fn run_cli_with_timeout(args: &[&str], timeout: Duration, quiet: bool) -> Result<()> {
     let cli = find_cli()?;
     let output = command::run(&cli.to_string_lossy(), args, timeout)
         .with_context(|| format!("Could not execute MuMu CLI at {}", cli.display()))?;
@@ -63,16 +71,18 @@ fn run_cli_with_timeout(args: &[&str], timeout: Duration) -> Result<()> {
         bail!("{detail}");
     }
 
-    if !output.stdout.trim().is_empty() {
-        print!("{}", output.stdout);
-        if !output.stdout.ends_with('\n') {
-            println!();
+    if !quiet {
+        if !output.stdout.trim().is_empty() {
+            print!("{}", output.stdout);
+            if !output.stdout.ends_with('\n') {
+                println!();
+            }
         }
-    }
-    if !output.stderr.trim().is_empty() {
-        eprint!("{}", output.stderr);
-        if !output.stderr.ends_with('\n') {
-            eprintln!();
+        if !output.stderr.trim().is_empty() {
+            eprint!("{}", output.stderr);
+            if !output.stderr.ends_with('\n') {
+                eprintln!();
+            }
         }
     }
     Ok(())
@@ -199,10 +209,18 @@ fn instances_with_timeout(timeout: Duration) -> Result<Vec<MumuInstance>> {
 }
 
 #[cfg(windows)]
+enum MumuConnectionState {
+    Disconnected,
+    Connecting(std::sync::mpsc::Receiver<Result<crate::adb::AdbBackend, String>>),
+    Connected(crate::adb::AdbBackend),
+}
+
+#[cfg(windows)]
 pub struct MumuBackend {
     vm_index: u32,
     auto_start: bool,
-    backend: std::sync::Mutex<Option<(String, crate::adb::AdbBackend)>>,
+    non_blocking_connect: bool,
+    state: std::sync::Mutex<MumuConnectionState>,
 }
 
 #[cfg(windows)]
@@ -211,46 +229,133 @@ impl MumuBackend {
         Self {
             vm_index,
             auto_start,
-            backend: std::sync::Mutex::new(None),
+            non_blocking_connect: false,
+            state: std::sync::Mutex::new(MumuConnectionState::Disconnected),
         }
     }
 
-    fn connect_backend(&self, timeout: Duration) -> Result<(String, crate::adb::AdbBackend)> {
-        let endpoint = ensure_instance_ready(self.vm_index, self.auto_start, timeout)?;
-        let backend = crate::adb::AdbBackend::new(endpoint.clone())?;
-        Ok((endpoint, backend))
+    pub fn new_for_monitor(vm_index: u32, auto_start: bool) -> Self {
+        Self {
+            vm_index,
+            auto_start,
+            non_blocking_connect: true,
+            state: std::sync::Mutex::new(MumuConnectionState::Disconnected),
+        }
+    }
+
+    fn connect_backend_sync(
+        vm_index: u32,
+        auto_start: bool,
+        timeout: Duration,
+    ) -> Result<crate::adb::AdbBackend> {
+        let endpoint = ensure_instance_ready(vm_index, auto_start, timeout)?;
+        crate::adb::AdbBackend::new(endpoint)
+    }
+
+    fn spawn_connect_worker(
+        vm_index: u32,
+        auto_start: bool,
+        timeout: Duration,
+    ) -> std::sync::mpsc::Receiver<Result<crate::adb::AdbBackend, String>> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let _ = std::thread::Builder::new()
+            .name(format!("mumu-connect-vm-{vm_index}"))
+            .spawn(move || {
+                let outcome = Self::connect_backend_sync(vm_index, auto_start, timeout)
+                    .map_err(|error| format!("{error:#}"));
+                let _ = tx.send(outcome);
+            });
+        rx
+    }
+
+    fn acquire_adb(&self, timeout: Duration) -> Result<crate::adb::AdbBackend> {
+        let mut guard = self
+            .state
+            .lock()
+            .map_err(|_| anyhow::anyhow!("MuMu device backend lock was poisoned"))?;
+
+        if let MumuConnectionState::Connecting(receiver) = &*guard {
+            match receiver.try_recv() {
+                Ok(Ok(backend)) => {
+                    *guard = MumuConnectionState::Connected(backend.clone());
+                    return Ok(backend);
+                }
+                Ok(Err(message)) => {
+                    *guard = MumuConnectionState::Disconnected;
+                    bail!("{message}");
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    bail!(
+                        "MuMu VM {} is starting/connecting in the background...",
+                        self.vm_index
+                    );
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    *guard = MumuConnectionState::Disconnected;
+                }
+            }
+        }
+
+        if let MumuConnectionState::Connected(backend) = &*guard {
+            return Ok(backend.clone());
+        }
+
+        if self.non_blocking_connect {
+            let rx = Self::spawn_connect_worker(self.vm_index, self.auto_start, timeout);
+            *guard = MumuConnectionState::Connecting(rx);
+            bail!(
+                "MuMu VM {} is starting/connecting in the background...",
+                self.vm_index
+            );
+        }
+
+        let backend = Self::connect_backend_sync(self.vm_index, self.auto_start, timeout)?;
+        *guard = MumuConnectionState::Connected(backend.clone());
+        Ok(backend)
     }
 
     fn with_backend<T>(
         &self,
         operation: impl Fn(&crate::adb::AdbBackend) -> Result<T>,
     ) -> Result<T> {
-        let mut guard = self
-            .backend
-            .lock()
-            .map_err(|_| anyhow::anyhow!("MuMu device backend lock was poisoned"))?;
-        if guard.is_none() {
-            *guard = Some(self.connect_backend(STARTUP_TIMEOUT)?);
-        }
-
-        let first = {
-            let (_, backend) = guard.as_ref().context("MuMu backend was not initialized")?;
-            operation(backend)
-        };
+        let backend = self.acquire_adb(STARTUP_TIMEOUT)?;
+        let first = operation(&backend);
         if first.is_ok() {
             return first;
         }
 
         // Read-only probes and force-stop are safe to retry after refreshing
-        // the ADB transport. Launch requests use with_backend_once instead:
-        // an ADB timeout can happen after Android accepted the launch intent.
-        *guard = Some(self.connect_backend(Duration::from_secs(45)).context(
-            "MuMu ADB operation failed and the device could not be reconnected within 45 seconds",
-        )?);
-        let (_, backend) = guard
-            .as_ref()
-            .context("MuMu backend could not be initialized after reconnect")?;
-        operation(backend).context("MuMu ADB operation failed after reconnect")
+        // the ADB transport. In monitor mode, kick off a non-blocking reconnect
+        // so other MuMu VMs and Ctrl+C are never stalled for 45+ seconds.
+        if self.non_blocking_connect {
+            if let Ok(mut guard) = self.state.lock() {
+                let rx = Self::spawn_connect_worker(
+                    self.vm_index,
+                    self.auto_start,
+                    Duration::from_secs(45),
+                );
+                *guard = MumuConnectionState::Connecting(rx);
+            }
+            return first.context("MuMu ADB operation failed; reconnecting in the background");
+        }
+
+        let reconnected = {
+            let mut guard = self
+                .state
+                .lock()
+                .map_err(|_| anyhow::anyhow!("MuMu device backend lock was poisoned"))?;
+            let fresh = Self::connect_backend_sync(
+                self.vm_index,
+                self.auto_start,
+                Duration::from_secs(45),
+            )
+            .context(
+                "MuMu ADB operation failed and the device could not be reconnected within 45 seconds",
+            )?;
+            *guard = MumuConnectionState::Connected(fresh.clone());
+            fresh
+        };
+        operation(&reconnected).context("MuMu ADB operation failed after reconnect")
     }
 
     /// Run a potentially non-idempotent operation once. If it fails, discard
@@ -260,20 +365,12 @@ impl MumuBackend {
         &self,
         operation: impl FnOnce(&crate::adb::AdbBackend) -> Result<T>,
     ) -> Result<T> {
-        let mut guard = self
-            .backend
-            .lock()
-            .map_err(|_| anyhow::anyhow!("MuMu device backend lock was poisoned"))?;
-        if guard.is_none() {
-            *guard = Some(self.connect_backend(STARTUP_TIMEOUT)?);
-        }
-
-        let result = {
-            let (_, backend) = guard.as_ref().context("MuMu backend was not initialized")?;
-            operation(backend)
-        };
+        let backend = self.acquire_adb(STARTUP_TIMEOUT)?;
+        let result = operation(&backend);
         if result.is_err() {
-            *guard = None;
+            if let Ok(mut guard) = self.state.lock() {
+                *guard = MumuConnectionState::Disconnected;
+            }
         }
         result.context(
             "MuMu launch request failed. Its outcome may be uncertain; it was not automatically repeated. The next device operation will reconnect.",
@@ -305,27 +402,10 @@ impl crate::device::DeviceBackend for MumuBackend {
 
     fn login_state(&self, package: &str) -> Result<crate::login_state::LoginState> {
         // Clone the lightweight ADB transport and release the MuMu mutex before
-        // screenshot capture/OCR, which can take several seconds.
-        let backend = {
-            let mut guard = self
-                .backend
-                .lock()
-                .map_err(|_| anyhow::anyhow!("MuMu device backend lock was poisoned"))?;
-            if guard.is_none() {
-                *guard = Some(self.connect_backend(STARTUP_TIMEOUT)?);
-            }
-            guard
-                .as_ref()
-                .map(|(_, backend)| backend.clone())
-                .context("MuMu backend was not initialized")?
-        };
-        let result = backend.login_state(package);
-        if result.is_err() {
-            if let Ok(mut guard) = self.backend.lock() {
-                *guard = None;
-            }
-        }
-        result
+        // screenshot capture/OCR. Do not discard the cached ADB transport on
+        // OCR/UIAutomator errors because those are not transport drops.
+        let backend = self.acquire_adb(STARTUP_TIMEOUT)?;
+        backend.login_state(package)
     }
 
     fn launch(&self, target: &crate::config::TargetConfig) -> Result<()> {
@@ -539,12 +619,25 @@ pub fn start(vm_index: u32) -> Result<()> {
 /// Android have stopped. This never affects other MuMu instances.
 #[cfg(windows)]
 pub fn stop(vm_index: u32) -> Result<()> {
+    stop_inner(vm_index, false)
+}
+
+/// Quiet variant used inside the live monitor dashboard so ANSI output is not torn.
+#[cfg(windows)]
+pub fn stop_quiet(vm_index: u32) -> Result<()> {
+    stop_inner(vm_index, true)
+}
+
+#[cfg(windows)]
+fn stop_inner(vm_index: u32, quiet: bool) -> Result<()> {
     let initial = instances()?
         .into_iter()
         .find(|instance| instance.vm_index == vm_index)
         .with_context(|| format!("MuMu VM {vm_index} does not exist"))?;
     if !initial.player_started && !initial.android_started {
-        println!("MuMu VM {vm_index} is already stopped.");
+        if !quiet {
+            println!("MuMu VM {vm_index} is already stopped.");
+        }
         return Ok(());
     }
 
@@ -552,6 +645,7 @@ pub fn stop(vm_index: u32) -> Result<()> {
     run_cli_with_timeout(
         &["control", "--vmindex", &index, "shutdown"],
         Duration::from_secs(30),
+        quiet,
     )
     .with_context(|| format!("MuMu did not accept the shutdown request for VM {vm_index}"))?;
 
@@ -597,7 +691,9 @@ pub fn stop(vm_index: u32) -> Result<()> {
             }
         );
         if !current.player_started && !current.android_started {
-            println!("MuMu VM {vm_index} has stopped.");
+            if !quiet {
+                println!("MuMu VM {vm_index} has stopped.");
+            }
             return Ok(());
         }
         let remaining = remaining_timeout(deadline).with_context(|| {

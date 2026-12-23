@@ -1,6 +1,6 @@
 [package]
 name = "hoho-rejoiner"
-version = "0.1.4"
+version = "0.1.5"
 edition = "2021"
 rust-version = "1.88"
 description = "A configurable Roblox experience recovery tool for Android and ADB-connected devices"

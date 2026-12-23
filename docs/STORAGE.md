@@ -21,7 +21,7 @@ Unix directories are created with `0700` owner-only permissions.
 | :--- | :--- | :--- |
 | Executable | `%LOCALAPPDATA%\Programs\HohoRejoiner\rejoiner.exe` | Installed CLI binary (added to user `PATH`) |
 | Configuration | `%APPDATA%\hoho-rejoiner\config.json` | Profiles, MuMu/ADB assignments, speed settings, optional webhook |
-| Application data | `%LOCALAPPDATA%\HohoRejoiner\` | Persistent application data |
+| Application data | `%LOCALAPPDATA%\HohoRejoiner\hoho-rejoiner\` | Persistent application data |
 | Logs | `%LOCALAPPDATA%\HohoRejoiner\State\hoho-rejoiner\logs\` | Operational logs |
 | Diagnostic reports | `%LOCALAPPDATA%\HohoRejoiner\State\hoho-rejoiner\reports\` | Redacted `rejoiner doctor` JSON reports |
 | Runtime / control | `%TEMP%\hoho-rejoiner\` | Monitor lock, stop token, and transient OCR files (deleted immediately) |

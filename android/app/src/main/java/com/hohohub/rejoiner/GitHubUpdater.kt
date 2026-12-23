@@ -152,8 +152,6 @@ object GitHubUpdater {
             return@withContext UpdateOutcome.Disabled(currentVersion, rulesUpdatedTo)
         }
 
-        ConfigStore.recordUpdateCheckMs(appCtx)
-
         val tag = manifest.optString("tag", "").trim()
         val targetVersion = manifest.optString("apk_version", "")
             .trim()
@@ -167,6 +165,7 @@ object GitHubUpdater {
             )
         }
         if (cmp <= 0) {
+            ConfigStore.recordUpdateCheckMs(appCtx)
             cleanupStaleUpdateApks(appCtx)
             return@withContext UpdateOutcome.UpToDate(currentVersion, rulesUpdatedTo)
         }
@@ -275,27 +274,32 @@ object GitHubUpdater {
                 isActiveTransfer = true,
             )
         )
-        val downloaded = httpDownloadToFile(
-            urlStr = packageUrl,
-            dest = stagedFile,
-            appVersion = currentVersion,
-            knownTotalBytes = packageExpectedBytes,
-            onBytesProgress = { written, total ->
-                val pct = if (total > 0L) {
-                    ((written * 100L) / total).toInt().coerceIn(0, 100)
-                } else {
-                    null
-                }
-                onProgress(
-                    UpdateProgress(
-                        message = formatDownloadProgress(targetVersion, written, total),
-                        indeterminate = pct == null,
-                        percent = pct,
-                        isActiveTransfer = true,
+        val downloaded = try {
+            httpDownloadToFile(
+                urlStr = packageUrl,
+                dest = stagedFile,
+                appVersion = currentVersion,
+                knownTotalBytes = packageExpectedBytes,
+                onBytesProgress = { written, total ->
+                    val pct = if (total > 0L) {
+                        ((written * 100L) / total).toInt().coerceIn(0, 100)
+                    } else {
+                        null
+                    }
+                    onProgress(
+                        UpdateProgress(
+                            message = formatDownloadProgress(targetVersion, written, total),
+                            indeterminate = pct == null,
+                            percent = pct,
+                            isActiveTransfer = true,
+                        )
                     )
-                )
-            }
-        )
+                }
+            )
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            stagedFile.delete()
+            throw e
+        }
         if (!downloaded) {
             stagedFile.delete()
             return@withContext UpdateOutcome.Failed(
@@ -319,6 +323,7 @@ object GitHubUpdater {
                 rulesUpdatedTo
             )
         }
+        ConfigStore.recordUpdateCheckMs(appCtx)
 
         if (allowRootSilentInstall && RootHelper.checkRoot(forceRefresh = false)) {
             onProgress(
@@ -454,10 +459,11 @@ object GitHubUpdater {
             if (remoteVersion <= local.rulesVersion) return null
 
             val badList = readCleanStringList(json.optJSONArray("bad_text"), maxItems = 100)
-            val clickList = readCleanStringList(json.optJSONArray("click_labels"), maxItems = 50)
+                .filter { it != "disconnected" }
             if (badList.isEmpty()) return null
 
-            ConfigStore.saveRules(context, DetectionRules(remoteVersion, badList, clickList))
+            ConfigStore.saveRules(context, DetectionRules(remoteVersion, badList))
+            EventLogStore.updateDynamicUnsafeTokens(badList)
             Log.i(TAG, "Updated live detection rules to v$remoteVersion (no APK install needed)")
             remoteVersion
         } catch (e: kotlinx.coroutines.CancellationException) {

@@ -1,9 +1,11 @@
 package com.hohohub.rejoiner
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -21,24 +23,48 @@ import android.view.inputmethod.EditorInfo
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import com.hohohub.rejoiner.databinding.ActivityMainBinding
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
 
 class MainActivity : AppCompatActivity() {
 
+    companion object {
+        // Application-scoped update coroutine prevents screen rotation from cancelling
+        // an in-progress APK download and serializes auto-check vs pending-install.
+        private val updateScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        @Volatile private var activeUpdateJob: Job? = null
+    }
+
     private lateinit var binding: ActivityMainBinding
     private var rootCheckJob: Job? = null
-    private var updateJob: Job? = null
     private var gameSearchJob: Job? = null
     private var placeVerifyJob: Job? = null
     private var suppressPlaceVerifyWatcher = false
     private var pendingUpdateFile: File? = null
     private var pendingUpdateVersion: String? = null
+    private var notificationPermissionRequested = false
+
+    private val notificationPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (!granted) {
+                Toast.makeText(
+                    this,
+                    "Notifications disabled — monitoring still works, but the Stop notification will be hidden.",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+            refreshStatus()
+        }
     private val eventLogListener: () -> Unit = {
         runOnUiThread {
             if (!isFinishing && !isDestroyed) {
@@ -56,7 +82,8 @@ class MainActivity : AppCompatActivity() {
         setupRobloxGameSearchAndVerify()
         refreshStatus()
         refreshUpdateSummary()
-        lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+        requestNotificationPermissionIfNeeded()
+        lifecycleScope.launch(Dispatchers.IO) {
             GitHubUpdater.cleanupStaleUpdateApks(this@MainActivity)
         }
 
@@ -220,6 +247,12 @@ class MainActivity : AppCompatActivity() {
                 ConfigStore.validate(cfg)
             } catch (e: IllegalArgumentException) {
                 val msg = e.message ?: "Enter a valid Place ID or Roblox link first."
+                appendLog("Test launch blocked: $msg")
+                Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                return@setOnClickListener
+            }
+            if (!isPackageInstalled(cfg.packageName)) {
+                val msg = "Roblox (${cfg.packageName}) is not installed on this device."
                 appendLog("Test launch blocked: $msg")
                 Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
                 return@setOnClickListener
@@ -399,7 +432,7 @@ class MainActivity : AppCompatActivity() {
                     binding.placeVerifyStatus.visibility = View.GONE
                     return
                 }
-                if (Regex("^[0-9]{4,20}$").matches(raw)) {
+                if (Regex("^(?!0+$)[0-9]{1,20}$").matches(raw)) {
                     triggerPlaceVerification(raw, debounceMs = 700L)
                 } else {
                     placeVerifyJob?.cancel()
@@ -574,6 +607,12 @@ class MainActivity : AppCompatActivity() {
         val serviceConnected = RejoinAccessibilityService.instance != null
         val batteryUnrestricted = isBatteryUnrestricted()
         val overlayAllowed = isOverlayAllowed()
+        val notificationsAllowed = isNotificationsAllowed()
+        val monitoringLabel = when {
+            !cfg.enabled -> "Paused"
+            !a11yEnabled || !serviceConnected -> "Enabled (waiting for Accessibility)"
+            else -> "Enabled"
+        }
         val nextStep = when {
             !robloxInstalled ->
                 "Install Roblox (${cfg.packageName}) or update the Android package name below."
@@ -587,6 +626,8 @@ class MainActivity : AppCompatActivity() {
                 "Recommended: Tap 'Step 2 · Allow Unrestricted Battery' so Android does not stop monitoring."
             !overlayAllowed ->
                 "Recommended: Tap 'Step 3 · Allow Display Over Other Apps' for the status HUD & reliable Android 10-15 background relaunches."
+            !notificationsAllowed ->
+                "Recommended: Allow Notifications in Android Settings so the active Stop notification can appear."
             !cfg.enabled ->
                 "Tap 'Start monitoring' above to open Roblox and start watching."
             else ->
@@ -594,7 +635,7 @@ class MainActivity : AppCompatActivity() {
         }
         binding.statusText.text = buildString {
             append("Monitoring: ")
-            append(if (cfg.enabled) "Enabled" else "Paused")
+            append(monitoringLabel)
             append("\nRoblox app: ")
             append(if (robloxInstalled) "Installed (${cfg.packageName})" else "Not found (${cfg.packageName})")
             append("\nTarget saved: ")
@@ -607,6 +648,8 @@ class MainActivity : AppCompatActivity() {
             append(if (batteryUnrestricted) "Unrestricted" else "Optimized (recommended to allow unrestricted)")
             append("\nDisplay over other apps: ")
             append(if (overlayAllowed) "Allowed" else "Not granted (recommended for HUD & relaunch)")
+            append("\nNotifications: ")
+            append(if (notificationsAllowed) "Allowed" else "Disabled (recommended for Stop notification)")
             append("\nSpeed: ")
             append("OCR ${cfg.ocrIntervalSeconds}s · Crash ${cfg.absenceCheckSeconds}s · Cooldown ${cfg.rejoinCooldownSeconds}s · Checks ${cfg.confirmChecks}")
             append("\n\nNext step: ")
@@ -718,6 +761,21 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun isNotificationsAllowed(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
+        return ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.POST_NOTIFICATIONS
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        if (notificationPermissionRequested || isNotificationsAllowed()) return
+        notificationPermissionRequested = true
+        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+
     private fun isOverlayAllowed(): Boolean {
         return Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(this)
     }
@@ -796,8 +854,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun runUpdateCheck(force: Boolean) {
-        if (updateJob?.isActive == true) return
+        if (activeUpdateJob?.isActive == true) return
         val cfg = ConfigStore.load(this)
+        val appCtx = applicationContext
         if (force) {
             binding.btnCheckUpdate.isEnabled = false
             binding.btnCheckUpdate.text = "Checking GitHub…"
@@ -805,10 +864,10 @@ class MainActivity : AppCompatActivity() {
             refreshUpdateSummary("Checking GitHub for updates…")
         }
 
-        updateJob = lifecycleScope.launch {
+        activeUpdateJob = updateScope.launch {
             try {
                 val outcome = GitHubUpdater.checkAndApply(
-                    context = this@MainActivity,
+                    context = appCtx,
                     force = force,
                     allowRootSilentInstall = cfg.useRoot,
                     onProgress = { progress ->
@@ -827,11 +886,15 @@ class MainActivity : AppCompatActivity() {
                         }
                     }
                 )
-                handleUpdateOutcome(outcome, interactive = force)
+                if (!isFinishing && !isDestroyed) {
+                    handleUpdateOutcome(outcome, interactive = force)
+                }
             } finally {
-                hideUpdateProgress()
-                binding.btnCheckUpdate.isEnabled = true
-                binding.btnCheckUpdate.text = "Check & install update now"
+                if (!isFinishing && !isDestroyed) {
+                    hideUpdateProgress()
+                    binding.btnCheckUpdate.isEnabled = true
+                    binding.btnCheckUpdate.text = "Check & install update now"
+                }
             }
         }
     }
@@ -899,6 +962,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun resumePendingUpdateIfPermitted() {
+        if (activeUpdateJob?.isActive == true) return
         var staged = pendingUpdateFile
         var version = pendingUpdateVersion
         if (staged == null || version == null) {
@@ -921,24 +985,31 @@ class MainActivity : AppCompatActivity() {
         ConfigStore.clearPendingUpdate(this)
         val stagedFile = staged
         val targetVersion = version
-        lifecycleScope.launch {
-            binding.btnCheckUpdate.isEnabled = false
-            binding.btnCheckUpdate.text = "Installing…"
-            showUpdateProgress(indeterminate = true)
-            refreshUpdateSummary("Installing verified update v$targetVersion…")
+        val appCtx = applicationContext
+        activeUpdateJob = updateScope.launch {
+            if (!isFinishing && !isDestroyed) {
+                binding.btnCheckUpdate.isEnabled = false
+                binding.btnCheckUpdate.text = "Installing…"
+                showUpdateProgress(indeterminate = true)
+                refreshUpdateSummary("Installing verified update v$targetVersion…")
+            }
             try {
-                val ok = GitHubUpdater.installVerifiedStagedFile(this@MainActivity, stagedFile)
+                val ok = GitHubUpdater.installVerifiedStagedFile(appCtx, stagedFile)
                 val msg = if (ok) {
                     "Verified v$targetVersion; confirm the Android update prompt to finish."
                 } else {
                     "Could not start Android installer for v$targetVersion."
                 }
-                refreshUpdateSummary(msg)
-                appendLog(msg)
+                if (!isFinishing && !isDestroyed) {
+                    refreshUpdateSummary(msg)
+                    appendLog(msg)
+                }
             } finally {
-                hideUpdateProgress()
-                binding.btnCheckUpdate.isEnabled = true
-                binding.btnCheckUpdate.text = "Check & install update now"
+                if (!isFinishing && !isDestroyed) {
+                    hideUpdateProgress()
+                    binding.btnCheckUpdate.isEnabled = true
+                    binding.btnCheckUpdate.text = "Check & install update now"
+                }
             }
         }
     }

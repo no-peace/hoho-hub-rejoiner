@@ -73,7 +73,38 @@ impl AdbBackend {
             .with_context(|| format!("Could not execute ADB for device {}", self.serial))
     }
 
+    /// Run an idempotent ADB command, automatically reconnecting TCP/Wireless Debugging
+    /// endpoints once if Android dropped the transport mid-session (e.g., brief Wi-Fi blip).
+    fn run_idempotent(&self, args: &[&str], timeout: Duration) -> Result<command::CommandOutput> {
+        let first = self.run(args, timeout)?;
+        if !first.timed_out && first.status.success() {
+            return Ok(first);
+        }
+        let combined = format!("{} {}", first.stdout, first.stderr).to_ascii_lowercase();
+        let transport_dropped = first.timed_out
+            || combined.contains("device offline")
+            || combined.contains("not found")
+            || combined.contains("error: closed")
+            || combined.contains("device unauthorized")
+            || combined.contains("protocol fault")
+            || combined.contains("cannot connect");
+        if transport_dropped
+            && validate_endpoint(&self.serial).is_ok()
+            && Self::connect_quiet(&self.serial).is_ok()
+        {
+            return self.run(args, timeout);
+        }
+        Ok(first)
+    }
+
     fn shell(&self, args: &[&str]) -> Result<command::CommandOutput> {
+        let mut command_args = Vec::with_capacity(args.len() + 1);
+        command_args.push("shell");
+        command_args.extend_from_slice(args);
+        self.run_idempotent(&command_args, ADB_TIMEOUT)
+    }
+
+    fn shell_once(&self, args: &[&str]) -> Result<command::CommandOutput> {
         let mut command_args = Vec::with_capacity(args.len() + 1);
         command_args.push("shell");
         command_args.extend_from_slice(args);
@@ -260,49 +291,59 @@ impl AdbBackend {
             bail!("Local OCR is unavailable on this device.");
         }
 
-        let physical_display = (|| -> Option<String> {
-            let logical_display = self
-                .shell(&["dumpsys activity activities | grep -E 'Display #|topResumedActivity|mResumedActivity|resumedActivity'"])
-                .ok()
-                .filter(|out| !out.timed_out && !out.stdout.trim().is_empty())
-                .and_then(|out| parse_resumed_display_id(&out.stdout, package))
-                .or_else(|| {
-                    let act = self
-                        .run(
-                            &["shell", "dumpsys", "activity", "activities"],
-                            Duration::from_secs(5),
-                        )
-                        .ok()?;
-                    if act.timed_out || !act.success() {
-                        return None;
-                    }
-                    parse_resumed_display_id(&act.stdout, package)
-                })
-                .or_else(|| {
-                    let windows = self.shell(&["dumpsys", "window", "displays"]).ok()?;
-                    if windows.timed_out || !windows.success() {
-                        return None;
-                    }
-                    parse_focused_display_id(&windows.stdout, package)
-                })?;
-
-            // Use a filtered DisplayViewport query first so multi-display Android 15
-            // dumpsys output stays small and never exceeds the stdout capture limit.
-            let viewport_lines = self
-                .shell(&["dumpsys display | grep DisplayViewport"])
-                .ok()
-                .filter(|out| !out.timed_out && out.stdout.contains("DisplayViewport{"));
-            if let Some(out) = viewport_lines {
-                if let Some(phys) = parse_physical_display_id(&out.stdout, logical_display) {
-                    return Some(phys);
+        let logical_display = self
+            .shell(&["dumpsys activity activities | grep -E 'Display #|topResumedActivity|mResumedActivity|resumedActivity'"])
+            .ok()
+            .filter(|out| !out.timed_out && !out.stdout.trim().is_empty())
+            .and_then(|out| parse_resumed_display_id(&out.stdout, package))
+            .or_else(|| {
+                let act = self
+                    .run_idempotent(
+                        &["shell", "dumpsys", "activity", "activities"],
+                        Duration::from_secs(5),
+                    )
+                    .ok()?;
+                if act.timed_out || !act.success() {
+                    return None;
                 }
+                parse_resumed_display_id(&act.stdout, package)
+            })
+            .or_else(|| {
+                let windows = self.shell(&["dumpsys", "window", "displays"]).ok()?;
+                if windows.timed_out || !windows.success() {
+                    return None;
+                }
+                parse_focused_display_id(&windows.stdout, package)
+            });
+
+        let physical_display = if let Some(logical) = logical_display {
+            let mapped = (|| -> Option<String> {
+                // Use a filtered DisplayViewport query first so multi-display Android 15
+                // dumpsys output stays small and never exceeds the stdout capture limit.
+                let viewport_lines = self
+                    .shell(&["dumpsys display | grep DisplayViewport"])
+                    .ok()
+                    .filter(|out| !out.timed_out && out.stdout.contains("DisplayViewport{"));
+                if let Some(out) = viewport_lines {
+                    if let Some(phys) = parse_physical_display_id(&out.stdout, logical) {
+                        return Some(phys);
+                    }
+                }
+                let displays = self.shell(&["dumpsys", "display"]).ok()?;
+                if displays.timed_out || !displays.success() {
+                    return None;
+                }
+                parse_physical_display_id(&displays.stdout, logical)
+            })();
+            if mapped.is_none() && logical != 0 {
+                bail!(
+                    "Roblox is on secondary display #{logical}, but its physical display ID could not be resolved; refusing to capture display 0."
+                );
             }
-            let displays = self.shell(&["dumpsys", "display"]).ok()?;
-            if displays.timed_out || !displays.success() {
-                return None;
-            }
-            parse_physical_display_id(&displays.stdout, logical_display)
-        })();
+            mapped
+        } else {
+            None
+        };
 
         if physical_display.is_none() && self.foreground_package()?.as_deref() != Some(package) {
             bail!("Roblox is not currently focused on any accessible Android display.");
@@ -606,8 +647,9 @@ impl DeviceBackend for AdbBackend {
         let link = platform::target_link(target)?;
         // adb shell joins arguments and executes them via /system/bin/sh -c, so
         // quote the URI to keep '&' query parameters intact and prevent shell injection.
+        // Use shell_once so a timed-out launch intent is never replayed blindly.
         let quoted_link = shell_quote(&link);
-        let output = self.shell(&[
+        let output = self.shell_once(&[
             "am",
             "start",
             "-a",
@@ -635,7 +677,6 @@ impl DeviceBackend for AdbBackend {
         Ok(())
     }
 
-    #[allow(dead_code)]
     fn force_stop(&self, package: &str) -> Result<bool> {
         if !platform::valid_package(package) {
             bail!("Invalid Android package identifier");
@@ -707,19 +748,33 @@ pub fn parse_foreground_package(output: &str) -> Option<String> {
     for marker in MARKERS {
         for line in output.lines() {
             if line.to_ascii_lowercase().contains(marker) {
-                if let Some(package) = line.split_whitespace().find_map(|token| {
-                    let token = token.trim_matches(|character: char| {
-                        !character.is_ascii_alphanumeric()
-                            && character != '.'
-                            && character != '_'
-                            && character != '/'
-                            && character != ':'
-                            && character != '='
-                    });
-                    let package = token
-                        .split_once('/')
-                        .map(|(package, _)| package)
-                        .or_else(|| token.rsplit_once(':').map(|(_, package)| package))?;
+                let tokens: Vec<&str> = line
+                    .split_whitespace()
+                    .map(|token| {
+                        token.trim_matches(|character: char| {
+                            !character.is_ascii_alphanumeric()
+                                && character != '.'
+                                && character != '_'
+                                && character != '/'
+                                && character != ':'
+                                && character != '='
+                        })
+                    })
+                    .collect();
+                // Prefer explicit Android component tokens (pkg/activity) so earlier
+                // colon-prefixed metadata on the same line never shadows the package.
+                if let Some(package) = tokens.iter().find_map(|token| {
+                    let (package, activity) = token.split_once('/')?;
+                    if !activity.is_empty() && platform::valid_package(package) {
+                        Some(package.to_owned())
+                    } else {
+                        None
+                    }
+                }) {
+                    return Some(package);
+                }
+                if let Some(package) = tokens.iter().find_map(|token| {
+                    let (_, package) = token.rsplit_once(':')?;
                     if platform::valid_package(package) {
                         Some(package.to_owned())
                     } else {

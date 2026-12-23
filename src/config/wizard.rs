@@ -409,7 +409,7 @@ pub fn run_setup(paths: &AppPaths) -> Result<()> {
         config.targets.len()
     ));
     #[cfg(not(windows))]
-    if platform::cross_process_visibility_restricted() {
+    if platform::cross_process_visibility_restricted() && !platform::can_use_root_shell() {
         println!();
         ui::warning("Android restricts local /proc visibility for non-root Termux on this device.");
         ui::info("To auto-monitor Roblox on a non-root phone without a PC:");
@@ -500,7 +500,7 @@ pub fn run_menu(paths: &AppPaths) -> Result<Option<String>> {
         ui::header("Hoho Rejoiner", env!("CARGO_PKG_VERSION"));
         #[cfg(not(windows))]
         {
-            if platform::cross_process_visibility_restricted() {
+            if platform::cross_process_visibility_restricted() && !platform::can_use_root_shell() {
                 let has_adb_assigned = config
                     .targets
                     .iter()
@@ -1040,6 +1040,13 @@ fn manage_accounts_menu(paths: &AppPaths) -> Result<()> {
                         "Removed final account '{name}' and cleared configuration. Run Setup to add accounts again."
                     ));
                     return Ok(());
+                }
+                if !updated.targets.iter().any(|target| target.enabled) {
+                    updated.targets[0].enabled = true;
+                    ui::info(&format!(
+                        "Enabled remaining account '{}' so configuration stays valid.",
+                        updated.targets[0].name
+                    ));
                 }
                 updated.save(&paths.config_file)?;
                 ui::success(&format!("Removed account '{name}'."));

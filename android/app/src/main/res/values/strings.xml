@@ -3,6 +3,6 @@
     <string name="app_name">Hoho Rejoiner</string>
     <string name="test_rejoin">Test rejoin now</string>
     <string name="accessibility_description">Hoho Hub Rejoiner watches configured Roblox packages for disconnect or crash screens and automatically force-stops and relaunches the game fresh. Content stays on your device.</string>
-    <string name="notification_channel">rejoiner_monitor</string>
+    <string name="notification_channel">Monitoring status</string>
     <string name="notification_title">Hoho Rejoiner · Active</string>
 </resources>

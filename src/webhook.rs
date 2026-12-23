@@ -1,31 +1,52 @@
 use serde_json::json;
 use std::{
     collections::HashMap,
-    thread,
+    sync::mpsc::{self, SyncSender},
+    thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
+use zeroize::Zeroizing;
 
-/// Small synchronous Discord webhook client with bounded retries and duplicate suppression.
-/// The URL is never included in errors, logs, or notification payloads.
+/// Small asynchronous Discord webhook client with bounded retries and per-key duplicate suppression.
+/// HTTP delivery runs on a dedicated background worker so the monitor loop is never blocked.
+/// The URL is stored in a zeroizing buffer and never included in errors, logs, or payloads.
 pub struct WebhookClient {
-    url: String,
+    url: Zeroizing<String>,
     min_interval: Duration,
-    agent: ureq::Agent,
-    last_sent: Option<Instant>,
     recent_keys: HashMap<String, Instant>,
+    sender: Option<SyncSender<String>>,
+    worker: Option<JoinHandle<()>>,
 }
 
 impl WebhookClient {
     pub fn new(url: String, min_interval: Duration) -> Self {
+        let url = Zeroizing::new(url);
+        let min_interval = min_interval.clamp(Duration::from_secs(1), Duration::from_secs(3600));
+        let (sender, worker) = if !url.is_empty() && valid_webhook_url(&url) {
+            let (tx, rx) = mpsc::sync_channel::<String>(32);
+            let worker_url = url.clone();
+            let handle = thread::Builder::new()
+                .name("hoho-webhook".into())
+                .spawn(move || {
+                    let agent = ureq::AgentBuilder::new()
+                        .timeout(Duration::from_secs(5))
+                        .redirects(0)
+                        .build();
+                    while let Ok(body) = rx.recv() {
+                        send_with_retries(&agent, &worker_url, &body);
+                    }
+                })
+                .ok();
+            (handle.as_ref().map(|_| tx), handle)
+        } else {
+            (None, None)
+        };
         Self {
             url,
-            min_interval: min_interval.clamp(Duration::from_secs(1), Duration::from_secs(3600)),
-            agent: ureq::AgentBuilder::new()
-                .timeout(Duration::from_secs(5))
-                .redirects(0)
-                .build(),
-            last_sent: None,
+            min_interval,
             recent_keys: HashMap::new(),
+            sender,
+            worker,
         }
     }
 
@@ -33,19 +54,14 @@ impl WebhookClient {
         if self.url.is_empty() || !valid_webhook_url(&self.url) {
             return false;
         }
+        let Some(sender) = &self.sender else {
+            return false;
+        };
         let now = Instant::now();
         let dedup_window = self.min_interval.max(Duration::from_secs(20));
         self.recent_keys
             .retain(|_, sent| now.duration_since(*sent) < dedup_window);
         if self.recent_keys.contains_key(key) {
-            return false;
-        }
-        // Keep a light global burst guard so rapid multi-account alerts do not
-        // hammer Discord while avoiding silent drops of distinct account events.
-        if self
-            .last_sent
-            .is_some_and(|last| now.duration_since(last) < Duration::from_millis(500))
-        {
             return false;
         }
 
@@ -63,47 +79,60 @@ impl WebhookClient {
             Err(_) => return false,
         };
 
-        for attempt in 0..3 {
-            match self
-                .agent
-                .post(&self.url)
-                .set("Content-Type", "application/json")
-                .set(
-                    "User-Agent",
-                    concat!("Hoho-Rejoiner/", env!("CARGO_PKG_VERSION")),
-                )
-                .send_string(&body)
-            {
-                Ok(_) => {
-                    let sent = Instant::now();
-                    self.last_sent = Some(sent);
-                    self.recent_keys.insert(key.to_owned(), sent);
-                    return true;
-                }
-                Err(ureq::Error::Status(429, response)) if attempt < 2 => {
-                    let header_delay = response
-                        .header("Retry-After")
-                        .and_then(|value| value.parse::<f64>().ok());
-                    let body_delay = response
-                        .into_string()
-                        .ok()
-                        .and_then(|value| serde_json::from_str::<serde_json::Value>(&value).ok())
-                        .and_then(|value| value.get("retry_after").and_then(|item| item.as_f64()));
-                    let delay = header_delay.or(body_delay).unwrap_or(1.0);
-                    if !delay.is_finite() || !(0.0..=3.0).contains(&delay) {
-                        return false;
-                    }
-                    thread::sleep(Duration::from_secs_f64(delay.max(0.25)));
-                }
-                Err(ureq::Error::Status(code, _)) if (500..600).contains(&code) && attempt < 2 => {
-                    thread::sleep(Duration::from_millis(500 * (1_u64 << attempt)));
-                }
-                // Do not print transport errors: some HTTP libraries include request URLs.
-                Err(_) => return false,
-            }
+        if sender.try_send(body).is_ok() {
+            self.recent_keys.insert(key.to_owned(), now);
+            true
+        } else {
+            false
         }
-        false
     }
+}
+
+impl Drop for WebhookClient {
+    fn drop(&mut self) {
+        // Close channel so the worker drains queued messages (e.g. "Monitor stopped") and exits.
+        drop(self.sender.take());
+        if let Some(handle) = self.worker.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+fn send_with_retries(agent: &ureq::Agent, url: &str, body: &str) -> bool {
+    for attempt in 0..3 {
+        match agent
+            .post(url)
+            .set("Content-Type", "application/json")
+            .set(
+                "User-Agent",
+                concat!("Hoho-Rejoiner/", env!("CARGO_PKG_VERSION")),
+            )
+            .send_string(body)
+        {
+            Ok(_) => return true,
+            Err(ureq::Error::Status(429, response)) if attempt < 2 => {
+                let header_delay = response
+                    .header("Retry-After")
+                    .and_then(|value| value.parse::<f64>().ok());
+                let body_delay = response
+                    .into_string()
+                    .ok()
+                    .and_then(|value| serde_json::from_str::<serde_json::Value>(&value).ok())
+                    .and_then(|value| value.get("retry_after").and_then(|item| item.as_f64()));
+                let delay = header_delay.or(body_delay).unwrap_or(1.0);
+                if !delay.is_finite() || !(0.0..=3.0).contains(&delay) {
+                    return false;
+                }
+                thread::sleep(Duration::from_secs_f64(delay.max(0.25)));
+            }
+            Err(ureq::Error::Status(code, _)) if (500..600).contains(&code) && attempt < 2 => {
+                thread::sleep(Duration::from_millis(500 * (1_u64 << attempt)));
+            }
+            // Do not print transport errors: some HTTP libraries include request URLs.
+            Err(_) => return false,
+        }
+    }
+    false
 }
 
 pub fn valid_webhook_url(value: &str) -> bool {

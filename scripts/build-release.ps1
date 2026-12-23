@@ -93,7 +93,9 @@ foreach ($segment in ($relativeOutput -split '[\\/]+')) {
         }
     }
 }
-if (Test-Path $output) { Remove-Item -LiteralPath $output -Recurse -Force }
+if (-not $WindowsOnly -and -not $AndroidOnly -and (Test-Path $output)) {
+    Remove-Item -LiteralPath $output -Recurse -Force
+}
 New-Item -ItemType Directory -Force -Path $output | Out-Null
 
 if ($buildAndroid) {

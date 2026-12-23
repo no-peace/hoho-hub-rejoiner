@@ -50,6 +50,16 @@ object EventLogStore {
         "error 529",
         "error 600",
         "error 1026",
+        "code:267",
+        "code: 267",
+        "code:268",
+        "code: 268",
+        "code:277",
+        "code: 277",
+        "code:279",
+        "code: 279",
+        "code:600",
+        "code: 600",
         "banned",
         "you were kicked",
         "kicked from",
@@ -59,7 +69,21 @@ object EventLogStore {
         "unable to connect",
         "failed to connect",
         "roblox has stopped",
+        "joining server",
+        "connecting to server",
+        "loading...",
+        "please wait",
     )
+
+    @Volatile
+    private var dynamicUnsafeTokens: List<String> = emptyList()
+
+    fun updateDynamicUnsafeTokens(rules: Collection<String>) {
+        dynamicUnsafeTokens = rules
+            .map { it.trim().lowercase(Locale.US) }
+            .filter { it.length >= 4 }
+            .distinct()
+    }
 
     fun record(fullMessage: String, hudMessage: String = fullMessage) {
         val cleanFull = fullMessage.trim()
@@ -137,7 +161,9 @@ object EventLogStore {
 
     private fun sanitizeForHud(raw: String): String {
         val low = raw.lowercase(Locale.US)
-        if (ocrUnsafeTokens.any { low.contains(it) }) {
+        if (ocrUnsafeTokens.any { low.contains(it) } ||
+            dynamicUnsafeTokens.any { low.contains(it) }
+        ) {
             return "Recovery event"
         }
         return raw.take(36)

@@ -101,6 +101,8 @@ object RejoinEngine {
                     addFlags(flags)
                     setPackage(cfg.packageName)
                 }
+                // Keep launches strictly scoped to the configured Roblox package so
+                // a missing/broken clone never launches another account or a browser.
                 try {
                     if (optionsBundle != null) {
                         ctx.startActivity(intent, optionsBundle)
@@ -108,14 +110,7 @@ object RejoinEngine {
                         ctx.startActivity(intent)
                     }
                 } catch (_: Exception) {
-                    try {
-                        ctx.startActivity(intent)
-                    } catch (_: Exception) {
-                        val fallback = Intent(Intent.ACTION_VIEW, Uri.parse(link)).apply {
-                            addFlags(flags)
-                        }
-                        ctx.startActivity(fallback)
-                    }
+                    ctx.startActivity(intent)
                 }
             }
             markRejoin()
@@ -136,17 +131,22 @@ object RejoinEngine {
         webhookExecutor.execute {
             var conn: HttpURLConnection? = null
             try {
-                val safeUrl = URL(url)
-                val host = safeUrl.host.lowercase()
+                val uri = java.net.URI(url.trim())
+                val host = uri.host?.lowercase().orEmpty()
                 val validHost = host == "discord.com" ||
                     host == "discordapp.com" ||
                     host == "canary.discord.com" ||
                     host == "ptb.discord.com"
-                if (safeUrl.protocol != "https" ||
+                if (!uri.scheme.equals("https", ignoreCase = true) ||
                     !validHost ||
-                    !safeUrl.path.startsWith("/api/webhooks/")) return@execute
+                    uri.userInfo != null ||
+                    (uri.port != -1 && uri.port != 443) ||
+                    uri.query != null ||
+                    uri.fragment != null ||
+                    !uri.path.orEmpty().matches(Regex("^/api/webhooks/[0-9]+/[A-Za-z0-9._-]+/?$"))
+                ) return@execute
 
-                conn = safeUrl.openConnection() as HttpURLConnection
+                conn = URL(uri.toASCIIString()).openConnection() as HttpURLConnection
                 conn.requestMethod = "POST"
                 conn.instanceFollowRedirects = false
                 conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
@@ -159,7 +159,17 @@ object RejoinEngine {
                 }
                 val body = payload.toString()
                 conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
-                conn.responseCode
+                val code = conn.responseCode
+                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                try {
+                    stream?.use { s ->
+                        val drain = ByteArray(1024)
+                        while (s.read(drain) > 0) {
+                            // Drain response body so HttpURLConnection releases cleanly.
+                        }
+                    }
+                } catch (_: Exception) {
+                }
             } catch (e: Exception) {
                 Log.w(TAG, "Webhook notification failed", e)
             } finally {

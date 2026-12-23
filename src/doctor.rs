@@ -182,7 +182,11 @@ fn run_android(paths: &AppPaths, check_root: bool) -> Result<()> {
     checks.push(configuration_check);
 
     if check_root && termux {
-        let root_check = match command::run("su", &["-c", "id"], Duration::from_secs(20)) {
+        let root_check = match command::run(
+            "su",
+            &["-c", "unset LD_LIBRARY_PATH LD_PRELOAD; id"],
+            Duration::from_secs(20),
+        ) {
             Ok(output) if output.success() && output.stdout.contains("uid=0") => Check {
                 name: "Root availability",
                 status: "PASS",
@@ -378,6 +382,7 @@ fn run_android(paths: &AppPaths, check_root: bool) -> Result<()> {
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(&file, fs::Permissions::from_mode(0o600))?;
     }
+    prune_old_reports(&paths.report_dir, 10);
     ui::success(&format!("Diagnostic report saved: {}", file.display()));
     if failures > 0 {
         ui::warning("This environment is not ready for normal operation.");
@@ -644,8 +649,31 @@ fn run_windows(paths: &AppPaths, _check_root: bool) -> Result<()> {
         .join(format!("device-report-{generated}.json"));
     fs::write(&file, serde_json::to_vec_pretty(&report)?)
         .with_context(|| format!("Could not save report to {}", file.display()))?;
+    prune_old_reports(&paths.report_dir, 10);
     ui::success(&format!("Diagnostic report saved: {}", file.display()));
     Ok(())
+}
+
+fn prune_old_reports(report_dir: &std::path::Path, keep: usize) {
+    let Ok(entries) = fs::read_dir(report_dir) else {
+        return;
+    };
+    let mut reports: Vec<std::path::PathBuf> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with("device-report-") && name.ends_with(".json"))
+        })
+        .collect();
+    if reports.len() <= keep {
+        return;
+    }
+    reports.sort();
+    for old in reports.iter().take(reports.len().saturating_sub(keep)) {
+        let _ = fs::remove_file(old);
+    }
 }
 
 #[cfg(not(windows))]

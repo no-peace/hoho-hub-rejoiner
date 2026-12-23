@@ -57,7 +57,7 @@ cleanup() {
 trap cleanup EXIT
 
 info "Checking the stable release channel..."
-curl --fail --silent --show-error --location --connect-timeout 15 --max-time 30 "$RAW_BASE/updates/stable.env?t=$(date +%s)" -o "$STAGE/stable.env" ||
+curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location --connect-timeout 15 --max-time 30 "$RAW_BASE/updates/stable.env?t=$(date +%s)" -o "$STAGE/stable.env" ||
     fail "Could not read the stable update manifest."
 
 SCHEMA_VERSION=""
@@ -132,9 +132,9 @@ RELEASE_URL="https://github.com/$REPO/releases/download/$TAG"
 info "Device ABI: $ABI"
 info "Stable release: $VERSION ($TAG)"
 info "Downloading the prebuilt Android binary; no Rust toolchain is required..."
-curl --fail --silent --show-error --location --connect-timeout 15 --max-time 180 "$RELEASE_URL/$ASSET" -o "$STAGE/$ASSET" ||
+curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location --connect-timeout 15 --max-time 180 "$RELEASE_URL/$ASSET" -o "$STAGE/$ASSET" ||
     fail "The release does not contain $ASSET. Ask the maintainer to publish this architecture."
-curl --fail --silent --show-error --location --connect-timeout 15 --max-time 30 "$RELEASE_URL/SHA256SUMS.txt" -o "$STAGE/SHA256SUMS" ||
+curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location --connect-timeout 15 --max-time 30 "$RELEASE_URL/SHA256SUMS.txt" -o "$STAGE/SHA256SUMS" ||
     fail "The release is missing SHA256SUMS."
 
 EXPECTED_HASH="$(awk -v name="$ASSET" '{f=$2; sub(/^\*/, "", f); if (f == name) {print $1; exit}}' "$STAGE/SHA256SUMS")"

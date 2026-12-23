@@ -18,4 +18,5 @@
 - [Development](DEVELOPMENT.md) — local build, formatting, lint, and test workflow
 - [Releasing](RELEASING.md) — building release binaries/APKs, signing, and enabling `updates/stable.*`
 - [Versioning](VERSIONING.md) — Semantic Versioning and release checklist
+- [Remediation Plan](REMEDIATION-PLAN.md) — active audit remediation checklist across all 4 runtime types
 - [Changelog](../CHANGELOG.md) — release history

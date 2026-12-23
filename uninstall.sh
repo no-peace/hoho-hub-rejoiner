@@ -42,12 +42,12 @@ if [[ -S "$CONTROL_SOCKET" ]]; then
     done
     [[ ! -S "$CONTROL_SOCKET" ]] || fail "The monitor has not exited yet. Wait and retry."
 fi
-if command -v pgrep >/dev/null 2>&1 && pgrep -f '(^|/)rejoiner([[:space:]]+.*)?[[:space:]]+start([[:space:]]|$)' >/dev/null 2>&1; then
-    [[ -x "$APP_BIN" ]] || fail "A monitor may still be active, but the installed command is missing; stop it with Ctrl+C first."
-    info "Requesting a graceful stop from the active monitor..."
-    "$APP_BIN" stop || fail "Could not verify a graceful stop. Stop the monitor with Ctrl+C and retry."
-    sleep 1
-    pgrep -f '(^|/)rejoiner([[:space:]]+.*)?[[:space:]]+start([[:space:]]|$)' >/dev/null 2>&1 && fail "The monitor has not exited yet. Wait and retry."
+if command -v pgrep >/dev/null 2>&1 && pgrep -f '(^|/)rejoiner([[:space:]]+(start|restart|menu))?([[:space:]]|$)' >/dev/null 2>&1; then
+    if [[ -S "$CONTROL_SOCKET" && -x "$APP_BIN" ]]; then
+        info "Requesting a graceful stop from the active monitor..."
+        "$APP_BIN" stop || fail "Could not verify a graceful stop. Stop the monitor with Ctrl+C and retry."
+        sleep 1
+    fi
 fi
 
 printf '\nHoho Rejoiner uninstaller\n'
@@ -60,6 +60,7 @@ if [[ -e "$APP_BIN" ]]; then
 else
     info "Executable was not present."
 fi
+rm -f "$PREFIX/bin"/.rejoiner.rollback.* "$PREFIX/bin"/.rejoiner.new.*
 rm -rf "$META_DIR"
 
 if confirm "Remove Rejoiner-managed shell aliases?"; then
@@ -90,7 +91,10 @@ if confirm "Permanently delete all Rejoiner user data?"; then
             "${XDG_CONFIG_HOME:-$HOME/.config}/hoho-rejoiner" \
             "${XDG_DATA_HOME:-$HOME/.local/share}/hoho-rejoiner" \
             "${XDG_STATE_HOME:-$HOME/.local/state}/hoho-rejoiner" \
-            "${XDG_RUNTIME_DIR:-$HOME/.cache}/hoho-rejoiner"
+            "${XDG_RUNTIME_DIR:-$HOME/.cache}/hoho-rejoiner" \
+            "$HOME/.hoho-rejoiner-status.json" \
+            "$HOME/.hoho-rejoiner.lock" \
+            "$HOME/.hoho-rejoiner.pid"
         ok "Removed Rejoiner user data."
     else
         info "User data preserved."

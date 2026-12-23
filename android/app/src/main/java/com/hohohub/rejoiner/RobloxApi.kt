@@ -66,7 +66,7 @@ object RobloxApi {
 
     suspend fun verifyPlaceId(rawPlaceId: String): PlaceVerifyResult = withContext(Dispatchers.IO) {
         val placeId = rawPlaceId.trim()
-        if (placeId.isEmpty() || !Regex("^[0-9]{1,20}$").matches(placeId)) {
+        if (placeId.isEmpty() || !Regex("^(?!0+$)[0-9]{1,20}$").matches(placeId)) {
             return@withContext PlaceVerifyResult.NotFound
         }
 

@@ -225,12 +225,12 @@ fn build_backend_for_mode(
 ) -> Result<Box<dyn DeviceBackend>> {
     #[cfg(windows)]
     {
-        let _ = for_monitor;
         if let Some(vm_index) = target.mumu_vm_index {
-            return Ok(Box::new(mumu::MumuBackend::new(
-                vm_index,
-                target.mumu_auto_start,
-            )));
+            return Ok(Box::new(if for_monitor {
+                mumu::MumuBackend::new_for_monitor(vm_index, target.mumu_auto_start)
+            } else {
+                mumu::MumuBackend::new(vm_index, target.mumu_auto_start)
+            }));
         }
         if let Some(serial) = &target.adb_serial {
             return Ok(Box::new(adb::AdbBackend::new(serial.clone())?));
@@ -492,6 +492,13 @@ pub(super) fn manage_target(paths: &AppPaths, command: TargetCommands) -> Result
                 std::fs::remove_file(&paths.config_file)?;
                 ui::success("Removed the final target and cleared the configuration. Run rejoiner setup to add targets again.");
                 return Ok(());
+            }
+            if !config.targets.iter().any(|target| target.enabled) {
+                config.targets[0].enabled = true;
+                ui::info(&format!(
+                    "Enabled remaining profile '{}' so configuration stays valid.",
+                    config.targets[0].name
+                ));
             }
             config.validate()?;
             config.save(&paths.config_file)?;

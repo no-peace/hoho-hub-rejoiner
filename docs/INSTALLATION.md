@@ -86,7 +86,7 @@ curl -fsSL https://raw.githubusercontent.com/no-peace/hoho-hub-rejoiner/main/ins
 ```
 
 - `android-tools` (`adb`) is required on non-root Android 10–15 so Rejoiner can inspect Roblox safely over Wireless Debugging.
-- `tesseract` is optional — it enables low-memory on-device OCR for in-game disconnect modals (Error Codes 266, 268, 272, 277, 279, 529, 1026). Without it, crash/exit recovery still works.
+- `tesseract` is optional — it enables low-memory on-device OCR for in-game disconnect modals (Error Codes 266, 268, 272, 277, 278, 279, 529, 1026). Without it, crash/exit recovery still works.
 
 The installer detects your Android CPU architecture, verifies SHA-256 against `SHA256SUMS.txt`, checks `--version`, and installs `rejoiner` into `$PREFIX/bin/rejoiner` without touching your saved configuration.
 

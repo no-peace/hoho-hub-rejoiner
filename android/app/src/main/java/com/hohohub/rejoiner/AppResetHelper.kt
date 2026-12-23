@@ -35,12 +35,24 @@ object AppResetHelper {
 
     private val SETTINGS_PACKAGES = setOf(
         "com.android.settings",
+        "com.android.settings.intelligence",
         "com.miui.securitycenter",
         "com.oplus.appdetail",
         "com.coloros.appdetail",
         "com.samsung.android.lool",
         "com.vivo.appmanager",
         "com.huawei.systemmanager",
+        "com.hihonor.systemmanager",
+    )
+
+    private val FORCE_STOP_VIEW_IDS = setOf(
+        "force_stop_button",
+        "right_button",
+        "button3",
+    )
+
+    private val CONFIRM_VIEW_IDS = setOf(
+        "button1",
     )
 
     private val FORBIDDEN_ACTION_WORDS = listOf(
@@ -327,7 +339,7 @@ object AppResetHelper {
     private fun isAllowedResetPackage(pkg: String, includeSystemDialogs: Boolean): Boolean {
         if (pkg.isBlank()) return false
         if (includeSystemDialogs && pkg == "android") return true
-        return pkg in SETTINGS_PACKAGES || pkg.contains("settings", ignoreCase = true)
+        return pkg in SETTINGS_PACKAGES
     }
 
     private fun findAndClickInTree(
@@ -345,10 +357,29 @@ object AppResetHelper {
         var sawDisabled = false
         try {
             val labelText = extractNodeLabel(node)
-            if (labelText.isNotEmpty() && isLabelSafeAndMatching(labelText, allowedLabels, exactOnly)) {
-                val cls = node.className?.toString().orEmpty()
-                val viewId = node.viewIdResourceName.orEmpty()
+            val cls = node.className?.toString().orEmpty()
+            val viewId = node.viewIdResourceName.orEmpty()
+            val shortViewId = viewId.substringAfterLast('/', "").lowercase(Locale.US)
+            val hasForbiddenWord = labelText.isNotEmpty() &&
+                FORBIDDEN_ACTION_WORDS.any { labelText.contains(it) }
+
+            val matchedByLabel = labelText.isNotEmpty() &&
+                isLabelSafeAndMatching(labelText, allowedLabels, exactOnly)
+            // Locale-independent fallback for non-English Android Settings screens:
+            // match known Force Stop / AlertDialog positive button resource IDs while
+            // still blocking any node whose label mentions a forbidden destructive word.
+            val matchedByResourceId = !hasForbiddenWord && if (!confirmDialogMode) {
+                shortViewId in FORCE_STOP_VIEW_IDS &&
+                    (shortViewId == "force_stop_button" || cls.endsWith("Button") || node.isClickable)
+            } else {
+                shortViewId in CONFIRM_VIEW_IDS &&
+                    (cls.endsWith("Button") || node.isClickable)
+            }
+
+            if (matchedByLabel || matchedByResourceId) {
                 val allowedByNodeType = if (!confirmDialogMode) {
+                    true
+                } else if (matchedByResourceId) {
                     true
                 } else if (labelText in EXACT_CONFIRM_LABELS) {
                     // Android 15 Material dialogs often render "OK" as a non-clickable TextView

@@ -174,8 +174,11 @@ pub(super) fn parse_public_place_id(input: &str) -> Result<String> {
             .unwrap_or("")
             .split('&')
             .any(|part| {
-                part.split_once('=')
-                    .is_some_and(|(key, _)| key.eq_ignore_ascii_case("privateServerLinkCode"))
+                part.split_once('=').is_some_and(|(key, _)| {
+                    key.eq_ignore_ascii_case("privateServerLinkCode")
+                        || key.eq_ignore_ascii_case("linkCode")
+                        || key.eq_ignore_ascii_case("code")
+                })
             })
     }) {
         bail!("That URL contains a private-server link code. Choose the private server/share-link option instead.");

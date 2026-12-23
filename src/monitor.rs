@@ -240,6 +240,23 @@ pub fn run(
     let mut last_dashboard = String::new();
     while running.load(Ordering::SeqCst) {
         let now = Instant::now();
+        let any_active_target = targets.iter().any(|runtime| {
+            runtime.target.enabled
+                && !runtime.terminal_stopped
+                && runtime.state.state != "unavailable"
+        });
+        if !any_active_target {
+            let dashboard = status_text(&targets);
+            if dashboard != last_dashboard {
+                render_status(&dashboard, &last_dashboard);
+            }
+            ui::warning("All enabled targets have stopped or become unavailable. Exiting monitor.");
+            let _ = append_event(
+                paths,
+                "All enabled targets reached a terminal stopped/unavailable state; exiting monitor.",
+            );
+            break;
+        }
         for runtime in &mut targets {
             if !runtime.target.enabled || runtime.state.state == "unavailable" {
                 continue;
@@ -344,6 +361,8 @@ pub fn run(
                                 }
                                 crate::login_state::LoginState::ChallengeRequired => {
                                     runtime.session_disconnect_checks = 0;
+                                    runtime.loading_screen_since = None;
+                                    runtime.loading_stall_detected = false;
                                     let msg = "Roblox requires manual verification/CAPTCHA.";
                                     if runtime.state.last_error != msg {
                                         runtime.state.last_error = msg.into();
@@ -358,6 +377,8 @@ pub fn run(
                                 }
                                 crate::login_state::LoginState::ExperienceKicked => {
                                     runtime.session_disconnect_checks = 0;
+                                    runtime.loading_screen_since = None;
+                                    runtime.loading_stall_detected = false;
                                     if new_kick_observation {
                                         runtime.session_kick_count =
                                             runtime.session_kick_count.saturating_add(1);
@@ -375,11 +396,17 @@ pub fn run(
                                 }
                                 crate::login_state::LoginState::ExperienceBanned => {
                                     runtime.session_disconnect_checks = 0;
+                                    runtime.loading_screen_since = None;
+                                    runtime.loading_stall_detected = false;
                                     runtime.terminal_failure_pending = true;
                                     runtime.terminal_failure_reason =
                                         "An explicit experience ban was detected".into();
                                 }
-                                _ => runtime.session_disconnect_checks = 0,
+                                _ => {
+                                    runtime.session_disconnect_checks = 0;
+                                    runtime.loading_screen_since = None;
+                                    runtime.loading_stall_detected = false;
+                                }
                             }
                         }
                         runtime.session_probe_started_at = None;
@@ -439,7 +466,7 @@ pub fn run(
                     let is_mumu_vm = runtime.target.mumu_vm_index.is_some();
                     #[cfg(windows)]
                     let stop_result: Result<()> = match runtime.target.mumu_vm_index {
-                        Some(vm_index) => crate::mumu::stop(vm_index),
+                        Some(vm_index) => crate::mumu::stop_quiet(vm_index),
                         None => match runtime.backend.force_stop(&runtime.target.package) {
                             Ok(true) => Ok(()),
                             Ok(false) => Err(anyhow::anyhow!(
@@ -534,24 +561,12 @@ pub fn run(
                 if runtime.session_kick_pending {
                     runtime.session_kick_pending = false;
                     if !try_record_recovery(&mut runtime.recent_recovery_timestamps, now) {
-                        runtime.terminal_stopped = true;
-                        runtime.state.enabled = false;
-                        runtime.state.state = "stopped (recovery limit)".into();
-                        runtime.state.last_error = format!(
-                            "Automatic recovery limit exceeded (>{MAX_RECOVERIES_IN_WINDOW} relaunches in 15 minutes)"
+                        stop_target_on_recovery_limit(
+                            runtime,
+                            "experience kicks/disconnects",
+                            &mut webhook,
+                            paths,
                         );
-                        let detail = format!(
-                            "{} ({}): relaunched more than {} times within 15 minutes after experience kicks/disconnects. Monitoring stopped for this target.",
-                            runtime.target.name,
-                            runtime.target.package,
-                            MAX_RECOVERIES_IN_WINDOW
-                        );
-                        let _ = webhook.notify(
-                            "Recovery limit exceeded — monitoring stopped",
-                            &detail,
-                            &format!("recovery-limit:{}", runtime.target.name),
-                        );
-                        let _ = append_event(paths, &detail);
                         continue;
                     }
                     runtime.state.consecutive_failures =
@@ -652,14 +667,28 @@ pub fn run(
             };
             if alive {
                 let running_since = *runtime.running_since.get_or_insert(now);
-                if healthy_session_stable(running_since, now)
+                let active_session_reset = healthy_session_stable(running_since, now)
                     && (!ocr_enabled
-                        || healthy_session_can_reset_failures(runtime.last_session_observation))
-                {
+                        || healthy_session_can_reset_failures(runtime.last_session_observation));
+                let sustained_no_error_reset = ocr_enabled
+                    && runtime.session_disconnect_checks == 0
+                    && !runtime.loading_stall_detected
+                    && runtime.loading_screen_since.is_none()
+                    && healthy_session_can_reset_without_active_hud(
+                        running_since,
+                        now,
+                        runtime.last_session_observation,
+                    );
+                if active_session_reset || sustained_no_error_reset {
                     runtime.state.consecutive_failures = 0;
-                    runtime.state.last_error.clear();
-                    if runtime.state.state == "paused" {
-                        runtime.state.state = "running".into();
+                    if !runtime.state.state.starts_with("paused (") {
+                        runtime.state.last_error.clear();
+                        if matches!(
+                            runtime.state.state.as_str(),
+                            "paused" | "recovery unconfirmed"
+                        ) {
+                            runtime.state.state = "running".into();
+                        }
                     }
                 }
                 runtime.launch_on_start = false;
@@ -677,7 +706,7 @@ pub fn run(
                         let _ = webhook.notify(
                             "Cold start confirmed",
                             &detail,
-                            &format!("cold-start:{}", runtime.target.package),
+                            &format!("cold-start:{}", runtime.target.name),
                         );
                         let _ = append_event(
                             paths,
@@ -735,7 +764,7 @@ pub fn run(
                                 let _ = webhook.notify(
                                     "Recovery paused",
                                     &detail,
-                                    &format!("paused:{}", runtime.target.package),
+                                    &format!("paused:{}", runtime.target.name),
                                 );
                                 let _ = append_event(
                                     paths,
@@ -747,24 +776,12 @@ pub fn run(
                             }
                         } else if !try_record_recovery(&mut runtime.recent_recovery_timestamps, now)
                         {
-                            runtime.terminal_stopped = true;
-                            runtime.state.enabled = false;
-                            runtime.state.state = "stopped (recovery limit)".into();
-                            runtime.state.last_error = format!(
-                                "Automatic recovery limit exceeded (>{MAX_RECOVERIES_IN_WINDOW} relaunches in 15 minutes)"
+                            stop_target_on_recovery_limit(
+                                runtime,
+                                "disconnect/loading stall",
+                                &mut webhook,
+                                paths,
                             );
-                            let detail = format!(
-                                "{} ({}): relaunched more than {} times within 15 minutes (disconnect/loading stall). Monitoring stopped for this target.",
-                                runtime.target.name,
-                                runtime.target.package,
-                                MAX_RECOVERIES_IN_WINDOW
-                            );
-                            let _ = webhook.notify(
-                                "Recovery limit exceeded — monitoring stopped",
-                                &detail,
-                                &format!("recovery-limit:{}", runtime.target.name),
-                            );
-                            let _ = append_event(paths, &detail);
                         } else {
                             runtime.state.consecutive_failures =
                                 runtime.state.consecutive_failures.saturating_add(1);
@@ -804,7 +821,7 @@ pub fn run(
                                         let _ = webhook.notify(
                                             "Roblox loading stall — restarted",
                                             &detail,
-                                            &format!("loading-stall:{}", runtime.target.package),
+                                            &format!("loading-stall:{}", runtime.target.name),
                                         );
                                         let _ = append_event(paths, &format!("{}: Roblox restarted after loading-screen stall; awaiting verification", runtime.target.name));
                                     } else {
@@ -813,7 +830,7 @@ pub fn run(
                                         let _ = webhook.notify(
                                             "Roblox recovery started",
                                             &detail,
-                                            &format!("session-rejoin:{}", runtime.target.package),
+                                            &format!("session-rejoin:{}", runtime.target.name),
                                         );
                                         let _ = append_event(paths, &format!("{}: Roblox restarted after disconnect; awaiting experience verification", runtime.target.name));
                                     }
@@ -949,7 +966,7 @@ pub fn run(
                 let _ = webhook.notify(
                     "Launch verification timed out",
                     &detail,
-                    &format!("stuck:{}", runtime.target.package),
+                    &format!("stuck:{}", runtime.target.name),
                 );
                 let _ = append_event(
                     paths,
@@ -986,7 +1003,7 @@ pub fn run(
                     let _ = webhook.notify(
                         "Recovery paused",
                         &detail,
-                        &format!("paused:{}", runtime.target.package),
+                        &format!("paused:{}", runtime.target.name),
                     );
                     let _ = append_event(
                         paths,
@@ -1024,22 +1041,7 @@ pub fn run(
             if !is_initial_launch
                 && !try_record_recovery(&mut runtime.recent_recovery_timestamps, now)
             {
-                runtime.terminal_stopped = true;
-                runtime.state.enabled = false;
-                runtime.state.state = "stopped (recovery limit)".into();
-                runtime.state.last_error = format!(
-                    "Automatic recovery limit exceeded (>{MAX_RECOVERIES_IN_WINDOW} relaunches in 15 minutes)"
-                );
-                let detail = format!(
-                    "{} ({}): relaunched more than {} times within 15 minutes (process absence). Monitoring stopped for this target.",
-                    runtime.target.name, runtime.target.package, MAX_RECOVERIES_IN_WINDOW
-                );
-                let _ = webhook.notify(
-                    "Recovery limit exceeded — monitoring stopped",
-                    &detail,
-                    &format!("recovery-limit:{}", runtime.target.name),
-                );
-                let _ = append_event(paths, &detail);
+                stop_target_on_recovery_limit(runtime, "process absence", &mut webhook, paths);
                 continue;
             }
             runtime.launch_on_start = false;
@@ -1067,7 +1069,7 @@ pub fn run(
                     let _ = webhook.notify(
                         "Launch request accepted",
                         &detail,
-                        &format!("launch:{}", runtime.target.package),
+                        &format!("launch:{}", runtime.target.name),
                     );
                     let _ = append_event(
                         paths,
@@ -1098,7 +1100,7 @@ pub fn run(
                     let _ = webhook.notify(
                         "Launch request failed",
                         &detail,
-                        &format!("launch-failed:{}", runtime.target.package),
+                        &format!("launch-failed:{}", runtime.target.name),
                     );
                     let _ = append_event(
                         paths,
@@ -1144,6 +1146,7 @@ pub fn run(
         started_unix,
         started_at.elapsed().as_secs(),
     )?;
+    cleanup_owned_temp_screenshots();
     println!();
     let total_launches: u64 = targets.iter().map(|item| item.state.launches_started).sum();
     let _ = webhook.notify(
@@ -1157,6 +1160,72 @@ pub fn run(
     );
     ui::success("Monitoring stopped.");
     Ok(())
+}
+
+fn cleanup_owned_temp_screenshots() {
+    let prefix = format!("hoho-rejoiner-screen-{}-", std::process::id());
+    if let Ok(entries) = fs::read_dir(std::env::temp_dir()) {
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            if name.to_string_lossy().starts_with(&prefix) {
+                let _ = fs::remove_file(entry.path());
+            }
+        }
+    }
+}
+
+fn stop_target_on_recovery_limit(
+    runtime: &mut Runtime,
+    cause: &str,
+    webhook: &mut WebhookClient,
+    paths: &AppPaths,
+) {
+    runtime.terminal_stopped = true;
+    runtime.state.state = "stopped (recovery limit)".into();
+    runtime.state.last_error = format!(
+        "Automatic recovery limit exceeded (>{MAX_RECOVERIES_IN_WINDOW} relaunches in 15 minutes)"
+    );
+    // Stop the stuck Roblox app / MuMu VM consistently (best-effort) so it does not linger in an error state.
+    #[cfg(windows)]
+    let _ = match runtime.target.mumu_vm_index {
+        Some(vm_index) => crate::mumu::stop_quiet(vm_index),
+        None => runtime
+            .backend
+            .force_stop(&runtime.target.package)
+            .map(|_| ()),
+    };
+    #[cfg(not(windows))]
+    let _ = runtime.backend.force_stop(&runtime.target.package);
+
+    let detail = format!(
+        "{} ({}): relaunched more than {} times within 15 minutes ({cause}). Monitoring stopped for this target.",
+        runtime.target.name, runtime.target.package, MAX_RECOVERIES_IN_WINDOW
+    );
+    let _ = webhook.notify(
+        "Recovery limit exceeded — monitoring stopped",
+        &detail,
+        &format!("recovery-limit:{}", runtime.target.name),
+    );
+    let _ = append_event(paths, &detail);
+}
+
+fn format_utc_timestamp(unix_secs: u64) -> String {
+    let secs_of_day = unix_secs % 86_400;
+    let hour = secs_of_day / 3_600;
+    let minute = (secs_of_day % 3_600) / 60;
+    let second = secs_of_day % 60;
+    // Howard Hinnant's civil-from-days algorithm (UTC, valid for all Unix timestamps).
+    let z = (unix_secs / 86_400) as i64 + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097) as u64;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = y + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}:{second:02} UTC")
 }
 
 fn append_event(paths: &AppPaths, message: &str) -> Result<()> {
@@ -1175,11 +1244,12 @@ fn append_event(paths: &AppPaths, message: &str) -> Result<()> {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs();
+    let formatted_time = format_utc_timestamp(timestamp);
     let mut file = fs::OpenOptions::new()
         .create(true)
         .append(true)
         .open(&path)?;
-    writeln!(file, "[{timestamp}] {message}")?;
+    writeln!(file, "[{formatted_time}] {message}")?;
     file.flush()?;
     #[cfg(unix)]
     {
@@ -1218,9 +1288,28 @@ fn session_recovery_deadline(now: Instant, config: &GlobalConfig, failures: u32)
 }
 
 const MIN_HEALTHY_SESSION: Duration = Duration::from_secs(25);
+const MIN_HEALTHY_SESSION_UNKNOWN_OCR: Duration = Duration::from_secs(120);
 
 fn healthy_session_stable(running_since: Instant, now: Instant) -> bool {
     now.saturating_duration_since(running_since) >= MIN_HEALTHY_SESSION
+}
+
+/// Allows a sustained running session (120s+) with no error/disconnect/kick/ban/loading
+/// observation to reset consecutive failures even in experiences whose minimalist or
+/// non-English HUD returns `LoginState::Unknown`.
+fn healthy_session_can_reset_without_active_hud(
+    running_since: Instant,
+    now: Instant,
+    observation: Option<crate::login_state::LoginState>,
+) -> bool {
+    if now.saturating_duration_since(running_since) < MIN_HEALTHY_SESSION_UNKNOWN_OCR {
+        return false;
+    }
+    matches!(
+        observation,
+        None | Some(crate::login_state::LoginState::Unknown)
+            | Some(crate::login_state::LoginState::LikelyLoggedIn)
+    )
 }
 
 const STATUS_SNAPSHOT_INTERVAL: Duration = Duration::from_secs(5);
@@ -1888,5 +1977,46 @@ mod tests {
             last_written + Duration::from_secs(1),
             true
         ));
+    }
+
+    #[test]
+    fn sustained_non_error_unknown_ocr_resets_failures_after_two_minutes() {
+        use crate::login_state::LoginState::{ExperienceDisconnected, Loading, LoggedOut, Unknown};
+
+        let start = Instant::now();
+        assert!(!super::healthy_session_can_reset_without_active_hud(
+            start,
+            start + Duration::from_secs(119),
+            Some(Unknown),
+        ));
+        assert!(super::healthy_session_can_reset_without_active_hud(
+            start,
+            start + Duration::from_secs(120),
+            Some(Unknown),
+        ));
+        assert!(!super::healthy_session_can_reset_without_active_hud(
+            start,
+            start + Duration::from_secs(180),
+            Some(Loading),
+        ));
+        assert!(!super::healthy_session_can_reset_without_active_hud(
+            start,
+            start + Duration::from_secs(180),
+            Some(ExperienceDisconnected),
+        ));
+        assert!(!super::healthy_session_can_reset_without_active_hud(
+            start,
+            start + Duration::from_secs(180),
+            Some(LoggedOut),
+        ));
+    }
+
+    #[test]
+    fn formats_readable_utc_log_timestamps() {
+        assert_eq!(super::format_utc_timestamp(0), "1970-01-01 00:00:00 UTC");
+        assert_eq!(
+            super::format_utc_timestamp(1_704_067_200),
+            "2024-01-01 00:00:00 UTC"
+        );
     }
 }

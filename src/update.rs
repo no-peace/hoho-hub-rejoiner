@@ -103,8 +103,8 @@ pub fn check_and_prompt(paths: &AppPaths, force: bool) -> Result<CheckResult> {
         .set("Cache-Control", "no-cache, no-store, max-age=0")
         .call()
     {
-        Ok(response) => response.into_string().ok(),
-        Err(_) => None,
+        Ok(response) if response.get_url().starts_with("https://") => response.into_string().ok(),
+        _ => None,
     };
     let Some(manifest) = manifest_body
         .as_deref()
@@ -122,11 +122,9 @@ pub fn check_and_prompt(paths: &AppPaths, force: bool) -> Result<CheckResult> {
         Ok(value) if manifest.tag == format!("v{value}") => value,
         _ => return Ok(CheckResult::Unavailable),
     };
-    // Do not throttle future checks while the release channel is disabled.
-    // A maintainer may enable a release immediately after this check.
-    record_check(paths);
     let local = Version::parse(env!("CARGO_PKG_VERSION"))?;
     if remote <= local {
+        record_check(paths);
         return Ok(CheckResult::Current);
     }
 
@@ -143,9 +141,11 @@ pub fn check_and_prompt(paths: &AppPaths, force: bool) -> Result<CheckResult> {
     let mut answer = String::new();
     io::stdin().read_line(&mut answer)?;
     if !matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes") {
+        record_check(paths);
         return Ok(CheckResult::Declined(remote));
     }
     install_release(paths, &agent, &download_agent, &manifest)?;
+    record_check(paths);
     Ok(CheckResult::Available(remote))
 }
 
@@ -186,7 +186,7 @@ fn install_release(
         "https://api.github.com/repos/no-peace/hoho-hub-rejoiner/releases/tags/{}",
         manifest.tag
     );
-    let release_body = agent
+    let release_resp = agent
         .get(&api_url)
         .set(
             "User-Agent",
@@ -194,7 +194,11 @@ fn install_release(
         )
         .set("Accept", "application/vnd.github+json")
         .call()
-        .context("Could not retrieve the published GitHub release")?
+        .context("Could not retrieve the published GitHub release")?;
+    if !release_resp.get_url().starts_with("https://") {
+        bail!("GitHub release metadata redirected to a non-HTTPS URL.");
+    }
+    let release_body = release_resp
         .into_string()
         .context("GitHub returned an unreadable release response")?;
     let release: Release = serde_json::from_str(&release_body)
@@ -298,7 +302,7 @@ fn install_release(
             std::env::current_exe().context("Could not locate the installed executable")?;
         #[cfg(windows)]
         {
-            schedule_windows_update(&stage_dir, &staged, &current, &manifest.version)?;
+            schedule_windows_update(paths, &stage_dir, &staged, &current, &manifest.version)?;
             Ok(())
         }
         #[cfg(target_os = "android")]
@@ -347,42 +351,68 @@ fn install_release(
 
 #[cfg(windows)]
 fn schedule_windows_update(
+    paths: &AppPaths,
     stage_dir: &Path,
     staged: &Path,
     current: &Path,
     version: &str,
 ) -> Result<()> {
     let script = stage_dir.join("apply-update.ps1");
+    let log_path = paths.log_dir.join("update.log");
     let script_body = r#"
 param(
     [Parameter(Mandatory=$true)][string]$Target,
     [Parameter(Mandatory=$true)][string]$Staged,
     [Parameter(Mandatory=$true)][string]$Version,
-    [Parameter(Mandatory=$true)][int]$ParentPid
+    [Parameter(Mandatory=$true)][int]$ParentPid,
+    [Parameter(Mandatory=$true)][string]$LogPath
 )
 $ErrorActionPreference = "Stop"
 $backup = "$Target.rollback"
+function Move-WithRetry([string]$From, [string]$To) {
+    for ($i = 0; $i -lt 15; $i++) {
+        try {
+            Move-Item -LiteralPath $From -Destination $To -Force
+            return
+        }
+        catch {
+            if ($i -eq 14) { throw }
+            Start-Sleep -Milliseconds 300
+        }
+    }
+}
 try {
     Wait-Process -Id $ParentPid -ErrorAction SilentlyContinue
-    if (Test-Path $backup) { Remove-Item $backup -Force }
-    Move-Item $Target $backup
+    Start-Sleep -Milliseconds 200
+    if (Test-Path -LiteralPath $backup) { Remove-Item -LiteralPath $backup -Force -ErrorAction SilentlyContinue }
+    Move-WithRetry $Target $backup
     try {
-        Move-Item $Staged $Target
+        Move-WithRetry $Staged $Target
         $reported = (& $Target --version | Out-String).Trim()
         $reportedVersion = ($reported -split '\s+')[-1]
         if ($LASTEXITCODE -ne 0 -or $reportedVersion -cne $Version) {
-            throw "Updated executable failed its exact version check."
+            throw "Updated executable failed its exact version check (got '$reportedVersion', expected '$Version')."
         }
     }
     catch {
-        if (Test-Path $Target) { Remove-Item $Target -Force }
-        if (Test-Path $backup) { Move-Item $backup $Target }
+        if (Test-Path -LiteralPath $Target) { Remove-Item -LiteralPath $Target -Force -ErrorAction SilentlyContinue }
+        if (Test-Path -LiteralPath $backup) { Move-WithRetry $backup $Target }
         throw
     }
-    if (Test-Path $backup) { Remove-Item $backup -Force -ErrorAction SilentlyContinue }
+    if (Test-Path -LiteralPath $backup) { Remove-Item -LiteralPath $backup -Force -ErrorAction SilentlyContinue }
+}
+catch {
+    try {
+        $parent = Split-Path -Parent $LogPath
+        if ($parent) { New-Item -ItemType Directory -Force -Path $parent | Out-Null }
+        $stamp = [DateTimeOffset]::UtcNow.ToString("yyyy-MM-dd HH:mm:ss 'UTC'")
+        Add-Content -LiteralPath $LogPath -Value "[$stamp] Windows self-update to v$Version failed: $($_.Exception.Message)"
+    }
+    catch {}
+    throw
 }
 finally {
-    Remove-Item (Split-Path -Parent $Staged) -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath (Split-Path -Parent $Staged) -Recurse -Force -ErrorAction SilentlyContinue
 }
 "#;
     fs::write(&script, script_body).context("Could not prepare the Windows update helper")?;
@@ -403,6 +433,8 @@ finally {
         .arg(version)
         .arg("-ParentPid")
         .arg(std::process::id().to_string())
+        .arg("-LogPath")
+        .arg(&log_path)
         .spawn()
         .context("Could not start the Windows update helper")?;
     Ok(())
@@ -424,6 +456,9 @@ fn download_to(agent: &ureq::Agent, url: &str, path: &Path) -> Result<()> {
         )
         .call()
         .context("Could not download the release binary")?;
+    if !response.get_url().starts_with("https://") {
+        bail!("Release binary download redirected to a non-HTTPS URL.");
+    }
     let mut file = fs::File::create(path)?;
     let mut limited = response.into_reader().take(MAX_BINARY_BYTES + 1);
     let written = io::copy(&mut limited, &mut file)?;
@@ -436,14 +471,18 @@ fn download_to(agent: &ureq::Agent, url: &str, path: &Path) -> Result<()> {
 }
 
 fn read_url(agent: &ureq::Agent, url: &str) -> Result<String> {
-    agent
+    let response = agent
         .get(url)
         .set(
             "User-Agent",
             concat!("Hoho-Rejoiner/", env!("CARGO_PKG_VERSION")),
         )
         .call()
-        .context("Could not download release checksums")?
+        .context("Could not download release checksums")?;
+    if !response.get_url().starts_with("https://") {
+        bail!("Release checksum download redirected to a non-HTTPS URL.");
+    }
+    response
         .into_string()
         .context("Release checksum file is not valid text")
 }

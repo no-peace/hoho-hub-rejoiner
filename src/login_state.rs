@@ -132,6 +132,8 @@ const DISCONNECT_MARKERS: &[&str] = &[
     "disconnected from the game",
     "disconnected from this experience",
     "you were disconnected from this experience",
+    "roblox has stopped",
+    "left the game",
 ];
 
 #[cfg(windows)]
@@ -319,10 +321,12 @@ pub fn classify(xml: &str, expected_package: &str) -> Result<LoginState> {
     }
 
     let kick_phrases = [
+        "you were kicked",
         "you were kicked from this experience",
         "you have been kicked from this experience",
         "kicked by the experience",
         "kicked from this experience",
+        "kicked from the game",
         "unexpected client behavior",
     ];
     let kick_code_markers = ["error code: 268", "error code 268"];
@@ -495,10 +499,12 @@ pub fn classify_ocr(text: &str) -> LoginState {
     }
 
     let kick_markers = [
+        "you were kicked",
         "you were kicked from this experience",
         "you have been kicked from this experience",
         "kicked by the experience",
         "kicked from this experience",
+        "kicked from the game",
         "unexpected client behavior",
     ];
     let kick_code_markers = ["error code: 268", "error code 268"];

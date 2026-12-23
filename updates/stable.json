@@ -2,7 +2,7 @@
   "schema_version": 1,
   "enabled": true,
   "channel": "stable",
-  "version": "0.1.4",
-  "tag": "v0.1.4",
-  "apk_version": "0.6.7"
+  "version": "0.1.5",
+  "tag": "v0.1.5",
+  "apk_version": "0.6.8"
 }

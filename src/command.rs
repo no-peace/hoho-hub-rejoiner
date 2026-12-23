@@ -25,7 +25,6 @@ impl CommandOutput {
 /// Output from a command whose two captured streams have independent byte
 /// limits. Readers continue draining after reaching their limit so the child
 /// cannot block forever on a full pipe.
-#[cfg_attr(not(windows), allow(dead_code))]
 pub struct BoundedCommandOutput {
     pub output: CommandOutput,
     pub stdout_truncated: bool,
@@ -33,7 +32,6 @@ pub struct BoundedCommandOutput {
 }
 
 /// Result of a command whose binary stdout is streamed directly to a file.
-#[cfg_attr(not(windows), allow(dead_code))]
 pub struct FileCommandOutput {
     pub status: ExitStatus,
     pub timed_out: bool,
@@ -41,7 +39,6 @@ pub struct FileCommandOutput {
     pub stdout_truncated: bool,
 }
 
-#[cfg_attr(not(windows), allow(dead_code))]
 impl FileCommandOutput {
     pub fn success(&self) -> bool {
         self.status.success() && !self.timed_out && !self.stdout_truncated
@@ -122,7 +119,6 @@ pub fn run(program: &str, args: &[&str], timeout: Duration) -> Result<CommandOut
 
 /// Execute a command while bounding stdout and stderr independently.
 /// Truncation is explicit; callers must not treat partial output as complete.
-#[cfg_attr(not(windows), allow(dead_code))]
 pub fn run_bounded(
     program: &str,
     args: &[&str],
@@ -135,7 +131,6 @@ pub fn run_bounded(
 
 /// Execute a command while streaming binary stdout to a file instead of
 /// buffering it in memory or converting it to UTF-8.
-#[cfg_attr(not(windows), allow(dead_code))]
 pub fn run_stdout_to_file(
     program: &str,
     args: &[&str],

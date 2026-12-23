@@ -123,7 +123,11 @@ object RootHelper {
      * is unavailable on Android < 11 or multi-display emulators). Writes strictly
      * inside the app's private cache directory.
      */
-    suspend fun captureScreenToCache(context: Context, destFile: java.io.File): Boolean =
+    suspend fun captureScreenToCache(
+        context: Context,
+        destFile: java.io.File,
+        displayId: Int = android.view.Display.DEFAULT_DISPLAY,
+    ): Boolean =
         withContext(Dispatchers.IO) {
             try {
                 val cacheRoot = context.cacheDir.canonicalFile.toPath()
@@ -135,7 +139,12 @@ object RootHelper {
                 if (!shell.isRoot) return@withContext false
 
                 val destQuoted = "'" + canonical.absolutePath.replace("'", "'\\''") + "'"
-                val command = Shell.cmd("screencap -p $destQuoted && chmod 644 $destQuoted").enqueue()
+                val captureCmd = if (displayId > 0) {
+                    "(screencap -d $displayId -p $destQuoted || screencap -p $destQuoted) && chmod 644 $destQuoted"
+                } else {
+                    "screencap -p $destQuoted && chmod 644 $destQuoted"
+                }
+                val command = Shell.cmd(captureCmd).enqueue()
                 val ok = try {
                     command.get(8, TimeUnit.SECONDS).isSuccess
                 } finally {

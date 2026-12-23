@@ -97,10 +97,8 @@ else
     echo "Warning: No release signing keystore configured; building debug-signed APK." >&2
 fi
 
-BUILD_DIR="/tmp/hoho-rejoiner-apk-build"
+BUILD_DIR="$(mktemp -d "${TMPDIR:-/tmp}/hoho-rejoiner-apk-build.XXXXXX")"
 trap 'rm -rf "$BUILD_DIR"' EXIT
-rm -rf "$BUILD_DIR"
-mkdir -p "$BUILD_DIR"
 tar -C "$REPO_ROOT/android" --exclude='.gradle' --exclude='build' --exclude='app/build' -cf - . | tar -C "$BUILD_DIR" -xf -
 (
     cd "$BUILD_DIR"
