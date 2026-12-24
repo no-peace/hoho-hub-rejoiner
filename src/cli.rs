@@ -1,11 +1,11 @@
 #[cfg(windows)]
 use crate::mumu;
 use crate::{
-    adb, commands, config, control, doctor, paths::AppPaths, roblox_api, ui, uninstall, update,
+    adb, commands, config, control, doctor, monitor, paths::AppPaths, roblox_api, tui, ui,
+    uninstall, update,
 };
 use anyhow::Result;
 use clap::{Parser, Subcommand};
-use std::io::IsTerminal;
 
 pub(super) const VERSION: &str = env!("CARGO_PKG_VERSION");
 #[derive(Debug, Parser)]
@@ -209,44 +209,74 @@ pub fn run() -> Result<()> {
     let cli = Cli::parse();
     ui::set_color_enabled(!cli.no_color);
     let paths = AppPaths::discover()?;
-    if cli.command.is_none() && std::io::stdin().is_terminal() && std::io::stdout().is_terminal() {
-        match update::check_and_prompt(&paths, false) {
-            Ok(update::CheckResult::Available(version)) => {
-                #[cfg(windows)]
-                ui::success(&format!(
-                    "Downloaded update v{version}. Exiting so the replacement can complete; relaunch Rejoiner in a moment."
-                ));
-                #[cfg(not(windows))]
-                ui::success(&format!(
-                    "Installed update v{version}. Relaunch Rejoiner to use the new version."
-                ));
-                return Ok(());
+    if cli.command.is_none() && tui::is_interactive() {
+        let tui_session = tui::TerminalGuard::enter().ok();
+        let mut exit_summary: Option<String> = None;
+
+        if update::is_due_for_check(&paths) {
+            match config::show_startup_update_check(&paths) {
+                Ok(true) => {
+                    drop(tui_session);
+                    let msg = if cfg!(windows) {
+                        "Update downloaded and scheduled — relaunch Hoho Rejoiner in a moment."
+                    } else {
+                        "Update installed — relaunch Hoho Rejoiner to use the new version."
+                    };
+                    tui::print_goodbye(Some(msg));
+                    return Ok(());
+                }
+                Ok(false) => {}
+                Err(error) => {
+                    let _ = config::show_error_screen("UPDATE CHECK FAILED", &error);
+                }
             }
-            Ok(update::CheckResult::Declined(version)) => {
-                ui::info(&format!(
-                    "Update v{version} skipped. You can install it later from the main menu."
-                ));
-            }
-            Ok(update::CheckResult::Unavailable) => {
-                ui::info("Update check unavailable; continuing with the installed version.");
-            }
-            Ok(update::CheckResult::Current)
-            | Ok(update::CheckResult::Disabled)
-            | Ok(update::CheckResult::NotInteractive)
-            | Ok(update::CheckResult::Throttled) => {}
-            Err(error) => ui::warning(&format!(
-                "Update check failed; continuing normally: {error:#}"
-            )),
         }
-        match config::run_menu(&paths)? {
-            config::MenuOutcome::StartTarget(account) => {
-                return commands::start_monitor(&paths, Some(&account), false);
+
+        loop {
+            match config::run_menu(&paths)? {
+                config::MenuOutcome::StartTarget(account) => {
+                    match commands::start_monitor_outcome(&paths, Some(&account), false) {
+                        Ok(Some(outcome)) => {
+                            exit_summary = Some(format!(
+                                "Monitor session ended · Uptime {} · Confirmed cold starts: {}",
+                                monitor::format_monitor_uptime(outcome.uptime_secs),
+                                outcome.total_launches
+                            ));
+                            if !config::show_monitor_stopped_screen(&outcome)? {
+                                break;
+                            }
+                        }
+                        Ok(None) => {}
+                        Err(error) => {
+                            config::show_error_screen("COULD NOT START MONITOR", &error)?;
+                        }
+                    }
+                }
+                config::MenuOutcome::StartAll => {
+                    match commands::start_monitor_outcome(&paths, None, true) {
+                        Ok(Some(outcome)) => {
+                            exit_summary = Some(format!(
+                                "Monitor session ended · Uptime {} · Confirmed cold starts: {}",
+                                monitor::format_monitor_uptime(outcome.uptime_secs),
+                                outcome.total_launches
+                            ));
+                            if !config::show_monitor_stopped_screen(&outcome)? {
+                                break;
+                            }
+                        }
+                        Ok(None) => {}
+                        Err(error) => {
+                            config::show_error_screen("COULD NOT START MONITOR", &error)?;
+                        }
+                    }
+                }
+                config::MenuOutcome::Exit => break,
             }
-            config::MenuOutcome::StartAll => {
-                return commands::start_monitor(&paths, None, true);
-            }
-            config::MenuOutcome::Exit => return Ok(()),
         }
+
+        drop(tui_session);
+        tui::print_goodbye(exit_summary.as_deref());
+        return Ok(());
     }
     match cli.command.unwrap_or(Commands::Status { json: false }) {
         Commands::Doctor { check_root } => doctor::run(&paths, check_root),

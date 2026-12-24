@@ -11,7 +11,10 @@ use migrate::{find_legacy_config, migrate_legacy_config};
 pub use schema::{AppConfig, GlobalConfig, TargetConfig};
 #[cfg(test)]
 use validate::{parse_public_place_id, valid_roblox_link};
-pub use wizard::{print_setup_guides, run_add_target, run_menu, run_setup, MenuOutcome};
+pub use wizard::{
+    print_setup_guides, run_add_target, run_menu, run_setup, show_error_screen,
+    show_monitor_stopped_screen, show_startup_update_check, MenuOutcome,
+};
 
 impl AppConfig {
     pub fn load(path: &Path) -> Result<Self> {

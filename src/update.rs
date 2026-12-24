@@ -293,6 +293,10 @@ pub fn check_and_prompt(paths: &AppPaths, force: bool) -> Result<CheckResult> {
     Ok(CheckResult::Available(update.remote))
 }
 
+pub fn is_due_for_check(paths: &AppPaths) -> bool {
+    cfg!(any(windows, target_os = "android")) && due_for_check(paths)
+}
+
 fn due_for_check(paths: &AppPaths) -> bool {
     let file = paths.runtime_dir.join("last-update-check");
     let last = fs::read_to_string(file)

@@ -4,23 +4,143 @@ use crate::{
     device::DeviceBackend,
     fsutil,
     paths::AppPaths,
-    ui,
+    tui, ui,
     webhook::WebhookClient,
 };
 use anyhow::{Context, Result};
+use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
 use serde::Serialize;
 use std::{
+    collections::VecDeque,
     fs,
     io::{self, IsTerminal, Write},
     path::Path,
     sync::{
         atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, TryRecvError},
-        Arc,
+        Arc, Mutex, OnceLock,
     },
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+
+#[derive(Clone, Debug)]
+pub struct MonitorOutcome {
+    pub uptime_secs: u64,
+    pub total_launches: u64,
+    pub all_targets_stopped: bool,
+}
+
+type CtrlcSlot = Mutex<Option<(Arc<AtomicBool>, thread::Thread)>>;
+static CTRLC_SLOT: OnceLock<CtrlcSlot> = OnceLock::new();
+static CTRLC_INSTALLED: OnceLock<Result<(), String>> = OnceLock::new();
+
+struct CtrlcRegistration;
+
+impl Drop for CtrlcRegistration {
+    fn drop(&mut self) {
+        if let Some(slot) = CTRLC_SLOT.get() {
+            if let Ok(mut guard) = slot.lock() {
+                *guard = None;
+            }
+        }
+    }
+}
+
+fn register_ctrlc_target(
+    running: Arc<AtomicBool>,
+    monitor_thread: thread::Thread,
+) -> Result<CtrlcRegistration> {
+    let slot = CTRLC_SLOT.get_or_init(|| Mutex::new(None));
+    if let Ok(mut guard) = slot.lock() {
+        *guard = Some((running, monitor_thread));
+    }
+    let installed = CTRLC_INSTALLED.get_or_init(|| {
+        ctrlc::set_handler(move || {
+            if let Some(slot) = CTRLC_SLOT.get() {
+                if let Ok(guard) = slot.lock() {
+                    if let Some((flag, thread)) = guard.as_ref() {
+                        flag.store(false, Ordering::SeqCst);
+                        thread.unpark();
+                    }
+                }
+            }
+        })
+        .map_err(|error| error.to_string())
+    });
+    if let Err(reason) = installed {
+        anyhow::bail!("Could not install Ctrl+C handler: {reason}");
+    }
+    Ok(CtrlcRegistration)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MonitorInput {
+    None,
+    Resize,
+    Stop,
+}
+
+fn poll_monitor_input(timeout: Duration, running: &Arc<AtomicBool>) -> MonitorInput {
+    let mut signal = MonitorInput::None;
+    if event::poll(timeout).unwrap_or(false) {
+        while event::poll(Duration::ZERO).unwrap_or(false) {
+            match event::read() {
+                Ok(Event::Resize(_, _)) => {
+                    if signal != MonitorInput::Stop {
+                        signal = MonitorInput::Resize;
+                    }
+                }
+                Ok(Event::Key(key))
+                    if matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat) =>
+                {
+                    let is_ctrl_c = key.modifiers.contains(KeyModifiers::CONTROL)
+                        && matches!(key.code, KeyCode::Char('c') | KeyCode::Char('C'));
+                    let is_stop_key = !key.modifiers.contains(KeyModifiers::CONTROL)
+                        && matches!(
+                            key.code,
+                            KeyCode::Char('s')
+                                | KeyCode::Char('S')
+                                | KeyCode::Char('q')
+                                | KeyCode::Char('Q')
+                                | KeyCode::Esc
+                                | KeyCode::Enter
+                                | KeyCode::Char(' ')
+                        );
+                    if is_ctrl_c || is_stop_key {
+                        running.store(false, Ordering::SeqCst);
+                        signal = MonitorInput::Stop;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    signal
+}
+
+fn push_activity(
+    activity: &mut VecDeque<(ui::Tone, String)>,
+    started_at: Instant,
+    in_hud: bool,
+    tone: ui::Tone,
+    message: impl Into<String>,
+) {
+    let msg = message.into();
+    if !in_hud {
+        match tone {
+            ui::Tone::Green => ui::success(&msg),
+            ui::Tone::Amber => ui::warning(&msg),
+            ui::Tone::Red => ui::error(&msg),
+            _ => ui::info(&msg),
+        }
+    }
+    let stamp = format_monitor_uptime(started_at.elapsed().as_secs());
+    activity.push_back((tone, format!("[{stamp}] {msg}")));
+    while activity.len() > 24 {
+        activity.pop_front();
+    }
+}
 
 #[derive(Clone, Serialize)]
 struct TargetStatus {
@@ -82,7 +202,7 @@ pub fn run(
     paths: &AppPaths,
     initial_target: Option<TargetConfig>,
     backends: Vec<Box<dyn DeviceBackend>>,
-) -> Result<()> {
+) -> Result<MonitorOutcome> {
     if backends.len() != config.targets.len() {
         anyhow::bail!("The monitor needs exactly one device backend for each configured account.");
     }
@@ -99,13 +219,15 @@ pub fn run(
             None::<ControlServer>
         }
     };
-    let signal_flag = Arc::clone(&running);
-    let monitor_thread = thread::current();
-    ctrlc::set_handler(move || {
-        signal_flag.store(false, Ordering::SeqCst);
-        monitor_thread.unpark();
-    })
-    .context("Could not install Ctrl+C handler")?;
+    let _ctrlc_guard = register_ctrlc_target(Arc::clone(&running), thread::current())?;
+
+    let mut hud_guard = if tui::is_interactive() {
+        tui::TerminalGuard::enter().ok()
+    } else {
+        None
+    };
+    let in_hud = hud_guard.is_some();
+
     // The control server acquires the single-instance lock before monitoring.
     // A selected launch is queued for the monitor loop instead of performing
     // device I/O here, so a temporary startup disconnect cannot abort monitoring.
@@ -160,7 +282,69 @@ pub fn run(
         })
         .collect();
 
+    let started_at = Instant::now();
+    let started_unix = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    let ocr_enabled = crate::ocr::is_available();
+    let mut activity: VecDeque<(ui::Tone, String)> = VecDeque::new();
+    let enabled_count = targets.iter().filter(|item| item.target.enabled).count();
+    let detection_summary = if ocr_enabled {
+        "Process checks + periodic Roblox error-screen checks (local OCR)"
+    } else if cfg!(windows) {
+        "Process checks (install a Windows OCR language pack for disconnect-screen OCR)"
+    } else {
+        "Process checks (install 'pkg install tesseract' for disconnect-screen OCR)"
+    };
+
+    if !in_hud {
+        ui::header("Hoho Rejoiner · Monitor", env!("CARGO_PKG_VERSION"));
+        println!(
+            "  Mode       Foreground · {}",
+            targets
+                .first()
+                .map(|runtime| runtime.backend.name())
+                .unwrap_or("no device")
+        );
+        println!("  Targets    {enabled_count}");
+        println!("  Stop       {}", stop_hint());
+        println!("  Detection  {detection_summary}");
+        println!();
+    } else {
+        push_activity(
+            &mut activity,
+            started_at,
+            in_hud,
+            ui::Tone::Cyan,
+            format!(
+                "Monitoring {enabled_count} account(s) · {}",
+                if ocr_enabled {
+                    "Process + OCR active"
+                } else {
+                    "Process checks active"
+                }
+            ),
+        );
+        let initial_dashboard = status_text(&targets);
+        render_status(
+            hud_guard.as_mut(),
+            &targets,
+            &initial_dashboard,
+            "",
+            0,
+            &activity,
+            ocr_enabled,
+        );
+    }
+
     for runtime in &mut targets {
+        if !running.load(Ordering::SeqCst) {
+            break;
+        }
+        if in_hud && poll_monitor_input(Duration::ZERO, &running) == MonitorInput::Stop {
+            break;
+        }
         if !runtime.target.enabled {
             continue;
         }
@@ -173,14 +357,23 @@ pub fn run(
                 runtime.state.state = "unavailable".into();
                 runtime.state.last_error =
                     "Configured Roblox package is not installed on this device".into();
-                ui::warning(&format!(
-                    "{} · {}",
-                    runtime.state.name, runtime.state.last_error
-                ));
+                push_activity(
+                    &mut activity,
+                    started_at,
+                    in_hud,
+                    ui::Tone::Amber,
+                    format!("{} · {}", runtime.state.name, runtime.state.last_error),
+                );
             }
             Err(error) => {
                 let detail = record_device_error(runtime, &config.global, &error);
-                ui::warning(&format!("{} · {detail}", runtime.state.name));
+                push_activity(
+                    &mut activity,
+                    started_at,
+                    in_hud,
+                    ui::Tone::Amber,
+                    format!("{} · {detail}", runtime.state.name),
+                );
                 let _ = webhook.notify(
                     "Device temporarily unavailable",
                     &format!("{}\n{detail}", runtime.state.name),
@@ -191,30 +384,6 @@ pub fn run(
         }
     }
 
-    ui::header("Hoho Rejoiner · Monitor", env!("CARGO_PKG_VERSION"));
-    println!(
-        "  Mode       Foreground · {}",
-        targets
-            .first()
-            .map(|runtime| runtime.backend.name())
-            .unwrap_or("no device")
-    );
-    println!(
-        "  Targets    {}",
-        targets.iter().filter(|item| item.target.enabled).count()
-    );
-    println!("  Stop       {}", stop_hint());
-    let ocr_enabled = crate::ocr::is_available();
-    let detection_summary = if ocr_enabled {
-        "Process checks + periodic Roblox error-screen checks (local OCR)"
-    } else if cfg!(windows) {
-        "Process checks (install a Windows OCR language pack for disconnect-screen OCR)"
-    } else {
-        "Process checks (install 'pkg install tesseract' for disconnect-screen OCR)"
-    };
-    println!("  Detection  {detection_summary}");
-    println!();
-    let enabled_count = targets.iter().filter(|item| item.target.enabled).count();
     let start_webhook_body = if ocr_enabled {
         format!(
             "Monitoring {enabled_count} configured Roblox target(s) with process checks and periodic visual session inspection."
@@ -230,20 +399,32 @@ pub fn run(
         &format!("Monitor started; enabled targets: {enabled_count}"),
     );
 
-    let started_at = Instant::now();
-    let started_unix = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs();
     let mut last_status = Instant::now();
     let mut last_snapshot = Instant::now();
     let mut last_dashboard = String::new();
+    let mut all_targets_stopped = false;
     let mut last_terminal_size = if io::stdout().is_terminal() {
         crossterm::terminal::size().ok()
     } else {
         None
     };
+    if in_hud && running.load(Ordering::SeqCst) {
+        let dashboard = status_text(&targets);
+        render_status(
+            hud_guard.as_mut(),
+            &targets,
+            &dashboard,
+            &last_dashboard,
+            started_at.elapsed().as_secs(),
+            &activity,
+            ocr_enabled,
+        );
+        last_dashboard = dashboard;
+    }
     while running.load(Ordering::SeqCst) {
+        if in_hud && poll_monitor_input(Duration::ZERO, &running) == MonitorInput::Stop {
+            break;
+        }
         let now = Instant::now();
         let any_active_target = targets.iter().any(|runtime| {
             runtime.target.enabled
@@ -251,16 +432,26 @@ pub fn run(
                 && runtime.state.state != "unavailable"
         });
         if !any_active_target {
+            all_targets_stopped = true;
             let dashboard = status_text(&targets);
-            if dashboard != last_dashboard {
+            push_activity(
+                &mut activity,
+                started_at,
+                in_hud,
+                ui::Tone::Amber,
+                "All enabled targets stopped or became unavailable. Exiting monitor.",
+            );
+            if dashboard != last_dashboard || in_hud {
                 render_status(
+                    hud_guard.as_mut(),
                     &targets,
                     &dashboard,
                     &last_dashboard,
                     started_at.elapsed().as_secs(),
+                    &activity,
+                    ocr_enabled,
                 );
             }
-            ui::warning("All enabled targets have stopped or become unavailable. Exiting monitor.");
             let _ = append_event(
                 paths,
                 "All enabled targets reached a terminal stopped/unavailable state; exiting monitor.",
@@ -590,7 +781,13 @@ pub fn run(
                     };
                     if let Err(error) = stop_check {
                         let detail = record_device_error(runtime, &config.global, &error);
-                        ui::warning(&format!("{} · {detail}", runtime.target.name));
+                        push_activity(
+                            &mut activity,
+                            started_at,
+                            in_hud,
+                            ui::Tone::Amber,
+                            format!("{} · {detail}", runtime.target.name),
+                        );
                         let _ = webhook.notify(
                             "Could not reset Roblox after experience kick",
                             &format!("{}\n{detail}", runtime.target.name),
@@ -665,7 +862,13 @@ pub fn run(
                 Err(error) => {
                     runtime.running_since = None;
                     let detail = record_device_error(runtime, &config.global, &error);
-                    ui::warning(&format!("{} · {detail}", runtime.target.name));
+                    push_activity(
+                        &mut activity,
+                        started_at,
+                        in_hud,
+                        ui::Tone::Amber,
+                        format!("{} · {detail}", runtime.target.name),
+                    );
                     let _ = webhook.notify(
                         "Device temporarily unavailable",
                         &format!("{}\n{detail}", runtime.target.name),
@@ -1032,7 +1235,13 @@ pub fn run(
                 Ok(was_running) => was_running,
                 Err(error) => {
                     let detail = record_device_error(runtime, &config.global, &error);
-                    ui::warning(&format!("{} · {detail}", runtime.target.name));
+                    push_activity(
+                        &mut activity,
+                        started_at,
+                        in_hud,
+                        ui::Tone::Amber,
+                        format!("{} · {detail}", runtime.target.name),
+                    );
                     let _ = webhook.notify(
                         "Device temporarily unavailable",
                         &format!("{}\n{detail}", runtime.target.name),
@@ -1052,14 +1261,27 @@ pub fn run(
                 && !try_record_recovery(&mut runtime.recent_recovery_timestamps, now)
             {
                 stop_target_on_recovery_limit(runtime, "process absence", &mut webhook, paths);
+                push_activity(
+                    &mut activity,
+                    started_at,
+                    in_hud,
+                    ui::Tone::Red,
+                    format!(
+                        "{} · Recovery limit reached (>5 relaunches in 15m)",
+                        runtime.target.name
+                    ),
+                );
                 continue;
             }
             runtime.launch_on_start = false;
             if is_initial_launch {
-                ui::info(&format!(
-                    "Opening saved experience '{}'...",
-                    runtime.target.name
-                ));
+                push_activity(
+                    &mut activity,
+                    started_at,
+                    in_hud,
+                    ui::Tone::Cyan,
+                    format!("Opening saved experience '{}'...", runtime.target.name),
+                );
             }
             runtime.state.state = "launching".into();
             match runtime.backend.launch(&runtime.target) {
@@ -1071,10 +1293,16 @@ pub fn run(
                         Instant::now() + Duration::from_secs(config.global.loading_timeout_seconds),
                     );
                     runtime.state.last_error.clear();
-                    ui::success(&format!(
-                        "{} · Android accepted cold-launch request",
-                        runtime.target.name
-                    ));
+                    push_activity(
+                        &mut activity,
+                        started_at,
+                        in_hud,
+                        ui::Tone::Green,
+                        format!(
+                            "{} · Android accepted cold-launch request",
+                            runtime.target.name
+                        ),
+                    );
                     let detail = format!("{} ({})\nAndroid accepted the launch request. A process observation is still required; this does not confirm a server join.", runtime.target.name, runtime.target.package);
                     let _ = webhook.notify(
                         "Launch request accepted",
@@ -1099,10 +1327,13 @@ pub fn run(
                         Instant::now()
                             + retry_delay(&config.global, runtime.state.consecutive_failures),
                     );
-                    ui::warning(&format!(
-                        "{} · {}",
-                        runtime.target.name, runtime.state.last_error
-                    ));
+                    push_activity(
+                        &mut activity,
+                        started_at,
+                        in_hud,
+                        ui::Tone::Amber,
+                        format!("{} · {}", runtime.target.name, runtime.state.last_error),
+                    );
                     let detail = format!(
                         "{} ({})\n{}",
                         runtime.target.name, runtime.target.package, runtime.state.last_error
@@ -1123,7 +1354,7 @@ pub fn run(
             }
         }
 
-        let is_tty = io::stdout().is_terminal();
+        let is_tty = in_hud || io::stdout().is_terminal();
         let current_size = if is_tty {
             crossterm::terminal::size().ok()
         } else {
@@ -1138,7 +1369,15 @@ pub fn run(
             let status_changed = dashboard != last_dashboard;
             let uptime_secs = started_at.elapsed().as_secs();
             if status_changed || is_tty {
-                render_status(&targets, &dashboard, &last_dashboard, uptime_secs);
+                render_status(
+                    hud_guard.as_mut(),
+                    &targets,
+                    &dashboard,
+                    &last_dashboard,
+                    uptime_secs,
+                    &activity,
+                    ocr_enabled,
+                );
             }
             if status_changed {
                 last_dashboard = dashboard;
@@ -1168,36 +1407,67 @@ pub fn run(
                 if remaining.is_zero() {
                     break;
                 }
-                thread::park_timeout(remaining.min(Duration::from_millis(100)));
+                let step = remaining.min(Duration::from_millis(80));
+                if in_hud {
+                    match poll_monitor_input(step, &running) {
+                        MonitorInput::Stop => break,
+                        MonitorInput::Resize => {
+                            last_terminal_size = crossterm::terminal::size().ok();
+                            let dashboard = status_text(&targets);
+                            render_status(
+                                hud_guard.as_mut(),
+                                &targets,
+                                &dashboard,
+                                &last_dashboard,
+                                started_at.elapsed().as_secs(),
+                                &activity,
+                                ocr_enabled,
+                            );
+                            last_dashboard = dashboard;
+                            last_status = Instant::now();
+                            continue;
+                        }
+                        MonitorInput::None => {}
+                    }
+                } else {
+                    thread::park_timeout(step);
+                }
                 if !running.load(Ordering::SeqCst) {
                     break;
                 }
                 let live_size = crossterm::terminal::size().ok();
-                if live_size != last_terminal_size {
-                    last_terminal_size = live_size;
+                let size_changed = live_size != last_terminal_size;
+                if size_changed || last_status.elapsed() >= Duration::from_secs(1) {
+                    if size_changed {
+                        last_terminal_size = live_size;
+                    }
                     let dashboard = status_text(&targets);
                     render_status(
+                        hud_guard.as_mut(),
                         &targets,
                         &dashboard,
                         &last_dashboard,
                         started_at.elapsed().as_secs(),
+                        &activity,
+                        ocr_enabled,
                     );
                     last_dashboard = dashboard;
+                    last_status = Instant::now();
                 }
             }
         } else {
             thread::park_timeout(wait);
         }
     }
+    let uptime_secs = started_at.elapsed().as_secs();
     write_snapshot(
         &paths.data_dir.join("status.json"),
         &targets,
         false,
         started_unix,
-        started_at.elapsed().as_secs(),
+        uptime_secs,
     )?;
     cleanup_owned_temp_screenshots();
-    println!();
     let total_launches: u64 = targets.iter().map(|item| item.state.launches_started).sum();
     let _ = webhook.notify(
         "Monitor stopped",
@@ -1208,8 +1478,16 @@ pub fn run(
         paths,
         &format!("Monitor stopped; confirmed cold starts: {total_launches}"),
     );
-    ui::success("Monitoring stopped.");
-    Ok(())
+    drop(hud_guard);
+    if !in_hud {
+        println!();
+        ui::success("Monitoring stopped. Thank you for using Hoho Rejoiner!");
+    }
+    Ok(MonitorOutcome {
+        uptime_secs,
+        total_launches,
+        all_targets_stopped,
+    })
 }
 
 fn cleanup_owned_temp_screenshots() {
@@ -1631,7 +1909,7 @@ fn status_text(targets: &[Runtime]) -> String {
     lines.push("Ctrl+C: stop monitor   |   rejoiner stop: stop from another terminal".into());
     lines.join("\n")
 }
-fn format_monitor_uptime(seconds: u64) -> String {
+pub(crate) fn format_monitor_uptime(seconds: u64) -> String {
     let hours = seconds / 3_600;
     let minutes = (seconds % 3_600) / 60;
     let secs = seconds % 60;
@@ -1658,19 +1936,34 @@ fn hud_pad_left(text: &str, width: usize) -> String {
     format!("{}{clipped}", " ".repeat(pad))
 }
 
-fn status_dashboard_hud(targets: &[Runtime], uptime_secs: u64) -> String {
+fn status_dashboard_hud(
+    targets: &[Runtime],
+    uptime_secs: u64,
+    activity: &VecDeque<(ui::Tone, String)>,
+    ocr_enabled: bool,
+) -> String {
     let (cols, rows) = crossterm::terminal::size().unwrap_or((84, 24));
     let enabled_states: Vec<&TargetStatus> = targets
         .iter()
         .filter(|runtime| runtime.target.enabled)
         .map(|runtime| &runtime.state)
         .collect();
-    status_dashboard_hud_for_size(&enabled_states, uptime_secs, cols, rows)
+    let activity_vec: Vec<(ui::Tone, String)> = activity.iter().cloned().collect();
+    status_dashboard_hud_for_size(
+        &enabled_states,
+        uptime_secs,
+        &activity_vec,
+        ocr_enabled,
+        cols,
+        rows,
+    )
 }
 
 fn status_dashboard_hud_for_size(
     targets: &[&TargetStatus],
     uptime_secs: u64,
+    activity: &[(ui::Tone, String)],
+    ocr_enabled: bool,
     cols: u16,
     rows: u16,
 ) -> String {
@@ -1733,6 +2026,14 @@ fn status_dashboard_hud_for_size(
     if failed > 0 {
         chips.push((format!("ATTENTION {failed}"), ui::Tone::Red));
     }
+    chips.push((
+        if ocr_enabled { "OCR ON" } else { "PROCESS" }.to_owned(),
+        if ocr_enabled {
+            ui::Tone::Violet
+        } else {
+            ui::Tone::Muted
+        },
+    ));
     let mut chip_row = String::new();
     let mut chip_used = 0usize;
     for (text, tone) in chips {
@@ -1853,23 +2154,31 @@ fn status_dashboard_hud_for_size(
         }
     }
 
-    // Fit body rows cleanly into available vertical space and pad to full terminal height
-    let bottom_chrome_rows = 3usize;
-    let body_budget = target_rows.saturating_sub(lines.len() + bottom_chrome_rows);
+    // Reserve bottom chrome: Stop action bar (2 rows) + footer (3 rows) = 5 rows.
+    let bottom_chrome_rows = 5usize;
+    let available_middle = target_rows.saturating_sub(lines.len() + bottom_chrome_rows);
+
+    // Reserve room for recent activity only when targets already fit with room to spare.
+    let activity_rows_to_show = if !activity.is_empty() && body_rows.len() + 3 <= available_middle {
+        (available_middle - body_rows.len() - 2)
+            .min(activity.len())
+            .min(5)
+    } else {
+        0
+    };
+    let activity_chrome = if activity_rows_to_show > 0 {
+        activity_rows_to_show + 2
+    } else {
+        0
+    };
+    let body_budget = available_middle.saturating_sub(activity_chrome);
+
     if body_budget == 0 {
-        // Extremely short terminal: show at most one row without crashing
         if let Some(first) = body_rows.into_iter().next() {
             lines.push(first);
         }
     } else if body_rows.len() <= body_budget {
         lines.extend(body_rows);
-        let target_before_bottom = target_rows.saturating_sub(bottom_chrome_rows);
-        if lines.len() < target_before_bottom {
-            let blank_row = format!("{bar}{}{bar}", " ".repeat(inner));
-            while lines.len() < target_before_bottom {
-                lines.push(blank_row.clone());
-            }
-        }
     } else {
         let shown = body_budget.saturating_sub(1);
         let hidden = body_rows.len().saturating_sub(shown);
@@ -1886,9 +2195,74 @@ fn status_dashboard_hud_for_size(
         ));
     }
 
+    // Pad vertical space between table and recent activity / stop bar
+    let target_before_activity = target_rows.saturating_sub(bottom_chrome_rows + activity_chrome);
+    if lines.len() < target_before_activity {
+        let blank_row = format!("{bar}{}{bar}", " ".repeat(inner));
+        while lines.len() < target_before_activity {
+            lines.push(blank_row.clone());
+        }
+    }
+
+    // Optional recent activity log panel inside the HUD
+    if activity_rows_to_show > 0 {
+        lines.push(border_mid.clone());
+        let act_title = hud_truncate("RECENT ACTIVITY", inner.saturating_sub(4));
+        let act_title_pad = inner.saturating_sub(crate::tui::display_width(&act_title) + 4);
+        lines.push(format!(
+            "{bar}  {}{}  {bar}",
+            ui::style_fg(ui::Tone::Muted, true, &act_title),
+            " ".repeat(act_title_pad)
+        ));
+        let skip = activity.len().saturating_sub(activity_rows_to_show);
+        for (tone, entry) in activity.iter().skip(skip) {
+            let icon = match tone {
+                ui::Tone::Green => "✓",
+                ui::Tone::Amber => "!",
+                ui::Tone::Red => "✕",
+                _ => "›",
+            };
+            let clipped = hud_truncate(&format!("{icon} {entry}"), inner.saturating_sub(4));
+            let pad = inner.saturating_sub(crate::tui::display_width(&clipped) + 4);
+            lines.push(format!(
+                "{bar}  {}{}  {bar}",
+                ui::style_fg(*tone, *tone != ui::Tone::Muted, &clipped),
+                " ".repeat(pad)
+            ));
+        }
+    }
+
+    // Interactive Stop Monitor bar (visible action right inside the HUD)
+    lines.push(border_mid.clone());
+    let stop_pill_text = "■ STOP MONITOR";
+    let stop_pill_w = crate::tui::display_width(stop_pill_text) + 2;
+    let stop_left_plain = hud_truncate(
+        "▸ [S / ESC / ENTER]  Stop Monitoring & Return to Menu",
+        inner.saturating_sub(stop_pill_w + 6),
+    );
+    let stop_left_w = crate::tui::display_width(&stop_left_plain);
+    let show_stop_pill = stop_left_w + 2 + stop_pill_w <= inner.saturating_sub(4);
+    if show_stop_pill {
+        let stop_gap = inner.saturating_sub(stop_left_w + stop_pill_w + 4);
+        lines.push(format!(
+            "{bar}  {}{}{}  {bar}",
+            ui::style_fg(ui::Tone::Red, true, &stop_left_plain),
+            " ".repeat(stop_gap),
+            ui::pill(ui::Tone::Red, stop_pill_text)
+        ));
+    } else {
+        let stop_clipped = hud_truncate("▸ [S / ESC] Stop Monitor", inner.saturating_sub(4));
+        let stop_pad = inner.saturating_sub(crate::tui::display_width(&stop_clipped) + 4);
+        lines.push(format!(
+            "{bar}  {}{}  {bar}",
+            ui::style_fg(ui::Tone::Red, true, &stop_clipped),
+            " ".repeat(stop_pad)
+        ));
+    }
+
     lines.push(border_mid);
     let hint = hud_truncate(
-        "Ctrl+C Stop Monitor · rejoiner stop (another terminal)",
+        "S / Q / Esc / Enter / Ctrl+C Stop Monitor · rejoiner stop (another terminal)",
         inner.saturating_sub(4),
     );
     let hint_pad = inner.saturating_sub(crate::tui::display_width(&hint) + 4);
@@ -1898,14 +2272,27 @@ fn status_dashboard_hud_for_size(
         " ".repeat(hint_pad)
     ));
     lines.push(border_bot);
-    // Joined without a trailing newline so full-height redraws never scroll the terminal
-    lines.join("\n")
+    // Joined with \r\n without a trailing newline so raw-mode full-height redraws never scroll or staircase.
+    lines.join("\r\n")
 }
 
-fn render_status(targets: &[Runtime], dashboard: &str, previous: &str, uptime_secs: u64) {
+fn render_status(
+    hud_guard: Option<&mut tui::TerminalGuard>,
+    targets: &[Runtime],
+    dashboard: &str,
+    previous: &str,
+    uptime_secs: u64,
+    activity: &VecDeque<(ui::Tone, String)>,
+    ocr_enabled: bool,
+) {
+    if let Some(guard) = hud_guard {
+        let hud = status_dashboard_hud(targets, uptime_secs, activity, ocr_enabled);
+        let _ = guard.draw(&hud);
+        return;
+    }
     let mut stdout = io::stdout();
     if stdout.is_terminal() {
-        let hud = status_dashboard_hud(targets, uptime_secs);
+        let hud = status_dashboard_hud(targets, uptime_secs, activity, ocr_enabled);
         // Synchronized Output + DECAWM off eliminates flicker and prevents wide glyphs from wrapping.
         let _ = write!(
             stdout,
@@ -2388,14 +2775,23 @@ mod tests {
             },
         ];
         let refs: Vec<&super::TargetStatus> = sample.iter().collect();
+        let activity = vec![(
+            crate::ui::Tone::Green,
+            "[00:05] Launch request accepted".into(),
+        )];
 
         for (cols, rows) in [(36, 16), (80, 24), (120, 32), (172, 46)] {
-            let hud = super::status_dashboard_hud_for_size(&refs, 125, cols, rows);
+            let hud = super::status_dashboard_hud_for_size(&refs, 125, &activity, true, cols, rows);
             assert!(
                 !hud.ends_with('\n') && !hud.ends_with('\r'),
                 "monitor HUD must not end with trailing newline at {cols}x{rows}"
             );
-            let lines: Vec<&str> = hud.split('\n').collect();
+            assert!(
+                strip_ansi(&hud).contains("Stop Monitor")
+                    || strip_ansi(&hud).contains("STOP MONITOR"),
+                "monitor HUD must include an explicit Stop Monitor control at {cols}x{rows}"
+            );
+            let lines: Vec<&str> = hud.split("\r\n").collect();
             assert_eq!(
                 lines.len(),
                 usize::from(rows),
@@ -2428,9 +2824,9 @@ mod tests {
             .collect();
         let refs: Vec<&super::TargetStatus> = many.iter().collect();
 
-        let hud = super::status_dashboard_hud_for_size(&refs, 42, 100, 16);
-        assert!(!hud.ends_with('\n'));
-        let lines: Vec<&str> = hud.split('\n').collect();
+        let hud = super::status_dashboard_hud_for_size(&refs, 42, &[], true, 100, 16);
+        assert!(!hud.ends_with('\n') && !hud.ends_with('\r'));
+        let lines: Vec<&str> = hud.split("\r\n").collect();
         assert_eq!(lines.len(), 16);
         assert!(strip_ansi(&hud).contains("more row(s)"));
         for line in lines {

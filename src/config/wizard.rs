@@ -847,9 +847,158 @@ pub fn print_setup_guides() {
     let _ = tui::show_viewer(&spec);
 }
 
+pub fn show_startup_update_check(paths: &AppPaths) -> Result<bool> {
+    let paths_owned = paths.clone();
+    let prog_spec = ProgressSpec::new("CHECKING FOR UPDATES", env!("CARGO_PKG_VERSION"))
+        .subtitle("GitHub Stable Channel · IPv4-first")
+        .initial_stage("Checking for updates...");
+    let check = tui::run_with_progress(&prog_spec, move |reporter| {
+        crate::update::check_manifest_with_progress(&paths_owned, false, &reporter)
+    })?;
+    match check {
+        crate::update::ManifestCheck::Available(update) => {
+            prompt_and_install_update_hud(paths, &update)
+        }
+        _ => Ok(false),
+    }
+}
+
+/// Shows an in-HUD summary screen after monitoring stops.
+/// Returns `Ok(true)` to return to the Main Menu, or `Ok(false)` to exit the app.
+pub fn show_monitor_stopped_screen(outcome: &crate::monitor::MonitorOutcome) -> Result<bool> {
+    let uptime = crate::monitor::format_monitor_uptime(outcome.uptime_secs);
+    let (banner_tone, banner_msg) = if outcome.all_targets_stopped {
+        (
+            Tone::Amber,
+            "All enabled targets stopped or became unavailable. Thank you for using Hoho Rejoiner!"
+                .into(),
+        )
+    } else {
+        (
+            Tone::Green,
+            "Monitoring stopped cleanly. Thank you for using Hoho Rejoiner!".into(),
+        )
+    };
+
+    let spec = MenuSpec::new("MONITORING STOPPED", env!("CARGO_PKG_VERSION"))
+        .subtitle("Session complete · All temporary screenshots cleaned")
+        .chip(format!("UP {uptime}"), Tone::Cyan)
+        .chip(format!("{} LAUNCHES", outcome.total_launches), Tone::Violet)
+        .banner(Some((banner_tone, banner_msg)))
+        .summary(format!(
+            "Session uptime: {uptime} · Confirmed cold starts: {}",
+            outcome.total_launches
+        ))
+        .item(
+            MenuItem::new("Return to Main Menu")
+                .hotkey('1')
+                .badge("MENU", Tone::Cyan)
+                .detail("Go back to Hoho Rejoiner main menu"),
+        )
+        .item(
+            MenuItem::new("Exit Hoho Rejoiner")
+                .hotkey('q')
+                .badge("EXIT", Tone::Muted)
+                .detail("Close Hoho Rejoiner cleanly"),
+        )
+        .initial_selection(0)
+        .footer("↑↓ Select · Enter Confirm · 1 Menu · Q / Esc Exit");
+
+    Ok(matches!(tui::select(&spec)?, Some(0)))
+}
+
+pub fn show_error_screen(title: &str, error: &anyhow::Error) -> Result<()> {
+    let mut viewer = ViewerSpec::new(title, env!("CARGO_PKG_VERSION"))
+        .subtitle(platform_subtitle())
+        .chip("ERROR", Tone::Red)
+        .banner(Some((
+            Tone::Red,
+            "Action could not be completed. Review the details below.".into(),
+        )))
+        .footer("↑↓ Scroll · Enter / Esc Return to Main Menu");
+
+    for line in format!("{error:#}").lines() {
+        viewer = viewer.line(ViewerLine::entry(Tone::Amber, "!", line));
+    }
+
+    let _ = tui::show_viewer(&viewer)?;
+    Ok(())
+}
+
+fn prompt_and_install_update_hud(
+    paths: &AppPaths,
+    update: &crate::update::AvailableUpdate,
+) -> Result<bool> {
+    let confirm_spec = MenuSpec::new("UPDATE AVAILABLE", env!("CARGO_PKG_VERSION"))
+        .subtitle("Verified SHA-256 GitHub Release")
+        .chip(format!("v{}", update.remote), Tone::Green)
+        .summary(format!(
+            "Installed: v{}  ->  Available: v{}",
+            update.local, update.remote
+        ))
+        .item(
+            MenuItem::new(format!("Download and install v{}", update.remote))
+                .hotkey('1')
+                .badge("INSTALL", Tone::Green)
+                .detail("Download binary, verify SHA-256 checksum, and schedule replacement"),
+        )
+        .item(
+            MenuItem::new("Skip this update")
+                .hotkey('2')
+                .detail("Keep current version and continue to menu"),
+        )
+        .footer("↑↓ Select · Enter Confirm · Esc Skip");
+    match tui::select(&confirm_spec)? {
+        Some(0) => {
+            let paths_owned = paths.clone();
+            let update_owned = update.clone();
+            let dl_spec = ProgressSpec::new("INSTALLING UPDATE", env!("CARGO_PKG_VERSION"))
+                .subtitle(format!("v{} -> v{}", update.local, update.remote))
+                .initial_stage("Preparing download...");
+            match tui::run_with_progress(&dl_spec, move |reporter| {
+                crate::update::install_update_with_progress(&paths_owned, &update_owned, &reporter)
+            }) {
+                Ok(()) => {
+                    let msg = if cfg!(windows) {
+                        format!(
+                            "Downloaded v{}. Thank you for using Hoho Rejoiner! Exiting so replacement can finish.",
+                            update.remote
+                        )
+                    } else {
+                        format!(
+                            "Installed v{}. Thank you for using Hoho Rejoiner! Relaunch Rejoiner to apply.",
+                            update.remote
+                        )
+                    };
+                    let viewer = ViewerSpec::new("UPDATE READY", env!("CARGO_PKG_VERSION"))
+                        .chip("INSTALLED", Tone::Green)
+                        .banner(Some((Tone::Green, msg)))
+                        .line(ViewerLine::kv(
+                            "Version",
+                            format!("v{}", update.remote),
+                            Tone::Green,
+                        ))
+                        .footer("Press Enter / Esc to exit and apply update");
+                    let _ = tui::show_viewer(&viewer);
+                    Ok(true)
+                }
+                Err(error) => {
+                    show_error_screen("UPDATE FAILED", &error)?;
+                    Ok(false)
+                }
+            }
+        }
+        _ => {
+            crate::update::record_declined_check(paths);
+            Ok(false)
+        }
+    }
+}
+
 pub fn run_menu(paths: &AppPaths) -> Result<MenuOutcome> {
     paths.ensure_directories()?;
     paths.cleanup_unused_data();
+    let mut banner: Option<(Tone, String)> = None;
     if !paths.config_file.exists() {
         if let Some(source) = find_legacy_config() {
             let raw = fs::read_to_string(&source)?;
@@ -860,24 +1009,30 @@ pub fn run_menu(paths: &AppPaths) -> Result<MenuOutcome> {
                 )
             })?;
             imported.save(&paths.config_file)?;
-            ui::success(&format!(
-                "Imported {} account(s) and {} game(s) from your old configuration.",
-                imported.targets.len(),
-                imported.games.len()
+            banner = Some((
+                Tone::Green,
+                format!(
+                    "Imported {} account(s) and {} game(s) from your old configuration.",
+                    imported.targets.len(),
+                    imported.games.len()
+                ),
             ));
         } else {
-            ui::header("Hoho Rejoiner · First setup", env!("CARGO_PKG_VERSION"));
-            ui::info("No accounts are configured yet. Let's add your first Roblox account.");
+            if !tui::is_interactive() {
+                ui::header("Hoho Rejoiner · First setup", env!("CARGO_PKG_VERSION"));
+                ui::info("No accounts are configured yet. Let's add your first Roblox account.");
+            }
             run_setup(paths)?;
         }
     }
 
-    let mut banner: Option<(Tone, String)> = None;
     let mut last_idx: usize = 0;
 
     loop {
         if !paths.config_file.exists() {
-            ui::info("No saved configuration exists. Run 'rejoiner setup' to add accounts.");
+            if !tui::is_interactive() {
+                ui::info("No saved configuration exists. Run 'rejoiner setup' to add accounts.");
+            }
             return Ok(MenuOutcome::Exit);
         }
         let config = AppConfig::load(&paths.config_file)?;
@@ -1099,7 +1254,14 @@ pub fn run_menu(paths: &AppPaths) -> Result<MenuOutcome> {
 
 fn start_monitoring_picker(config: &AppConfig) -> Result<Option<MenuOutcome>> {
     if config.targets.is_empty() {
-        ui::warning("No accounts configured. Add an account first.");
+        let viewer = ViewerSpec::new("START MONITORING", env!("CARGO_PKG_VERSION"))
+            .chip("NO ACCOUNTS", Tone::Amber)
+            .banner(Some((
+                Tone::Amber,
+                "No accounts configured yet. Add an account in Manage Accounts first.".into(),
+            )))
+            .footer("Press Enter / Esc to return to Main Menu");
+        let _ = tui::show_viewer(&viewer);
         return Ok(None);
     }
 
@@ -1337,89 +1499,7 @@ fn run_update_check_from_menu(paths: &AppPaths) -> Result<bool> {
                 return Ok(false);
             }
             crate::update::ManifestCheck::Available(update) => {
-                let confirm_spec = MenuSpec::new("UPDATE AVAILABLE", env!("CARGO_PKG_VERSION"))
-                    .subtitle("Verified SHA-256 GitHub Release")
-                    .chip(format!("v{}", update.remote), Tone::Green)
-                    .summary(format!("Installed: v{}  ->  Available: v{}", update.local, update.remote))
-                    .item(
-                        MenuItem::new(format!("Download and install v{}", update.remote))
-                            .hotkey('1')
-                            .badge("INSTALL", Tone::Green)
-                            .detail("Download binary, verify SHA-256 checksum, and schedule replacement"),
-                    )
-                    .item(
-                        MenuItem::new("Skip this update")
-                            .hotkey('2')
-                            .detail("Keep current version and return to menu"),
-                    )
-                    .footer("↑↓ Select · Enter Confirm · Esc Cancel");
-                match tui::select(&confirm_spec)? {
-                    Some(0) => {
-                        let paths_owned = paths.clone();
-                        let update_owned = update.clone();
-                        let dl_spec =
-                            ProgressSpec::new("INSTALLING UPDATE", env!("CARGO_PKG_VERSION"))
-                                .subtitle(format!("v{} -> v{}", update.local, update.remote))
-                                .initial_stage("Preparing download...");
-                        match tui::run_with_progress(&dl_spec, move |reporter| {
-                            crate::update::install_update_with_progress(
-                                &paths_owned,
-                                &update_owned,
-                                &reporter,
-                            )
-                        }) {
-                            Ok(()) => {
-                                let msg = if cfg!(windows) {
-                                    format!(
-                                        "Downloaded v{}. Exiting so replacement can finish.",
-                                        update.remote
-                                    )
-                                } else {
-                                    format!(
-                                        "Installed v{}. Relaunch Rejoiner to apply.",
-                                        update.remote
-                                    )
-                                };
-                                let viewer =
-                                    ViewerSpec::new("UPDATE READY", env!("CARGO_PKG_VERSION"))
-                                        .chip("INSTALLED", Tone::Green)
-                                        .banner(Some((Tone::Green, msg)))
-                                        .line(ViewerLine::kv(
-                                            "Version",
-                                            format!("v{}", update.remote),
-                                            Tone::Green,
-                                        ))
-                                        .footer("Press Enter / Esc to exit and apply update");
-                                let _ = tui::show_viewer(&viewer);
-                                return Ok(true);
-                            }
-                            Err(error) => {
-                                let viewer =
-                                    ViewerSpec::new("UPDATE FAILED", env!("CARGO_PKG_VERSION"))
-                                        .chip("FAILED", Tone::Red)
-                                        .banner(Some((
-                                            Tone::Red,
-                                            "Update installation failed.".into(),
-                                        )))
-                                        .line(ViewerLine::entry(
-                                            Tone::Red,
-                                            "✕",
-                                            format!("{error:#}"),
-                                        ))
-                                        .allow_retry(true)
-                                        .footer("↑↓ Scroll · R Retry · Enter / Esc Back");
-                                if tui::show_viewer(&viewer)? == tui::ViewerOutcome::Retry {
-                                    continue;
-                                }
-                                return Ok(false);
-                            }
-                        }
-                    }
-                    _ => {
-                        crate::update::record_declined_check(paths);
-                        return Ok(false);
-                    }
-                }
+                return prompt_and_install_update_hud(paths, &update);
             }
         }
     }
@@ -1667,17 +1747,21 @@ fn assign_adb_serial_to_account(
     let chosen_serial: Option<String> = if let Some(serial) = prefilled_serial {
         Some(serial.to_owned())
     } else {
-        let devices = match crate::adb::AdbBackend::list_devices() {
-            Ok(devices) => devices,
-            Err(error) => {
-                ui::warning(&format!("Could not list ADB devices: {error:#}"));
-                Vec::new()
-            }
+        let (devices, adb_err_banner) = match crate::adb::AdbBackend::list_devices() {
+            Ok(devices) => (devices, None),
+            Err(error) => (
+                Vec::new(),
+                Some((
+                    Tone::Amber,
+                    format!("Could not list ADB devices: {error:#}"),
+                )),
+            ),
         };
 
         let mut spec = MenuSpec::new("CHOOSE ADB DEVICE", env!("CARGO_PKG_VERSION"))
             .subtitle(format!("Target account: {account_name}"))
             .chip(format!("{} FOUND", devices.len()), Tone::Cyan)
+            .banner(adb_err_banner)
             .footer("↑↓ Select Device · Enter Bind · M Manual · 0 Clear · Esc Cancel");
 
         for (idx, device) in devices.iter().enumerate() {

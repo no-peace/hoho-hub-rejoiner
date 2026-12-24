@@ -8,10 +8,15 @@ use crossterm::{
 };
 use std::{
     io::{self, IsTerminal, Write},
-    sync::mpsc::{self, Sender},
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        mpsc::{self, Sender},
+    },
     thread,
     time::{Duration, Instant},
 };
+
+static TERMINAL_SESSION_DEPTH: AtomicUsize = AtomicUsize::new(0);
 
 #[derive(Clone, Debug)]
 pub struct MenuItem {
@@ -256,22 +261,29 @@ pub fn pause_for_enter(message: &str) {
     let _ = io::stdin().read_line(&mut line);
 }
 
-struct TerminalGuard {
+pub(crate) struct TerminalGuard {
     active: bool,
 }
 
 impl TerminalGuard {
-    fn enter() -> Result<Self> {
-        let mut stdout = io::stdout();
-        terminal::enable_raw_mode()?;
-        if let Err(error) = execute!(stdout, EnterAlternateScreen, Hide) {
-            let _ = terminal::disable_raw_mode();
-            return Err(error.into());
+    pub(crate) fn enter() -> Result<Self> {
+        let prev = TERMINAL_SESSION_DEPTH.fetch_add(1, Ordering::SeqCst);
+        if prev == 0 {
+            let mut stdout = io::stdout();
+            if let Err(error) = terminal::enable_raw_mode() {
+                TERMINAL_SESSION_DEPTH.fetch_sub(1, Ordering::SeqCst);
+                return Err(error.into());
+            }
+            if let Err(error) = execute!(stdout, EnterAlternateScreen, Hide) {
+                let _ = terminal::disable_raw_mode();
+                TERMINAL_SESSION_DEPTH.fetch_sub(1, Ordering::SeqCst);
+                return Err(error.into());
+            }
         }
         Ok(Self { active: true })
     }
 
-    fn draw(&mut self, frame: &str) -> io::Result<()> {
+    pub(crate) fn draw(&mut self, frame: &str) -> io::Result<()> {
         let mut stdout = io::stdout();
         // Synchronized Output (\x1b[?2026h / l) eliminates flicker and DECAWM off (\x1b[?7l)
         // prevents wide Unicode/emoji glyphs from wrapping a row and scrolling the top header off-screen.
@@ -286,14 +298,110 @@ impl TerminalGuard {
 impl Drop for TerminalGuard {
     fn drop(&mut self) {
         if self.active {
-            let mut stdout = io::stdout();
-            let _ = write!(stdout, "\x1b[0m\x1b[?7h\x1b[?2026l");
-            let _ = execute!(stdout, Show, LeaveAlternateScreen);
-            let _ = terminal::disable_raw_mode();
-            let _ = stdout.flush();
             self.active = false;
+            if TERMINAL_SESSION_DEPTH.fetch_sub(1, Ordering::SeqCst) == 1 {
+                let mut stdout = io::stdout();
+                let _ = write!(stdout, "\x1b[0m\x1b[?7h\x1b[?2026l");
+                let _ = execute!(stdout, Show, LeaveAlternateScreen);
+                let _ = terminal::disable_raw_mode();
+                let _ = stdout.flush();
+            }
         }
     }
+}
+
+pub fn print_goodbye(summary: Option<&str>) {
+    if !is_interactive() {
+        return;
+    }
+    let cols = terminal::size().map(|(c, _)| c).unwrap_or(80);
+    let card = render_goodbye_card(summary, cols, ui::color_level());
+    println!("\n{card}\n");
+}
+
+fn render_goodbye_card(summary: Option<&str>, cols: u16, level: ColorLevel) -> String {
+    let width = usize::from(cols).clamp(36, 72);
+    let inner = width.saturating_sub(2);
+    let bc = border_code(level);
+    let rst = reset_code(level);
+    let content_w = inner.saturating_sub(4).max(1);
+
+    let mut lines: Vec<String> = Vec::new();
+    lines.push(format!("{bc}╭{}╮{rst}", "─".repeat(inner)));
+
+    let ver_text = format!("v{}", env!("CARGO_PKG_VERSION"));
+    let ver_len = display_width(&ver_text);
+    let title_plain = truncate_chars("◈ HOHO REJOINER", inner.saturating_sub(ver_len + 6));
+    let title_gap = inner.saturating_sub(display_width(&title_plain) + ver_len + 4);
+    lines.push(format!(
+        "{bc}│{rst}  {}{title_plain}{rst}{}{}{ver_text}{rst}  {bc}│{rst}",
+        fg_code(level, Tone::Cyan, true),
+        " ".repeat(title_gap),
+        fg_code(level, Tone::Violet, true),
+    ));
+    lines.push(format!("{bc}├{}┤{rst}", "─".repeat(inner)));
+
+    for (idx, chunk) in wrap_text(
+        "Thank you for using Hoho Rejoiner!",
+        content_w.saturating_sub(2).max(4),
+    )
+    .into_iter()
+    .enumerate()
+    {
+        let text = if idx == 0 {
+            format!("✓ {chunk}")
+        } else {
+            format!("  {chunk}")
+        };
+        let pad = inner.saturating_sub(display_width(&text) + 4);
+        lines.push(format!(
+            "{bc}│{rst}  {}{text}{rst}{}  {bc}│{rst}",
+            fg_code(level, Tone::Green, true),
+            " ".repeat(pad),
+        ));
+    }
+
+    if let Some(detail) = summary.filter(|s| !s.trim().is_empty()) {
+        for (idx, chunk) in wrap_text(detail, content_w.saturating_sub(2).max(4))
+            .into_iter()
+            .enumerate()
+        {
+            let text = if idx == 0 {
+                format!("› {chunk}")
+            } else {
+                format!("  {chunk}")
+            };
+            let pad = inner.saturating_sub(display_width(&text) + 4);
+            lines.push(format!(
+                "{bc}│{rst}  {}{text}{rst}{}  {bc}│{rst}",
+                fg_code(level, Tone::Cyan, false),
+                " ".repeat(pad),
+            ));
+        }
+    }
+
+    for (idx, chunk) in wrap_text(
+        "Session closed cleanly. See you next time!",
+        content_w.saturating_sub(2).max(4),
+    )
+    .into_iter()
+    .enumerate()
+    {
+        let text = if idx == 0 {
+            format!("› {chunk}")
+        } else {
+            format!("  {chunk}")
+        };
+        let pad = inner.saturating_sub(display_width(&text) + 4);
+        lines.push(format!(
+            "{bc}│{rst}  {}{text}{rst}{}  {bc}│{rst}",
+            fg_code(level, Tone::Muted, false),
+            " ".repeat(pad),
+        ));
+    }
+
+    lines.push(format!("{bc}╰{}╯{rst}", "─".repeat(inner)));
+    lines.join("\n")
 }
 
 fn fallback_select(spec: &MenuSpec) -> Result<Option<usize>> {
@@ -2527,6 +2635,27 @@ mod tests {
                     usize::from(cols),
                     "emoji border drift on line {idx} at {cols}x{rows}: {line}"
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn goodbye_card_renders_aligned_thank_you_message() {
+        for cols in [40u16, 80, 140] {
+            let card = render_goodbye_card(
+                Some("Monitor session ended · Uptime 05:12 · Cold starts: 2"),
+                cols,
+                ColorLevel::None,
+            );
+            assert!(card.contains("Thank you for using"));
+            assert!(card.contains("Rejoiner!"));
+            if cols >= 48 {
+                assert!(card.contains("Thank you for using Hoho Rejoiner!"));
+            }
+            let lines: Vec<&str> = card.split('\n').collect();
+            let expected = display_width(lines[0]);
+            for line in lines {
+                assert_eq!(display_width(line), expected);
             }
         }
     }

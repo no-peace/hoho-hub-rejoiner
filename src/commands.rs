@@ -168,7 +168,9 @@ fn assign_default_mumu_instances(paths: &AppPaths, config: &mut AppConfig) -> Re
     if assign_unbound_mumu_instances(&mut config.targets, &instances) {
         config.validate()?;
         config.save(&paths.config_file)?;
-        ui::success("Default MuMu assignments saved to the account configuration.");
+        if !crate::tui::is_interactive() {
+            ui::success("Default MuMu assignments saved to the account configuration.");
+        }
     }
 
     Ok(())
@@ -206,10 +208,12 @@ fn assign_unbound_mumu_instances(
         target.mumu_auto_start = true;
         assigned.insert(instance.vm_index);
         changed = true;
-        ui::info(&format!(
-            "Default assignment: account '{}' → MuMu VM {} ({}).",
-            target.name, instance.vm_index, instance.name
-        ));
+        if !crate::tui::is_interactive() {
+            ui::info(&format!(
+                "Default assignment: account '{}' → MuMu VM {} ({}).",
+                target.name, instance.vm_index, instance.name
+            ));
+        }
     }
 
     changed
@@ -300,12 +304,14 @@ fn print_android_requirement_help(target: &crate::config::TargetConfig) {
         proc_restricted: platform::cross_process_visibility_restricted(),
     };
     if let Some(lines) = platform::non_root_remediation_steps(&report) {
-        println!();
-        ui::header("Requirements Not Met (Non-Root Phone)", VERSION);
-        for line in lines {
-            println!("{line}");
+        if !crate::tui::is_interactive() {
+            println!();
+            ui::header("Requirements Not Met (Non-Root Phone)", VERSION);
+            for line in lines {
+                println!("{line}");
+            }
+            println!();
         }
-        println!();
     }
 }
 
@@ -877,6 +883,24 @@ pub(super) fn start_monitor(
     requested_target: Option<&str>,
     all: bool,
 ) -> Result<()> {
+    if let Some(outcome) = start_monitor_outcome(paths, requested_target, all)? {
+        if crate::tui::is_interactive() {
+            let summary = format!(
+                "Monitoring stopped · Uptime {} · Confirmed cold starts: {}",
+                monitor::format_monitor_uptime(outcome.uptime_secs),
+                outcome.total_launches
+            );
+            crate::tui::print_goodbye(Some(&summary));
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn start_monitor_outcome(
+    paths: &AppPaths,
+    requested_target: Option<&str>,
+    all: bool,
+) -> Result<Option<monitor::MonitorOutcome>> {
     let mut config = AppConfig::load(&paths.config_file)?;
     config.validate()?;
     #[cfg_attr(not(windows), allow(unused_mut))]
@@ -895,7 +919,7 @@ pub(super) fn start_monitor(
         match select_profile(&config)? {
             ProfileSelection::Target(target) => Some(*target),
             ProfileSelection::All => None,
-            ProfileSelection::Cancel => return Ok(()),
+            ProfileSelection::Cancel => return Ok(None),
         }
     };
 
@@ -942,7 +966,8 @@ pub(super) fn start_monitor(
         backends.push(backend);
     }
 
-    monitor::run(config, paths, selected, backends)
+    let outcome = monitor::run(config, paths, selected, backends)?;
+    Ok(Some(outcome))
 }
 enum ProfileSelection {
     Target(Box<crate::config::TargetConfig>),
@@ -1042,7 +1067,9 @@ fn select_profile(config: &AppConfig) -> Result<ProfileSelection> {
         );
 
         let Some(choice) = crate::tui::select(&spec)? else {
-            ui::info("Start cancelled.");
+            if !crate::tui::is_interactive() {
+                ui::info("Start cancelled.");
+            }
             return Ok(ProfileSelection::Cancel);
         };
 
@@ -1054,7 +1081,9 @@ fn select_profile(config: &AppConfig) -> Result<ProfileSelection> {
         let is_cancel = choice == spec.items.len().saturating_sub(1);
 
         if is_cancel {
-            ui::info("Start cancelled.");
+            if !crate::tui::is_interactive() {
+                ui::info("Start cancelled.");
+            }
             return Ok(ProfileSelection::Cancel);
         }
         if is_bulk {
@@ -1066,9 +1095,11 @@ fn select_profile(config: &AppConfig) -> Result<ProfileSelection> {
                 continue;
             }
             validate_all_profiles(config)?;
-            ui::success(&format!(
-                "Bulk monitoring selected: {enabled_count} enabled profile(s)."
-            ));
+            if !crate::tui::is_interactive() {
+                ui::success(&format!(
+                    "Bulk monitoring selected: {enabled_count} enabled profile(s)."
+                ));
+            }
             return Ok(ProfileSelection::All);
         }
 
@@ -1084,7 +1115,9 @@ fn select_profile(config: &AppConfig) -> Result<ProfileSelection> {
                 ));
                 continue;
             }
-            ui::success(&format!("Selected '{}' · {}", target.name, target.package));
+            if !crate::tui::is_interactive() {
+                ui::success(&format!("Selected '{}' · {}", target.name, target.package));
+            }
             return Ok(ProfileSelection::Target(Box::new(target.clone())));
         }
     }
