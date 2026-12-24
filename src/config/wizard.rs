@@ -105,62 +105,479 @@ fn account_detail_line(account: &TargetConfig) -> String {
     format!("{game} · {dest} · {} · {transport}", account.package)
 }
 
-fn prompt_target(
-    index: usize,
-    detected_packages: &[String],
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct GameDestination {
+    game: String,
+    place_id: String,
+    private_link: String,
+    access_code: String,
+    job_id: String,
+}
+
+impl GameDestination {
+    fn public_place(game: impl Into<String>, place_id: impl Into<String>) -> Self {
+        Self {
+            game: game.into(),
+            place_id: place_id.into(),
+            private_link: String::new(),
+            access_code: String::new(),
+            job_id: String::new(),
+        }
+    }
+
+    fn apply_to(&self, target: &mut TargetConfig) {
+        target.game = self.game.clone();
+        target.place_id = self.place_id.clone();
+        target.private_link = self.private_link.clone();
+        target.access_code = self.access_code.clone();
+        target.job_id = self.job_id.clone();
+    }
+
+    fn summary(&self) -> String {
+        if !self.private_link.is_empty() {
+            format!("{} (Private Server link)", self.game)
+        } else if !self.access_code.is_empty() {
+            format!("{} (Place ID {} + access code)", self.game, self.place_id)
+        } else {
+            format!("{} (Place ID {})", self.game, self.place_id)
+        }
+    }
+
+    fn matches_target(&self, target: &TargetConfig) -> bool {
+        if !self.private_link.is_empty() {
+            target.private_link == self.private_link
+        } else if !self.access_code.is_empty() {
+            target.place_id == self.place_id
+                && target.access_code == self.access_code
+                && target.job_id == self.job_id
+        } else {
+            target.place_id == self.place_id
+                && target.private_link.is_empty()
+                && target.access_code.is_empty()
+        }
+    }
+}
+
+fn target_uses_catalog_game(target: &TargetConfig, game_name: &str, place_id: &str) -> bool {
+    (!place_id.is_empty() && target.place_id == place_id)
+        || (!game_name.is_empty() && target.game.eq_ignore_ascii_case(game_name))
+}
+
+fn target_short_label(target: &TargetConfig) -> String {
+    if let Some(vm) = target.mumu_vm_index {
+        format!("{} (VM {vm})", target.name)
+    } else if let Some(serial) = &target.adb_serial {
+        format!("{} ({serial})", target.name)
+    } else {
+        target.name.clone()
+    }
+}
+
+fn apply_destination_to_account(
+    config: &mut AppConfig,
+    account_idx: usize,
+    dest: &GameDestination,
+) -> Result<(String, bool)> {
+    let account = config
+        .targets
+        .get_mut(account_idx)
+        .context("Selected account no longer exists.")?;
+    dest.apply_to(account);
+    let account_name = account.name.clone();
+    let enabled = account.enabled;
+    if !dest.game.is_empty() && !dest.place_id.is_empty() {
+        config
+            .games
+            .insert(dest.game.clone(), dest.place_id.clone());
+    }
+    config.validate()?;
+    Ok((account_name, enabled))
+}
+
+fn apply_destination_to_accounts(
+    config: &mut AppConfig,
+    dest: &GameDestination,
+    enabled_only: bool,
+) -> Result<usize> {
+    let mut updated = 0usize;
+    for target in &mut config.targets {
+        if enabled_only && !target.enabled {
+            continue;
+        }
+        dest.apply_to(target);
+        updated += 1;
+    }
+    if !dest.game.is_empty() && !dest.place_id.is_empty() {
+        config
+            .games
+            .insert(dest.game.clone(), dest.place_id.clone());
+    }
+    config.validate()?;
+    Ok(updated)
+}
+
+#[cfg(windows)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct BulkVmApplyResult {
+    updated_accounts: usize,
+    bound_existing_accounts: usize,
+    created_vms: usize,
+}
+
+#[cfg(windows)]
+fn unique_vm_account_name(existing: &[TargetConfig], vm_index: u32, vm_name: &str) -> String {
+    let trimmed = vm_name.trim();
+    let raw_base = if trimmed.is_empty() {
+        format!("MuMu VM {vm_index}")
+    } else {
+        format!("VM {vm_index} · {trimmed}")
+    };
+    let cleaned: String = raw_base
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(72)
+        .collect::<String>()
+        .trim()
+        .to_owned();
+    let candidate = if cleaned.is_empty() {
+        format!("MuMu VM {vm_index}")
+    } else {
+        cleaned
+    };
+    if !existing
+        .iter()
+        .any(|t| t.name.eq_ignore_ascii_case(&candidate))
+    {
+        return candidate;
+    }
+    for n in 2..=999 {
+        let numbered = format!("{candidate} ({n})");
+        if !existing
+            .iter()
+            .any(|t| t.name.eq_ignore_ascii_case(&numbered))
+        {
+            return numbered;
+        }
+    }
+    format!("MuMu VM {vm_index} #{:04}", existing.len() + 1)
+}
+
+#[cfg(windows)]
+fn upsert_mumu_vm_with_destination(
+    config: &mut AppConfig,
+    vm_index: u32,
+    vm_name: &str,
+    dest: &GameDestination,
+) -> Result<(String, bool, bool)> {
+    if let Some(existing_idx) = config
+        .targets
+        .iter()
+        .position(|t| t.mumu_vm_index == Some(vm_index))
+    {
+        let (name, enabled) = apply_destination_to_account(config, existing_idx, dest)?;
+        return Ok((name, false, enabled));
+    }
+    let name = unique_vm_account_name(&config.targets, vm_index, vm_name);
+    let mut target = TargetConfig {
+        name: name.clone(),
+        package: "com.roblox.client".to_owned(),
+        mumu_vm_index: Some(vm_index),
+        mumu_auto_start: true,
+        ..TargetConfig::default()
+    };
+    dest.apply_to(&mut target);
+    if !dest.game.is_empty() && !dest.place_id.is_empty() {
+        config
+            .games
+            .insert(dest.game.clone(), dest.place_id.clone());
+    }
+    config.targets.push(target);
+    config.validate()?;
+    Ok((name, true, true))
+}
+
+#[cfg(windows)]
+fn apply_destination_to_all_accounts_and_vms(
+    config: &mut AppConfig,
+    instances: &[crate::mumu::MumuInstance],
+    dest: &GameDestination,
+    enabled_only: bool,
+) -> Result<BulkVmApplyResult> {
+    use std::collections::HashSet;
+
+    let mut assigned_vms: HashSet<u32> = config
+        .targets
+        .iter()
+        .filter_map(|t| t.mumu_vm_index)
+        .collect();
+    let mut sorted: Vec<&crate::mumu::MumuInstance> = instances.iter().collect();
+    sorted.sort_by_key(|inst| inst.vm_index);
+
+    let mut updated_accounts = 0usize;
+    let mut bound_existing_accounts = 0usize;
+    for target in &mut config.targets {
+        if enabled_only && !target.enabled {
+            continue;
+        }
+        dest.apply_to(target);
+        updated_accounts += 1;
+
+        // Bind unbound accounts to available VMs first so Start ALL never fails on orphaned accounts.
+        if target.mumu_vm_index.is_none() && target.adb_serial.is_none() {
+            if let Some(free_vm) = sorted
+                .iter()
+                .find(|inst| !assigned_vms.contains(&inst.vm_index))
+            {
+                target.mumu_vm_index = Some(free_vm.vm_index);
+                target.mumu_auto_start = true;
+                assigned_vms.insert(free_vm.vm_index);
+                bound_existing_accounts += 1;
+            }
+        }
+    }
+
+    let mut created_vms = 0usize;
+    for inst in sorted {
+        if assigned_vms.contains(&inst.vm_index) {
+            continue;
+        }
+        let name = unique_vm_account_name(&config.targets, inst.vm_index, &inst.name);
+        let mut target = TargetConfig {
+            name,
+            package: "com.roblox.client".to_owned(),
+            mumu_vm_index: Some(inst.vm_index),
+            mumu_auto_start: true,
+            ..TargetConfig::default()
+        };
+        dest.apply_to(&mut target);
+        config.targets.push(target);
+        assigned_vms.insert(inst.vm_index);
+        created_vms += 1;
+    }
+
+    if !dest.game.is_empty() && !dest.place_id.is_empty() {
+        config
+            .games
+            .insert(dest.game.clone(), dest.place_id.clone());
+    }
+    config.validate()?;
+    Ok(BulkVmApplyResult {
+        updated_accounts,
+        bound_existing_accounts,
+        created_vms,
+    })
+}
+
+fn prompt_join_mode_for_game(
+    subject_label: &str,
+    mut game: String,
+    default_place_id: &str,
+    step_prefix: &str,
+) -> Result<Option<GameDestination>> {
+    let subtitle = if step_prefix.is_empty() {
+        format!("How should {subject_label} join {game}?")
+    } else {
+        format!("{step_prefix} · How should {subject_label} join {game}?")
+    };
+    let mode_spec = MenuSpec::new("JOIN MODE", env!("CARGO_PKG_VERSION"))
+        .subtitle(subtitle)
+        .item(
+            MenuItem::new("Public experience")
+                .hotkey('1')
+                .badge("PLACE ID / URL", Tone::Cyan)
+                .detail("Join using a numeric Place ID or public roblox.com/games/... URL"),
+        )
+        .item(
+            MenuItem::new("Private server — share / invite link")
+                .hotkey('2')
+                .badge("SHARE LINK", Tone::Violet)
+                .detail("Paste a private server HTTPS share link or roblox:// deeplink"),
+        )
+        .item(
+            MenuItem::new("Private server — Place ID + access code")
+                .hotkey('3')
+                .badge("ACCESS CODE", Tone::Amber)
+                .detail("Join using a Place ID paired with a private server access code"),
+        )
+        .footer("↑↓ Select · Enter Confirm · Esc Cancel");
+
+    let Some(mode_idx) = tui::select(&mode_spec)? else {
+        return Ok(None);
+    };
+    let mode = mode_idx + 1;
+
+    let (place_id, private_link, access_code, job_id) = match mode {
+        1 => {
+            let Some((place_id, verified_name)) =
+                prompt_verified_place_id("Place ID or public game URL", default_place_id)?
+            else {
+                return Ok(None);
+            };
+            if let Some(official) = verified_name {
+                if game.trim().is_empty() || game.eq_ignore_ascii_case("custom game") {
+                    game = official;
+                }
+            }
+            (place_id, String::new(), String::new(), String::new())
+        }
+        2 => {
+            let Some(link) = prompt_private_share_link(subject_label, &game)? else {
+                return Ok(None);
+            };
+            (String::new(), link, String::new(), String::new())
+        }
+        3 => {
+            let Some((place_id, verified_name)) = prompt_verified_place_id(
+                "Experience Place ID or public game URL",
+                default_place_id,
+            )?
+            else {
+                return Ok(None);
+            };
+            if let Some(official) = verified_name {
+                if game.trim().is_empty() || game.eq_ignore_ascii_case("custom game") {
+                    game = official;
+                }
+            }
+            let Some((access_code, job_id)) = prompt_private_access_code(subject_label, &place_id)?
+            else {
+                return Ok(None);
+            };
+            (place_id, String::new(), access_code, job_id)
+        }
+        _ => unreachable!(),
+    };
+
+    Ok(Some(GameDestination {
+        game,
+        place_id,
+        private_link,
+        access_code,
+        job_id,
+    }))
+}
+
+fn prompt_private_share_link(subject_label: &str, game: &str) -> Result<Option<String>> {
+    let mut err_banner: Option<(Tone, String)> = None;
+    loop {
+        let link_spec = InputSpec::new("PRIVATE SERVER LINK", env!("CARGO_PKG_VERSION"))
+            .subtitle(format!("{subject_label} · {game}"))
+            .label("Private / share link")
+            .placeholder("https://www.roblox.com/share?code=... or roblox://...")
+            .hint("Paste a supported Roblox HTTPS share link or roblox:// deeplink.")
+            .banner(err_banner.take());
+        let Some(link) = tui::prompt_input(&link_spec)? else {
+            return Ok(None);
+        };
+        if valid_roblox_link(&link) {
+            return Ok(Some(link));
+        }
+        err_banner = Some((
+            Tone::Amber,
+            "That does not look like a supported Roblox HTTPS or roblox:// link.".into(),
+        ));
+    }
+}
+
+fn prompt_private_access_code(
+    subject_label: &str,
+    place_id: &str,
+) -> Result<Option<(String, String)>> {
+    let mut err_banner: Option<(Tone, String)> = None;
+    let access_code = loop {
+        let ac_spec = InputSpec::new("PRIVATE SERVER ACCESS CODE", env!("CARGO_PKG_VERSION"))
+            .subtitle(format!("{subject_label} · Place ID {place_id}"))
+            .label("Private server access code")
+            .placeholder("Paste access code")
+            .banner(err_banner.take());
+        let Some(value) = tui::prompt_input(&ac_spec)? else {
+            return Ok(None);
+        };
+        if !value.is_empty() {
+            break value;
+        }
+        err_banner = Some((Tone::Amber, "The access code cannot be empty.".into()));
+    };
+    let job_spec = InputSpec::new("SPECIFIC JOB ID (OPTIONAL)", env!("CARGO_PKG_VERSION"))
+        .subtitle(format!("{subject_label} · Place ID {place_id}"))
+        .label("Job ID (leave blank to skip)")
+        .placeholder("Optional server Job ID");
+    let Some(job_id) = tui::prompt_input(&job_spec)? else {
+        return Ok(None);
+    };
+    Ok(Some((access_code, job_id)))
+}
+
+fn prompt_private_destination_for_game(
+    game: &str,
+    default_place_id: &str,
+) -> Result<Option<GameDestination>> {
+    let spec = MenuSpec::new("PRIVATE SERVER MODE", env!("CARGO_PKG_VERSION"))
+        .subtitle(format!("Game: {game} (Place ID {default_place_id})"))
+        .item(
+            MenuItem::new("Private server — share / invite link")
+                .hotkey('1')
+                .badge("SHARE LINK", Tone::Violet)
+                .detail("Paste a private server HTTPS share link or roblox:// deeplink"),
+        )
+        .item(
+            MenuItem::new("Private server — Place ID + access code")
+                .hotkey('2')
+                .badge("ACCESS CODE", Tone::Amber)
+                .detail(format!(
+                    "Use Place ID {default_place_id} with a private server access code"
+                )),
+        )
+        .item(MenuItem::new("Cancel").hotkey('b'))
+        .footer("↑↓ Select · Enter Confirm · Esc Cancel");
+
+    match tui::select(&spec)? {
+        Some(0) => {
+            let Some(link) = prompt_private_share_link("Private Server", game)? else {
+                return Ok(None);
+            };
+            Ok(Some(GameDestination {
+                game: game.to_owned(),
+                place_id: String::new(),
+                private_link: link,
+                access_code: String::new(),
+                job_id: String::new(),
+            }))
+        }
+        Some(1) => {
+            let Some((access_code, job_id)) = prompt_private_access_code(game, default_place_id)?
+            else {
+                return Ok(None);
+            };
+            Ok(Some(GameDestination {
+                game: game.to_owned(),
+                place_id: default_place_id.to_owned(),
+                private_link: String::new(),
+                access_code,
+                job_id,
+            }))
+        }
+        _ => Ok(None),
+    }
+}
+
+fn prompt_game_destination(
+    subject_label: &str,
     games: &std::collections::BTreeMap<String, String>,
-) -> Result<Option<TargetConfig>> {
-    let default_name = if index == 1 {
-        "Roblox".to_owned()
-    } else {
-        format!("Roblox {index}")
-    };
-    let name_spec = InputSpec::new(format!("ADD ACCOUNT {index}"), env!("CARGO_PKG_VERSION"))
-        .subtitle("Step 1 of 4 · Account profile name")
-        .label("Account name")
-        .initial(&default_name)
-        .placeholder("e.g. Main Account")
-        .hint("Enter a friendly name to identify this Roblox profile in the menu.");
-    let Some(raw_name) = tui::prompt_input(&name_spec)? else {
-        return Ok(None);
-    };
-    let name = if raw_name.is_empty() {
-        default_name
-    } else {
-        raw_name
-    };
-
-    let suggested_package = detected_packages
-        .first()
-        .map(String::as_str)
-        .unwrap_or("com.roblox.client");
-    let pkg_hint = if detected_packages.is_empty() {
-        "No Roblox package was auto-detected. Keep com.roblox.client or enter a cloned package name."
-    } else {
-        "Auto-detected installed Roblox package. Press Enter to keep or edit for a clone."
-    };
-    let pkg_spec = InputSpec::new(format!("ADD ACCOUNT · {name}"), env!("CARGO_PKG_VERSION"))
-        .subtitle("Step 2 of 4 · Android package identifier")
-        .label("Android package")
-        .initial(suggested_package)
-        .placeholder("com.roblox.client")
-        .hint(pkg_hint);
-    let Some(raw_pkg) = tui::prompt_input(&pkg_spec)? else {
-        return Ok(None);
-    };
-    let package = if raw_pkg.is_empty() {
-        suggested_package.to_owned()
-    } else {
-        raw_pkg
-    };
-
+    step_select_prefix: &str,
+    step_mode_prefix: &str,
+) -> Result<Option<GameDestination>> {
     let game_entries: Vec<(String, String)> =
         games.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
 
+    let subtitle = if step_select_prefix.is_empty() {
+        format!("Configuring destination for {subject_label}")
+    } else {
+        format!("{step_select_prefix} · Configuring destination for {subject_label}")
+    };
+
     let mut game_spec = MenuSpec::new("SELECT ROBLOX EXPERIENCE", env!("CARGO_PKG_VERSION"))
-        .subtitle(format!(
-            "Step 3 of 4 · Configuring destination for '{name}'"
-        ))
+        .subtitle(subtitle)
         .footer("↑↓ Select · Enter Confirm · S Search Roblox · C Custom · Esc Cancel");
 
     game_spec = game_spec.item(
@@ -192,7 +609,7 @@ fn prompt_target(
     let Some(game_choice) = tui::select(&game_spec)? else {
         return Ok(None);
     };
-    let (mut game, default_place_id) = if game_choice == 0 {
+    let (game, default_place_id) = if game_choice == 0 {
         let Some(found) = prompt_roblox_game_search()? else {
             return Ok(None);
         };
@@ -202,7 +619,7 @@ fn prompt_target(
         (g_name.clone(), g_id.clone())
     } else {
         let custom_spec = InputSpec::new("CUSTOM GAME", env!("CARGO_PKG_VERSION"))
-            .subtitle(format!("Target account: {name}"))
+            .subtitle(format!("Target: {subject_label}"))
             .label("Game name")
             .initial("Custom game")
             .placeholder("e.g. Blox Fruits");
@@ -217,120 +634,155 @@ fn prompt_target(
         (game_name, String::new())
     };
 
-    let mode_spec = MenuSpec::new("JOIN MODE", env!("CARGO_PKG_VERSION"))
-        .subtitle(format!("Step 4 of 4 · How should '{name}' join {game}?"))
-        .item(
-            MenuItem::new("Public experience")
-                .hotkey('1')
-                .badge("PLACE ID / URL", Tone::Cyan)
-                .detail("Join using a numeric Place ID or public roblox.com/games/... URL"),
-        )
-        .item(
-            MenuItem::new("Private server — share / invite link")
-                .hotkey('2')
-                .badge("SHARE LINK", Tone::Violet)
-                .detail("Paste a private server HTTPS share link or roblox:// deeplink"),
-        )
-        .item(
-            MenuItem::new("Private server — Place ID + access code")
-                .hotkey('3')
-                .badge("ACCESS CODE", Tone::Amber)
-                .detail("Join using a Place ID paired with a private server access code"),
-        )
-        .footer("↑↓ Select · Enter Confirm · Esc Cancel");
+    prompt_join_mode_for_game(subject_label, game, &default_place_id, step_mode_prefix)
+}
 
-    let Some(mode_idx) = tui::select(&mode_spec)? else {
+#[cfg(windows)]
+fn prompt_optional_mumu_vm(
+    account_name: &str,
+    existing_targets: &[TargetConfig],
+) -> Result<Option<u32>> {
+    let instances = match crate::mumu::instances() {
+        Ok(list) if !list.is_empty() => list,
+        _ => return Ok(None),
+    };
+    let mut spec = MenuSpec::new("ASSIGN MUMU VM (OPTIONAL)", env!("CARGO_PKG_VERSION"))
+        .subtitle(format!(
+            "Step 5 of 5 · Bind '{account_name}' to a MuMuPlayer VM"
+        ))
+        .chip(format!("{} VMs", instances.len()), Tone::Cyan)
+        .footer("↑↓ Select VM · Enter Bind · 0 / Esc Skip");
+
+    for (idx, instance) in instances.iter().enumerate() {
+        let owner = existing_targets
+            .iter()
+            .find(|t| t.mumu_vm_index == Some(instance.vm_index))
+            .map(|t| t.name.as_str());
+        let (badge_text, badge_tone) = if owner.is_some() {
+            ("IN USE".to_owned(), Tone::Red)
+        } else if instance.android_started {
+            ("READY".to_owned(), Tone::Green)
+        } else if instance.player_started {
+            ("BOOTING".to_owned(), Tone::Amber)
+        } else {
+            ("STOPPED".to_owned(), Tone::Muted)
+        };
+        let detail = if let Some(used_by) = owner {
+            format!("Already assigned to {used_by}")
+        } else {
+            format!(
+                "Unassigned · {} · auto-start enabled",
+                if instance.player_started {
+                    "running"
+                } else {
+                    "stopped"
+                }
+            )
+        };
+        let mut item = MenuItem::new(format!("VM {} · {}", instance.vm_index, instance.name))
+            .badge(badge_text, badge_tone)
+            .disabled(owner.is_some())
+            .detail(detail);
+        if idx < 9 {
+            if let Some(digit) = char::from_digit((idx + 1) as u32, 10) {
+                item = item.hotkey(digit);
+            }
+        }
+        spec = spec.item(item);
+    }
+
+    spec = spec.item(
+        MenuItem::new("Skip (assign VM later)")
+            .hotkey('0')
+            .badge("SKIP", Tone::Muted)
+            .detail("Save account without binding a MuMu VM right now"),
+    );
+
+    let Some(choice) = tui::select(&spec)? else {
         return Ok(None);
     };
-    let mode = mode_idx + 1;
+    Ok(instances.get(choice).map(|inst| inst.vm_index))
+}
 
-    let (place_id, private_link, access_code, job_id) = match mode {
-        1 => {
-            let Some((place_id, verified_name)) =
-                prompt_verified_place_id("Place ID or public game URL", &default_place_id)?
-            else {
-                return Ok(None);
-            };
-            if let Some(official) = verified_name {
-                if game.trim().is_empty() || game.eq_ignore_ascii_case("custom game") {
-                    game = official;
-                }
-            }
-            (place_id, String::new(), String::new(), String::new())
-        }
-        2 => {
-            let mut err_banner: Option<(Tone, String)> = None;
-            let link = loop {
-                let link_spec = InputSpec::new("PRIVATE SERVER LINK", env!("CARGO_PKG_VERSION"))
-                    .subtitle(format!("Account: {name} · {game}"))
-                    .label("Private / share link")
-                    .placeholder("https://www.roblox.com/share?code=... or roblox://...")
-                    .hint("Paste a supported Roblox HTTPS share link or roblox:// deeplink.")
-                    .banner(err_banner.take());
-                let Some(link) = tui::prompt_input(&link_spec)? else {
-                    return Ok(None);
-                };
-                if valid_roblox_link(&link) {
-                    break link;
-                }
-                err_banner = Some((
-                    Tone::Amber,
-                    "That does not look like a supported Roblox HTTPS or roblox:// link.".into(),
-                ));
-            };
-            (String::new(), link, String::new(), String::new())
-        }
-        3 => {
-            let Some((place_id, verified_name)) = prompt_verified_place_id(
-                "Experience Place ID or public game URL",
-                &default_place_id,
-            )?
-            else {
-                return Ok(None);
-            };
-            if let Some(official) = verified_name {
-                if game.trim().is_empty() || game.eq_ignore_ascii_case("custom game") {
-                    game = official;
-                }
-            }
-            let mut err_banner: Option<(Tone, String)> = None;
-            let access_code = loop {
-                let ac_spec =
-                    InputSpec::new("PRIVATE SERVER ACCESS CODE", env!("CARGO_PKG_VERSION"))
-                        .subtitle(format!("Account: {name} · Place ID {place_id}"))
-                        .label("Private server access code")
-                        .placeholder("Paste access code")
-                        .banner(err_banner.take());
-                let Some(value) = tui::prompt_input(&ac_spec)? else {
-                    return Ok(None);
-                };
-                if !value.is_empty() {
-                    break value;
-                }
-                err_banner = Some((Tone::Amber, "The access code cannot be empty.".into()));
-            };
-            let job_spec = InputSpec::new("SPECIFIC JOB ID (OPTIONAL)", env!("CARGO_PKG_VERSION"))
-                .subtitle(format!("Account: {name} · Place ID {place_id}"))
-                .label("Job ID (leave blank to skip)")
-                .placeholder("Optional server Job ID");
-            let Some(job_id) = tui::prompt_input(&job_spec)? else {
-                return Ok(None);
-            };
-            (place_id, String::new(), access_code, job_id)
-        }
-        _ => unreachable!(),
+fn prompt_target(
+    index: usize,
+    detected_packages: &[String],
+    games: &std::collections::BTreeMap<String, String>,
+    #[cfg_attr(not(windows), allow(unused_variables))] existing_targets: &[TargetConfig],
+) -> Result<Option<TargetConfig>> {
+    let default_name = if index == 1 {
+        "Roblox".to_owned()
+    } else {
+        format!("Roblox {index}")
+    };
+    let total_steps = if cfg!(windows) { 5 } else { 4 };
+    let name_spec = InputSpec::new(format!("ADD ACCOUNT {index}"), env!("CARGO_PKG_VERSION"))
+        .subtitle(format!("Step 1 of {total_steps} · Account profile name"))
+        .label("Account name")
+        .initial(&default_name)
+        .placeholder("e.g. Main Account")
+        .hint("Enter a friendly name to identify this Roblox profile in the menu.");
+    let Some(raw_name) = tui::prompt_input(&name_spec)? else {
+        return Ok(None);
+    };
+    let name = if raw_name.is_empty() {
+        default_name
+    } else {
+        raw_name
     };
 
-    let target = TargetConfig {
+    let suggested_package = detected_packages
+        .first()
+        .map(String::as_str)
+        .unwrap_or("com.roblox.client");
+    let pkg_hint = if detected_packages.is_empty() {
+        "No Roblox package was auto-detected. Keep com.roblox.client or enter a cloned package name."
+    } else {
+        "Auto-detected installed Roblox package. Press Enter to keep or edit for a clone."
+    };
+    let pkg_spec = InputSpec::new(format!("ADD ACCOUNT · {name}"), env!("CARGO_PKG_VERSION"))
+        .subtitle(format!(
+            "Step 2 of {total_steps} · Android package identifier"
+        ))
+        .label("Android package")
+        .initial(suggested_package)
+        .placeholder("com.roblox.client")
+        .hint(pkg_hint);
+    let Some(raw_pkg) = tui::prompt_input(&pkg_spec)? else {
+        return Ok(None);
+    };
+    let package = if raw_pkg.is_empty() {
+        suggested_package.to_owned()
+    } else {
+        raw_pkg
+    };
+
+    let Some(dest) = prompt_game_destination(
+        &format!("'{name}'"),
+        games,
+        &format!("Step 3 of {total_steps}"),
+        &format!("Step 4 of {total_steps}"),
+    )?
+    else {
+        return Ok(None);
+    };
+
+    #[cfg(windows)]
+    let (mumu_vm_index, mumu_auto_start) = match prompt_optional_mumu_vm(&name, existing_targets)? {
+        Some(vm_idx) => (Some(vm_idx), true),
+        None => (None, false),
+    };
+    #[cfg(not(windows))]
+    let (mumu_vm_index, mumu_auto_start) = (None, false);
+
+    let mut target = TargetConfig {
         name,
         package,
-        game,
-        place_id,
-        private_link,
-        access_code,
-        job_id,
+        mumu_vm_index,
+        mumu_auto_start,
         ..TargetConfig::default()
     };
+    dest.apply_to(&mut target);
     AppConfig {
         targets: vec![target.clone()],
         ..AppConfig::default()
@@ -569,7 +1021,12 @@ fn add_target_interactive(paths: &AppPaths) -> Result<Option<(Tone, String)>> {
         AppConfig::default()
     };
     let detected_packages = platform::installed_roblox_packages();
-    let Some(target) = prompt_target(config.targets.len() + 1, &detected_packages, &config.games)?
+    let Some(target) = prompt_target(
+        config.targets.len() + 1,
+        &detected_packages,
+        &config.games,
+        &config.targets,
+    )?
     else {
         return Ok(None);
     };
@@ -677,8 +1134,12 @@ pub fn run_setup(paths: &AppPaths) -> Result<()> {
 
     let detected_packages = platform::installed_roblox_packages();
     loop {
-        let Some(target) =
-            prompt_target(config.targets.len() + 1, &detected_packages, &config.games)?
+        let Some(target) = prompt_target(
+            config.targets.len() + 1,
+            &detected_packages,
+            &config.games,
+            &config.targets,
+        )?
         else {
             if config.targets.is_empty() {
                 return Ok(());
@@ -1295,7 +1756,12 @@ fn start_monitoring_picker(config: &AppConfig) -> Result<Option<MenuOutcome>> {
         let offset = usize::from(bulk_first);
         for (idx, account) in config.targets.iter().enumerate() {
             let (badge_text, badge_tone) = account_device_badge(account);
-            let mut item = MenuItem::new(&account.name)
+            let game = if account.game.is_empty() {
+                "Custom"
+            } else {
+                &account.game
+            };
+            let mut item = MenuItem::new(format!("{} · {game}", account.name))
                 .badge(badge_text, badge_tone)
                 .detail(account_detail_line(account));
             if idx < 9 {
@@ -2077,6 +2543,668 @@ fn delete_account(paths: &AppPaths, idx: usize) -> Result<(bool, (Tone, String))
     Ok((false, (Tone::Green, msg)))
 }
 
+fn change_account_game_hud(paths: &AppPaths, idx: usize) -> Result<Option<(Tone, String)>> {
+    let mut config = AppConfig::load(&paths.config_file)?;
+    let Some(account) = config.targets.get(idx) else {
+        return Ok(Some((Tone::Amber, "Account no longer exists.".into())));
+    };
+    let account_label = target_short_label(account);
+    let Some(dest) = prompt_game_destination(&account_label, &config.games, "", "")? else {
+        return Ok(None);
+    };
+    let (name, enabled) = apply_destination_to_account(&mut config, idx, &dest)?;
+    config.save(&paths.config_file)?;
+    let suffix = if enabled {
+        ""
+    } else {
+        " (account is disabled)"
+    };
+    Ok(Some((
+        Tone::Green,
+        format!("Updated '{name}' -> {}{suffix}.", dest.summary()),
+    )))
+}
+
+fn assign_destination_to_specific_targets_hud(
+    paths: &AppPaths,
+    dest: &GameDestination,
+) -> Result<Option<(Tone, String)>> {
+    #[cfg(windows)]
+    let discovered_vms = crate::mumu::instances().unwrap_or_default();
+
+    let mut banner: Option<(Tone, String)> = None;
+    let mut last_change: Option<(Tone, String)> = None;
+
+    loop {
+        let mut config = AppConfig::load(&paths.config_file)?;
+
+        #[cfg(windows)]
+        let unassigned_vms: Vec<&crate::mumu::MumuInstance> = {
+            let mut list: Vec<&crate::mumu::MumuInstance> = discovered_vms
+                .iter()
+                .filter(|inst| {
+                    !config
+                        .targets
+                        .iter()
+                        .any(|t| t.mumu_vm_index == Some(inst.vm_index))
+                })
+                .collect();
+            list.sort_by_key(|inst| inst.vm_index);
+            list
+        };
+        #[cfg(not(windows))]
+        let unassigned_vms: Vec<()> = Vec::new();
+
+        if config.targets.is_empty() && unassigned_vms.is_empty() {
+            return Ok(Some((
+                Tone::Amber,
+                if cfg!(windows) {
+                    "No accounts or MuMu VMs found yet. Add an account in Manage Accounts first."
+                        .into()
+                } else {
+                    "No accounts saved yet. Add an account in Manage Accounts first.".into()
+                },
+            )));
+        }
+
+        let matched_count = config
+            .targets
+            .iter()
+            .filter(|t| dest.matches_target(t))
+            .count();
+
+        let title = if cfg!(windows) {
+            format!("ASSIGN GAME TO VM / ACCOUNT · {}", dest.game)
+        } else {
+            format!("ASSIGN GAME TO ACCOUNT · {}", dest.game)
+        };
+        let footer = if cfg!(windows) {
+            "↑↓ Pick VM / Account · Enter Assign · A Apply to ALL · Esc Done"
+        } else {
+            "↑↓ Pick Account · Enter Assign · A Apply to ALL · Esc Done"
+        };
+
+        let mut spec = MenuSpec::new(title, env!("CARGO_PKG_VERSION"))
+            .subtitle(format!("Destination: {}", dest.summary()))
+            .chip(format!("{matched_count} ASSIGNED"), Tone::Green)
+            .banner(banner.take())
+            .footer(footer);
+
+        #[cfg(windows)]
+        if !unassigned_vms.is_empty() {
+            spec = spec.chip(format!("+{} UNBOUND VMs", unassigned_vms.len()), Tone::Cyan);
+        }
+
+        for (idx, account) in config.targets.iter().enumerate() {
+            let is_assigned = dest.matches_target(account);
+            let (badge_text, badge_tone) = if is_assigned {
+                if account.enabled {
+                    ("ASSIGNED".to_owned(), Tone::Green)
+                } else {
+                    ("ASSIGNED · OFF".to_owned(), Tone::Amber)
+                }
+            } else {
+                account_device_badge(account)
+            };
+            let current_game = if account.game.is_empty() {
+                "Custom"
+            } else {
+                &account.game
+            };
+            let mut item =
+                MenuItem::new(format!("{} · {current_game}", target_short_label(account)))
+                    .badge(badge_text, badge_tone)
+                    .detail(account_detail_line(account));
+            if idx < 9 {
+                if let Some(digit) = char::from_digit((idx + 1) as u32, 10) {
+                    item = item.hotkey(digit);
+                }
+            }
+            spec = spec.item(item);
+        }
+
+        let target_count = config.targets.len();
+
+        #[cfg(windows)]
+        for (vm_idx, inst) in unassigned_vms.iter().enumerate() {
+            let hotkey_idx = target_count + vm_idx;
+            let state_text = if inst.android_started {
+                "ready"
+            } else if inst.player_started {
+                "booting"
+            } else {
+                "stopped"
+            };
+            let mut item = MenuItem::new(format!("VM {} · {}", inst.vm_index, inst.name))
+                .badge("ADD VM", Tone::Cyan)
+                .detail(format!(
+                    "Unassigned MuMu VM ({state_text}) · Select to bind VM {} with {}",
+                    inst.vm_index,
+                    dest.summary()
+                ));
+            if hotkey_idx < 9 {
+                if let Some(digit) = char::from_digit((hotkey_idx + 1) as u32, 10) {
+                    item = item.hotkey(digit);
+                }
+            }
+            spec = spec.item(item);
+        }
+
+        let vm_count = unassigned_vms.len();
+        let apply_all_idx = target_count + vm_count;
+
+        spec = spec
+            .item(
+                MenuItem::new(if cfg!(windows) {
+                    "Apply to ALL VMs & accounts"
+                } else {
+                    "Apply to ALL accounts"
+                })
+                .hotkey('a')
+                .badge("ALL", Tone::Green)
+                .detail(if cfg!(windows) {
+                    "Set this destination across every account and discovered MuMu VM"
+                } else {
+                    "Set this destination across every saved account"
+                }),
+            )
+            .item(
+                MenuItem::new("Done / Back")
+                    .hotkey('b')
+                    .detail("Finish assigning and return"),
+            );
+
+        let Some(choice) = tui::select(&spec)? else {
+            return Ok(last_change);
+        };
+
+        if choice < target_count {
+            let (name, enabled) = apply_destination_to_account(&mut config, choice, dest)?;
+            config.save(&paths.config_file)?;
+            let note = if enabled { "" } else { " (currently disabled)" };
+            let msg = (
+                Tone::Green,
+                format!("Assigned '{}' -> {name}{note}.", dest.summary()),
+            );
+            last_change = Some(msg.clone());
+            banner = Some(msg);
+            continue;
+        }
+
+        #[cfg(windows)]
+        if choice < apply_all_idx {
+            let inst = unassigned_vms[choice - target_count];
+            let (name, created, _) =
+                upsert_mumu_vm_with_destination(&mut config, inst.vm_index, &inst.name, dest)?;
+            config.save(&paths.config_file)?;
+            let verb = if created { "Bound" } else { "Updated" };
+            let msg = (
+                Tone::Green,
+                format!(
+                    "{verb} '{name}' (VM {}) -> {}.",
+                    inst.vm_index,
+                    dest.summary()
+                ),
+            );
+            last_change = Some(msg.clone());
+            banner = Some(msg);
+            continue;
+        }
+
+        if choice == apply_all_idx {
+            if let Some(msg) = apply_destination_bulk_hud(paths, dest)? {
+                last_change = Some(msg.clone());
+                banner = Some(msg);
+            }
+            continue;
+        }
+
+        return Ok(last_change);
+    }
+}
+
+fn apply_destination_bulk_hud(
+    paths: &AppPaths,
+    dest: &GameDestination,
+) -> Result<Option<(Tone, String)>> {
+    let mut config = AppConfig::load(&paths.config_file)?;
+    let total_accounts = config.targets.len();
+    let enabled_accounts = config.targets.iter().filter(|t| t.enabled).count();
+    let has_disabled = total_accounts > enabled_accounts;
+
+    #[cfg(windows)]
+    {
+        let instances = crate::mumu::instances().unwrap_or_default();
+        let unassigned_vm_count = instances
+            .iter()
+            .filter(|inst| {
+                !config
+                    .targets
+                    .iter()
+                    .any(|t| t.mumu_vm_index == Some(inst.vm_index))
+            })
+            .count();
+        let unbound_accounts = config
+            .targets
+            .iter()
+            .filter(|t| t.mumu_vm_index.is_none() && t.adb_serial.is_none())
+            .count();
+
+        if total_accounts == 0 && instances.is_empty() {
+            return Ok(Some((
+                Tone::Amber,
+                "No accounts or MuMu VMs found yet. Add an account in Manage Accounts first."
+                    .into(),
+            )));
+        }
+
+        if unassigned_vm_count > 0 || has_disabled {
+            let mut spec = MenuSpec::new("APPLY GAME TO ALL", env!("CARGO_PKG_VERSION"))
+                .subtitle(format!("Destination: {}", dest.summary()))
+                .chip(format!("{total_accounts} ACCOUNTS"), Tone::Cyan)
+                .chip(format!("{} MUMU VMs", instances.len()), Tone::Violet)
+                .footer("↑↓ Choose Scope · Enter Apply · Esc Cancel");
+
+            let all_vms_detail = if unassigned_vm_count > 0 {
+                if unbound_accounts > 0 {
+                    format!(
+                        "Updates all {total_accounts} account(s), binds unbound accounts to free VMs, and adds remaining MuMu VMs"
+                    )
+                } else {
+                    format!(
+                        "Updates all {total_accounts} account(s) and auto-adds {unassigned_vm_count} unassigned MuMu VM(s)"
+                    )
+                }
+            } else {
+                format!(
+                    "Updates every saved account ({total_accounts}) to {}",
+                    dest.summary()
+                )
+            };
+
+            let mut actions: Vec<&'static str> = Vec::new();
+            if !instances.is_empty() {
+                spec = spec.item(
+                    MenuItem::new(format!(
+                        "Apply to ALL accounts & ALL MuMu VMs ({} VM{})",
+                        instances.len(),
+                        if instances.len() == 1 { "" } else { "s" }
+                    ))
+                    .hotkey('1')
+                    .badge("ALL VMS", Tone::Green)
+                    .detail(all_vms_detail),
+                );
+                actions.push("all_vms");
+            }
+            if total_accounts > 0 {
+                let key = char::from_digit((actions.len() + 1) as u32, 10).unwrap_or('2');
+                spec = spec.item(
+                    MenuItem::new(format!(
+                        "Apply to ALL saved accounts only ({total_accounts})"
+                    ))
+                    .hotkey(key)
+                    .badge("SAVED ONLY", Tone::Cyan)
+                    .detail("Updates existing accounts without auto-adding unassigned MuMu VMs"),
+                );
+                actions.push("saved_all");
+            }
+            if has_disabled && enabled_accounts > 0 {
+                let key = char::from_digit((actions.len() + 1) as u32, 10).unwrap_or('3');
+                spec = spec.item(
+                    MenuItem::new(format!(
+                        "Apply to ENABLED accounts only ({enabled_accounts} of {total_accounts})"
+                    ))
+                    .hotkey(key)
+                    .badge("ENABLED ONLY", Tone::Violet)
+                    .detail("Updates enabled accounts and leaves disabled profiles untouched"),
+                );
+                actions.push("enabled_only");
+            }
+            spec = spec.item(MenuItem::new("Cancel").hotkey('b'));
+
+            let Some(choice) = tui::select(&spec)? else {
+                return Ok(None);
+            };
+            let Some(&action) = actions.get(choice) else {
+                return Ok(None);
+            };
+            match action {
+                "all_vms" => {
+                    let res = apply_destination_to_all_accounts_and_vms(
+                        &mut config,
+                        &instances,
+                        dest,
+                        false,
+                    )?;
+                    config.save(&paths.config_file)?;
+                    let mut parts: Vec<String> = Vec::new();
+                    if res.updated_accounts > 0 {
+                        parts.push(format!("updated {} account(s)", res.updated_accounts));
+                    }
+                    if res.bound_existing_accounts > 0 {
+                        parts.push(format!(
+                            "bound {} unbound account(s) to MuMu VMs",
+                            res.bound_existing_accounts
+                        ));
+                    }
+                    if res.created_vms > 0 {
+                        parts.push(format!("added {} MuMu VM(s)", res.created_vms));
+                    }
+                    return Ok(Some((
+                        Tone::Green,
+                        format!("Applied {} — {}.", dest.summary(), parts.join(", ")),
+                    )));
+                }
+                "saved_all" => {
+                    let count = apply_destination_to_accounts(&mut config, dest, false)?;
+                    config.save(&paths.config_file)?;
+                    return Ok(Some((
+                        Tone::Green,
+                        format!(
+                            "Applied {} to all {count} saved account(s).",
+                            dest.summary()
+                        ),
+                    )));
+                }
+                "enabled_only" => {
+                    let count = apply_destination_to_accounts(&mut config, dest, true)?;
+                    config.save(&paths.config_file)?;
+                    return Ok(Some((
+                        Tone::Green,
+                        format!("Applied {} to {count} enabled account(s).", dest.summary()),
+                    )));
+                }
+                _ => return Ok(None),
+            }
+        }
+
+        let confirmed = tui::confirm(
+            "APPLY GAME TO ALL ACCOUNTS / VMS",
+            format!("Set all {total_accounts} account(s) to {}?", dest.game),
+            format!("Destination: {}", dest.summary()),
+            format!("Apply to all {total_accounts}"),
+            "Cancel",
+            false,
+        )?;
+        if !confirmed {
+            return Ok(None);
+        }
+        let count = apply_destination_to_accounts(&mut config, dest, false)?;
+        config.save(&paths.config_file)?;
+        Ok(Some((
+            Tone::Green,
+            format!("Applied {} to all {count} account(s).", dest.summary()),
+        )))
+    }
+
+    #[cfg(not(windows))]
+    {
+        if total_accounts == 0 {
+            return Ok(Some((
+                Tone::Amber,
+                "No accounts saved yet. Add an account in Manage Accounts first.".into(),
+            )));
+        }
+        if has_disabled && enabled_accounts > 0 {
+            let spec = MenuSpec::new("APPLY GAME TO ALL ACCOUNTS", env!("CARGO_PKG_VERSION"))
+                .subtitle(format!("Destination: {}", dest.summary()))
+                .chip(
+                    format!("{enabled_accounts}/{total_accounts} ON"),
+                    Tone::Cyan,
+                )
+                .item(
+                    MenuItem::new(format!("Apply to ALL saved accounts ({total_accounts})"))
+                        .hotkey('1')
+                        .badge("ALL", Tone::Green)
+                        .detail("Updates both enabled and disabled accounts"),
+                )
+                .item(
+                    MenuItem::new(format!(
+                        "Apply to ENABLED accounts only ({enabled_accounts} of {total_accounts})"
+                    ))
+                    .hotkey('2')
+                    .badge("ENABLED ONLY", Tone::Violet)
+                    .detail("Updates enabled accounts and leaves disabled profiles untouched"),
+                )
+                .item(MenuItem::new("Cancel").hotkey('b'))
+                .footer("↑↓ Choose Scope · Enter Apply · Esc Cancel");
+            match tui::select(&spec)? {
+                Some(0) => {
+                    let count = apply_destination_to_accounts(&mut config, dest, false)?;
+                    config.save(&paths.config_file)?;
+                    return Ok(Some((
+                        Tone::Green,
+                        format!("Applied {} to all {count} account(s).", dest.summary()),
+                    )));
+                }
+                Some(1) => {
+                    let count = apply_destination_to_accounts(&mut config, dest, true)?;
+                    config.save(&paths.config_file)?;
+                    return Ok(Some((
+                        Tone::Green,
+                        format!("Applied {} to {count} enabled account(s).", dest.summary()),
+                    )));
+                }
+                _ => return Ok(None),
+            }
+        }
+        let confirmed = tui::confirm(
+            "APPLY GAME TO ALL ACCOUNTS",
+            format!("Set all {total_accounts} account(s) to {}?", dest.game),
+            format!("Destination: {}", dest.summary()),
+            format!("Apply to all {total_accounts}"),
+            "Cancel",
+            false,
+        )?;
+        if !confirmed {
+            return Ok(None);
+        }
+        let count = apply_destination_to_accounts(&mut config, dest, false)?;
+        config.save(&paths.config_file)?;
+        Ok(Some((
+            Tone::Green,
+            format!("Applied {} to all {count} account(s).", dest.summary()),
+        )))
+    }
+}
+
+fn bulk_pick_and_apply_game_hud(paths: &AppPaths) -> Result<Option<(Tone, String)>> {
+    let config = AppConfig::load(&paths.config_file)?;
+    let subject = if cfg!(windows) {
+        "all VMs / accounts"
+    } else {
+        "all accounts"
+    };
+    let Some(dest) = prompt_game_destination(subject, &config.games, "", "")? else {
+        return Ok(None);
+    };
+    apply_destination_bulk_hud(paths, &dest)
+}
+
+fn game_action_menu(
+    paths: &AppPaths,
+    game_name: &str,
+    place_id: &str,
+    initial_banner: Option<(Tone, String)>,
+) -> Result<Option<(Tone, String)>> {
+    let mut banner = initial_banner;
+    let public_dest = GameDestination::public_place(game_name, place_id);
+
+    loop {
+        let mut config = AppConfig::load(&paths.config_file)?;
+        let assigned: Vec<String> = config
+            .targets
+            .iter()
+            .filter(|t| target_uses_catalog_game(t, game_name, place_id))
+            .map(target_short_label)
+            .collect();
+
+        let assigned_summary = if assigned.is_empty() {
+            if cfg!(windows) {
+                "Not assigned to any VM / account yet.".to_owned()
+            } else {
+                "Not assigned to any account yet.".to_owned()
+            }
+        } else {
+            format!("Assigned to ({}): {}", assigned.len(), assigned.join(", "))
+        };
+
+        let mut spec = MenuSpec::new(format!("GAME · {game_name}"), env!("CARGO_PKG_VERSION"))
+            .subtitle(format!("Place ID {place_id}"))
+            .chip(format!("ID {place_id}"), Tone::Violet)
+            .chip(
+                format!(
+                    "{} {}",
+                    assigned.len(),
+                    if cfg!(windows) { "ASSIGNED" } else { "ACCOUNTS" }
+                ),
+                if assigned.is_empty() {
+                    Tone::Muted
+                } else {
+                    Tone::Green
+                },
+            )
+            .banner(banner.take())
+            .summary(assigned_summary)
+            .footer("↑↓ Select Action · 1 Specific VM · 2 All VMs · 3 Private Server · D Delete · Esc Back");
+
+        spec = spec
+            .item(
+                MenuItem::new(if cfg!(windows) {
+                    "Assign to specific VM(s) / account(s)"
+                } else {
+                    "Assign to specific account(s)"
+                })
+                .hotkey('1')
+                .badge("PICK", Tone::Cyan)
+                .detail(if cfg!(windows) {
+                    "Choose one or more saved accounts or MuMu VMs to join this public Place ID"
+                } else {
+                    "Choose one or more saved accounts to join this public Place ID"
+                }),
+            )
+            .item(
+                MenuItem::new(if cfg!(windows) {
+                    "Apply to ALL VMs & accounts"
+                } else {
+                    "Apply to ALL accounts"
+                })
+                .hotkey('2')
+                .badge("ALL", Tone::Green)
+                .detail(if cfg!(windows) {
+                    "Set every saved account (and optionally all MuMu VMs) to this game"
+                } else {
+                    "Set every saved account to this game"
+                }),
+            )
+            .item(
+                MenuItem::new("Assign with Private Server (Link / Code)")
+                    .hotkey('3')
+                    .badge("PRIVATE", Tone::Violet)
+                    .detail("Enter a private server share link or access code, then pick specific VM(s) or ALL"),
+            )
+            .item(
+                MenuItem::new("Delete game from catalogue")
+                    .hotkey('d')
+                    .badge("REMOVE", Tone::Red)
+                    .detail("Remove from saved catalogue (existing account destinations stay intact)"),
+            )
+            .item(MenuItem::new("Back").hotkey('b'));
+
+        let Some(choice) = tui::select(&spec)? else {
+            return Ok(None);
+        };
+
+        match choice {
+            0 => {
+                if let Some(msg) = assign_destination_to_specific_targets_hud(paths, &public_dest)?
+                {
+                    banner = Some(msg);
+                }
+            }
+            1 => {
+                if let Some(msg) = apply_destination_bulk_hud(paths, &public_dest)? {
+                    banner = Some(msg);
+                }
+            }
+            2 => {
+                let Some(priv_dest) = prompt_private_destination_for_game(game_name, place_id)?
+                else {
+                    continue;
+                };
+                let scope_spec = MenuSpec::new("ASSIGN PRIVATE SERVER", env!("CARGO_PKG_VERSION"))
+                    .subtitle(priv_dest.summary())
+                    .item(
+                        MenuItem::new(if cfg!(windows) {
+                            "Assign to specific VM(s) / account(s)"
+                        } else {
+                            "Assign to specific account(s)"
+                        })
+                        .hotkey('1')
+                        .badge("PICK", Tone::Cyan)
+                        .detail("Choose which VM(s) or account(s) join this private server"),
+                    )
+                    .item(
+                        MenuItem::new(if cfg!(windows) {
+                            "Apply to ALL VMs & accounts"
+                        } else {
+                            "Apply to ALL accounts"
+                        })
+                        .hotkey('2')
+                        .badge("ALL", Tone::Green)
+                        .detail("Join this private server across every VM / account"),
+                    )
+                    .item(MenuItem::new("Cancel").hotkey('b'))
+                    .footer("↑↓ Select Target · Enter Confirm · Esc Cancel");
+                match tui::select(&scope_spec)? {
+                    Some(0) => {
+                        if let Some(msg) =
+                            assign_destination_to_specific_targets_hud(paths, &priv_dest)?
+                        {
+                            banner = Some(msg);
+                        }
+                    }
+                    Some(1) => {
+                        if let Some(msg) = apply_destination_bulk_hud(paths, &priv_dest)? {
+                            banner = Some(msg);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            3 => {
+                let detail = if assigned.is_empty() {
+                    format!("Place ID {place_id} · Existing account destinations are not affected.")
+                } else {
+                    format!(
+                        "Place ID {place_id} · Currently used by: {} (their saved destinations stay intact).",
+                        assigned.join(", ")
+                    )
+                };
+                let confirmed = tui::confirm(
+                    "DELETE SAVED GAME",
+                    format!("Remove '{game_name}' from your saved catalogue?"),
+                    detail,
+                    format!("Delete '{game_name}'"),
+                    "Cancel",
+                    true,
+                )?;
+                if !confirmed {
+                    banner = Some((Tone::Cyan, "Deletion cancelled.".into()));
+                    continue;
+                }
+                config.games.remove(game_name);
+                config.save(&paths.config_file)?;
+                return Ok(Some((
+                    Tone::Green,
+                    format!("Removed '{game_name}' from catalogue."),
+                )));
+            }
+            _ => return Ok(None),
+        }
+    }
+}
+
 fn account_action_menu(paths: &AppPaths, idx: usize) -> Result<(bool, Option<(Tone, String)>)> {
     let config = AppConfig::load(&paths.config_file)?;
     let Some(account) = config.targets.get(idx) else {
@@ -2089,11 +3217,17 @@ fn account_action_menu(paths: &AppPaths, idx: usize) -> Result<(bool, Option<(To
     )
     .subtitle(account_detail_line(account))
     .chip(badge_text, badge_tone)
-    .footer("↑↓ Select Action · Enter Confirm · Esc Back");
+    .footer("↑↓ Select Action · G Change Game · Enter Confirm · Esc Back");
 
     #[cfg(windows)]
     {
         spec = spec
+            .item(
+                MenuItem::new("Change game / server")
+                    .hotkey('g')
+                    .badge("GAME", Tone::Green)
+                    .detail("Pick a saved game, search Roblox, or set a Place ID / Private Server link"),
+            )
             .item(
                 MenuItem::new("Assign MuMuPlayer VM")
                     .hotkey('m')
@@ -2129,6 +3263,12 @@ fn account_action_menu(paths: &AppPaths, idx: usize) -> Result<(bool, Option<(To
     {
         spec = spec
             .item(
+                MenuItem::new("Change game / server")
+                    .hotkey('g')
+                    .badge("GAME", Tone::Green)
+                    .detail("Pick a saved game, search Roblox, or set a Place ID / Private Server link"),
+            )
+            .item(
                 MenuItem::new("Assign ADB / Wireless Debugging device")
                     .hotkey('w')
                     .badge("ADB", Tone::Violet)
@@ -2159,10 +3299,11 @@ fn account_action_menu(paths: &AppPaths, idx: usize) -> Result<(bool, Option<(To
 
     #[cfg(windows)]
     match choice {
-        0 => Ok((false, assign_mumu_to_account(paths, Some(idx))?)),
-        1 => Ok((false, assign_adb_serial_to_account(paths, Some(idx), None)?)),
-        2 => Ok((false, Some(toggle_account(paths, idx)?))),
-        3 => {
+        0 => Ok((false, change_account_game_hud(paths, idx)?)),
+        1 => Ok((false, assign_mumu_to_account(paths, Some(idx))?)),
+        2 => Ok((false, assign_adb_serial_to_account(paths, Some(idx), None)?)),
+        3 => Ok((false, Some(toggle_account(paths, idx)?))),
+        4 => {
             let (removed_last, msg) = delete_account(paths, idx)?;
             Ok((removed_last, Some(msg)))
         }
@@ -2171,9 +3312,10 @@ fn account_action_menu(paths: &AppPaths, idx: usize) -> Result<(bool, Option<(To
 
     #[cfg(not(windows))]
     match choice {
-        0 => Ok((false, assign_adb_serial_to_account(paths, Some(idx), None)?)),
-        1 => Ok((false, Some(toggle_account(paths, idx)?))),
-        2 => {
+        0 => Ok((false, change_account_game_hud(paths, idx)?)),
+        1 => Ok((false, assign_adb_serial_to_account(paths, Some(idx), None)?)),
+        2 => Ok((false, Some(toggle_account(paths, idx)?))),
+        3 => {
             let (removed_last, msg) = delete_account(paths, idx)?;
             Ok((removed_last, Some(msg)))
         }
@@ -2191,7 +3333,7 @@ fn manage_accounts_menu(paths: &AppPaths) -> Result<()> {
         let enabled_count = config.targets.iter().filter(|t| t.enabled).count();
 
         let mut spec = MenuSpec::new("MANAGE ACCOUNTS", env!("CARGO_PKG_VERSION"))
-            .subtitle("Select an account to configure it, or choose an action below")
+            .subtitle("Select an account to edit its game or VM/device, or use bulk actions below")
             .chip(
                 format!("{enabled_count}/{} ON", config.targets.len()),
                 if enabled_count > 0 {
@@ -2201,7 +3343,9 @@ fn manage_accounts_menu(paths: &AppPaths) -> Result<()> {
                 },
             )
             .banner(banner.take())
-            .footer("↑↓ Navigate · Enter Edit Account · A Add · M/W Assign · Esc Back");
+            .footer(
+                "↑↓ Navigate · Enter Edit · A Add · G Apply Game to ALL · M/W Assign · Esc Back",
+            );
 
         if config.targets.is_empty() {
             spec = spec.summary("No accounts saved yet. Choose 'Add account' below.");
@@ -2226,12 +3370,29 @@ fn manage_accounts_menu(paths: &AppPaths) -> Result<()> {
         }
 
         let target_count = config.targets.len();
-        spec = spec.item(
-            MenuItem::new("+ Add new account")
-                .hotkey('a')
-                .badge("NEW", Tone::Cyan)
-                .detail("Add another Roblox profile with game search or custom Place ID / link"),
-        );
+        spec = spec
+            .item(
+                MenuItem::new("+ Add new account")
+                    .hotkey('a')
+                    .badge("NEW", Tone::Cyan)
+                    .detail(
+                        "Add another Roblox profile with game search or custom Place ID / link",
+                    ),
+            )
+            .item(
+                MenuItem::new(if cfg!(windows) {
+                    "Apply one game to ALL VMs & accounts"
+                } else {
+                    "Apply one game to ALL accounts"
+                })
+                .hotkey('g')
+                .badge("BULK GAME", Tone::Green)
+                .detail(if cfg!(windows) {
+                    "Set one game or Private Server link across every account and MuMu VM at once"
+                } else {
+                    "Set one game or Private Server link across every saved account at once"
+                }),
+            );
 
         #[cfg(windows)]
         {
@@ -2298,7 +3459,46 @@ fn manage_accounts_menu(paths: &AppPaths) -> Result<()> {
                 banner = add_target_interactive(paths)?;
             }
             1 => {
+                banner = bulk_pick_and_apply_game_hud(paths)?;
+            }
+            2 => {
                 banner = assign_mumu_to_account(paths, None)?;
+            }
+            3 => {
+                banner = assign_adb_serial_to_account(paths, None, None)?;
+            }
+            4 => {
+                if let Some(idx) = pick_account_index(
+                    &config,
+                    "TOGGLE ACCOUNT",
+                    "Choose which account to enable or disable",
+                )? {
+                    banner = Some(toggle_account(paths, idx)?);
+                }
+            }
+            5 => {
+                if let Some(idx) = pick_account_index(
+                    &config,
+                    "DELETE ACCOUNT",
+                    "Choose which account to permanently remove",
+                )? {
+                    let (removed_last, msg) = delete_account(paths, idx)?;
+                    if removed_last {
+                        return Ok(());
+                    }
+                    banner = Some(msg);
+                }
+            }
+            _ => return Ok(()),
+        }
+
+        #[cfg(not(windows))]
+        match action_offset {
+            0 => {
+                banner = add_target_interactive(paths)?;
+            }
+            1 => {
+                banner = bulk_pick_and_apply_game_hud(paths)?;
             }
             2 => {
                 banner = assign_adb_serial_to_account(paths, None, None)?;
@@ -2327,39 +3527,6 @@ fn manage_accounts_menu(paths: &AppPaths) -> Result<()> {
             }
             _ => return Ok(()),
         }
-
-        #[cfg(not(windows))]
-        match action_offset {
-            0 => {
-                banner = add_target_interactive(paths)?;
-            }
-            1 => {
-                banner = assign_adb_serial_to_account(paths, None, None)?;
-            }
-            2 => {
-                if let Some(idx) = pick_account_index(
-                    &config,
-                    "TOGGLE ACCOUNT",
-                    "Choose which account to enable or disable",
-                )? {
-                    banner = Some(toggle_account(paths, idx)?);
-                }
-            }
-            3 => {
-                if let Some(idx) = pick_account_index(
-                    &config,
-                    "DELETE ACCOUNT",
-                    "Choose which account to permanently remove",
-                )? {
-                    let (removed_last, msg) = delete_account(paths, idx)?;
-                    if removed_last {
-                        return Ok(());
-                    }
-                    banner = Some(msg);
-                }
-            }
-            _ => return Ok(()),
-        }
     }
 }
 
@@ -2374,41 +3541,70 @@ fn manage_games_menu(paths: &AppPaths) -> Result<()> {
             .collect();
 
         let mut spec = MenuSpec::new("MANAGE GAMES", env!("CARGO_PKG_VERSION"))
-            .subtitle("Saved Roblox experiences catalogue")
+            .subtitle(if cfg!(windows) {
+                "Select a saved game to assign to a specific VM or ALL VMs, or add a new game"
+            } else {
+                "Select a saved game to assign to a specific account or ALL accounts, or add a new game"
+            })
             .chip(format!("{} SAVED", entries.len()), Tone::Violet)
             .banner(banner.take())
-            .footer("↑↓ Select · S Search Roblox · A Add Manually · D Delete · Esc Back");
+            .footer("↑↓ Pick Game · Enter Assign / Manage · S Search Roblox · A Add · Esc Back");
 
         if entries.is_empty() {
             spec = spec.summary("No saved games yet. Search Roblox or add a Place ID below.");
-        } else {
-            for (name, place_id) in &entries {
-                spec = spec.summary(format!("• {name} — Place ID {place_id}"));
-            }
         }
 
+        for (idx, (name, place_id)) in entries.iter().enumerate() {
+            let assigned: Vec<String> = config
+                .targets
+                .iter()
+                .filter(|t| target_uses_catalog_game(t, name, place_id))
+                .map(target_short_label)
+                .collect();
+            let (badge_text, badge_tone) = if assigned.is_empty() {
+                (format!("ID {place_id}"), Tone::Violet)
+            } else {
+                (format!("{} ASSIGNED", assigned.len()), Tone::Green)
+            };
+            let detail = if assigned.is_empty() {
+                format!(
+                    "Place ID {place_id} · Select to assign to specific {} or ALL",
+                    if cfg!(windows) {
+                        "VM / account"
+                    } else {
+                        "account"
+                    }
+                )
+            } else {
+                format!("Place ID {place_id} · Assigned to: {}", assigned.join(", "))
+            };
+            let mut item = MenuItem::new(name)
+                .badge(badge_text, badge_tone)
+                .detail(detail);
+            if idx < 9 {
+                if let Some(digit) = char::from_digit((idx + 1) as u32, 10) {
+                    item = item.hotkey(digit);
+                }
+            }
+            spec = spec.item(item);
+        }
+
+        let game_count = entries.len();
         spec = spec
             .item(
                 MenuItem::new("Search Roblox games by name")
                     .hotkey('s')
                     .badge("LIVE API", Tone::Cyan)
                     .detail(
-                        "Query Roblox experiences and add a verified Place ID to your catalogue",
+                        "Search Roblox experiences online, save to catalogue, and assign to VMs / accounts",
                     ),
             )
             .item(
                 MenuItem::new("Add game manually")
                     .hotkey('a')
                     .badge("PLACE ID", Tone::Green)
-                    .detail("Enter a numeric Place ID or public Roblox game URL"),
-            )
-            .item(
-                MenuItem::new("Delete saved game")
-                    .hotkey('d')
-                    .badge("REMOVE", Tone::Red)
-                    .disabled(entries.is_empty())
                     .detail(
-                        "Remove an entry from your catalogue (account destinations stay intact)",
+                        "Enter a numeric Place ID or public URL, save to catalogue, and assign to VMs / accounts",
                     ),
             )
             .item(
@@ -2421,13 +3617,33 @@ fn manage_games_menu(paths: &AppPaths) -> Result<()> {
             return Ok(());
         };
 
-        match choice {
+        if choice < game_count {
+            let (name, place_id) = &entries[choice];
+            if let Some(msg) = game_action_menu(paths, name, place_id, None)? {
+                banner = Some(msg);
+            }
+            continue;
+        }
+
+        match choice - game_count {
             0 => {
                 if let Some(found) = prompt_roblox_game_search()? {
                     let saved_name = found.name.clone();
+                    let saved_id = found.place_id.clone();
                     config.games.insert(found.name, found.place_id);
                     config.save(&paths.config_file)?;
-                    banner = Some((Tone::Green, format!("Saved '{saved_name}' to catalogue.")));
+                    let prompt_msg = Some((
+                        Tone::Green,
+                        format!(
+                            "Saved '{saved_name}' to catalogue — assign it below or press Esc to skip."
+                        ),
+                    ));
+                    if let Some(msg) = game_action_menu(paths, &saved_name, &saved_id, prompt_msg)?
+                    {
+                        banner = Some(msg);
+                    } else {
+                        banner = Some((Tone::Green, format!("Saved '{saved_name}' to catalogue.")));
+                    }
                 }
             }
             1 => {
@@ -2451,47 +3667,18 @@ fn manage_games_menu(paths: &AppPaths) -> Result<()> {
                     continue;
                 }
                 let saved_name = trimmed.to_owned();
-                config.games.insert(saved_name.clone(), place_id);
+                config.games.insert(saved_name.clone(), place_id.clone());
                 config.save(&paths.config_file)?;
-                banner = Some((Tone::Green, format!("Saved '{saved_name}' to catalogue.")));
-            }
-            2 => {
-                let mut del_spec = MenuSpec::new("DELETE GAME", env!("CARGO_PKG_VERSION"))
-                    .subtitle("Select a catalogue entry to remove")
-                    .footer("↑↓ Select · Enter Delete · Esc Cancel");
-                for (idx, (name, place_id)) in entries.iter().enumerate() {
-                    let mut item = MenuItem::new(name)
-                        .badge(format!("ID {place_id}"), Tone::Muted)
-                        .detail("Existing account destinations are not affected");
-                    if idx < 9 {
-                        if let Some(digit) = char::from_digit((idx + 1) as u32, 10) {
-                            item = item.hotkey(digit);
-                        }
-                    }
-                    del_spec = del_spec.item(item);
-                }
-                del_spec = del_spec.item(MenuItem::new("Cancel").hotkey('b'));
-                let Some(pick) = tui::select(&del_spec)? else {
-                    continue;
-                };
-                if let Some((name, place_id)) = entries.get(pick) {
-                    let confirmed = tui::confirm(
-                        "DELETE SAVED GAME",
-                        format!("Remove '{name}' from your saved catalogue?"),
-                        format!(
-                            "Place ID {place_id} · Existing account destinations are not affected."
-                        ),
-                        format!("Delete '{name}'"),
-                        "Cancel",
-                        true,
-                    )?;
-                    if !confirmed {
-                        banner = Some((Tone::Cyan, "Deletion cancelled.".into()));
-                        continue;
-                    }
-                    config.games.remove(name);
-                    config.save(&paths.config_file)?;
-                    banner = Some((Tone::Green, format!("Removed '{name}' from catalogue.")));
+                let prompt_msg = Some((
+                    Tone::Green,
+                    format!(
+                        "Saved '{saved_name}' to catalogue — assign it below or press Esc to skip."
+                    ),
+                ));
+                if let Some(msg) = game_action_menu(paths, &saved_name, &place_id, prompt_msg)? {
+                    banner = Some(msg);
+                } else {
+                    banner = Some((Tone::Green, format!("Saved '{saved_name}' to catalogue.")));
                 }
             }
             _ => return Ok(()),
@@ -2772,5 +3959,183 @@ fn manage_settings_menu(paths: &AppPaths) -> Result<bool> {
             }
             _ => return Ok(false),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_target(name: &str, enabled: bool) -> TargetConfig {
+        TargetConfig {
+            name: name.into(),
+            package: "com.roblox.client".into(),
+            game: "Blox Fruits".into(),
+            enabled,
+            place_id: "2753915549".into(),
+            ..TargetConfig::default()
+        }
+    }
+
+    #[test]
+    fn assigning_public_and_private_destinations_clears_conflicting_fields() {
+        let mut config = AppConfig {
+            targets: vec![sample_target("Main", true)],
+            ..AppConfig::default()
+        };
+
+        let private_link = GameDestination {
+            game: "Adopt Me!".into(),
+            place_id: String::new(),
+            private_link: "https://www.roblox.com/share?code=abc123&type=Server".into(),
+            access_code: String::new(),
+            job_id: String::new(),
+        };
+        let (name, enabled) = apply_destination_to_account(&mut config, 0, &private_link).unwrap();
+        assert_eq!(name, "Main");
+        assert!(enabled);
+        assert!(config.targets[0].place_id.is_empty());
+        assert_eq!(config.targets[0].private_link, private_link.private_link);
+        assert!(private_link.matches_target(&config.targets[0]));
+
+        let public_game = GameDestination::public_place("Brookhaven RP", "4924922222");
+        apply_destination_to_account(&mut config, 0, &public_game).unwrap();
+        assert_eq!(config.targets[0].place_id, "4924922222");
+        assert!(config.targets[0].private_link.is_empty());
+        assert!(config.targets[0].access_code.is_empty());
+        assert!(public_game.matches_target(&config.targets[0]));
+        assert_eq!(
+            config.games.get("Brookhaven RP").map(String::as_str),
+            Some("4924922222")
+        );
+    }
+
+    #[test]
+    fn bulk_apply_respects_enabled_only_flag() {
+        let mut config = AppConfig {
+            targets: vec![
+                sample_target("Main", true),
+                sample_target("Paused Alt", false),
+            ],
+            ..AppConfig::default()
+        };
+        let dest = GameDestination::public_place("Grow a Garden", "126884695634066");
+
+        let enabled_updated = apply_destination_to_accounts(&mut config, &dest, true).unwrap();
+        assert_eq!(enabled_updated, 1);
+        assert_eq!(config.targets[0].place_id, "126884695634066");
+        assert_eq!(config.targets[1].place_id, "2753915549");
+
+        let all_updated = apply_destination_to_accounts(&mut config, &dest, false).unwrap();
+        assert_eq!(all_updated, 2);
+        assert_eq!(config.targets[1].place_id, "126884695634066");
+    }
+
+    #[cfg(windows)]
+    fn test_vm(vm_index: u32, name: &str) -> crate::mumu::MumuInstance {
+        crate::mumu::MumuInstance {
+            vm_index,
+            name: name.into(),
+            player_started: false,
+            android_started: false,
+            player_state: None,
+            adb_host: None,
+            adb_port: None,
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_upsert_updates_existing_vm_and_creates_unbound_vm_cleanly() {
+        let mut main = sample_target("Main", true);
+        main.mumu_vm_index = Some(0);
+        let mut config = AppConfig {
+            targets: vec![main],
+            ..AppConfig::default()
+        };
+        let dest = GameDestination::public_place("Adopt Me!", "920587237");
+
+        let (name0, created0, enabled0) =
+            upsert_mumu_vm_with_destination(&mut config, 0, "MuMu-0", &dest).unwrap();
+        assert_eq!(name0, "Main");
+        assert!(!created0);
+        assert!(enabled0);
+        assert_eq!(config.targets.len(), 1);
+        assert_eq!(config.targets[0].place_id, "920587237");
+
+        let (name2, created2, enabled2) =
+            upsert_mumu_vm_with_destination(&mut config, 2, "Farm 2", &dest).unwrap();
+        assert!(created2);
+        assert!(enabled2);
+        assert_eq!(name2, "VM 2 · Farm 2");
+        assert_eq!(config.targets.len(), 2);
+        assert_eq!(config.targets[1].mumu_vm_index, Some(2));
+        assert!(config.targets[1].mumu_auto_start);
+        assert_eq!(config.targets[1].place_id, "920587237");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_bulk_apply_binds_unbound_accounts_preserves_adb_and_disabled_vms() {
+        let unbound = sample_target("Unbound Main", true);
+        let mut adb_phone = sample_target("USB Phone", true);
+        adb_phone.adb_serial = Some("192.168.1.50:5555".into());
+        let mut disabled_vm1 = sample_target("Archived VM1", false);
+        disabled_vm1.mumu_vm_index = Some(1);
+
+        let mut config = AppConfig {
+            targets: vec![unbound, adb_phone, disabled_vm1],
+            ..AppConfig::default()
+        };
+        let instances = vec![
+            test_vm(2, "MuMu-2"),
+            test_vm(0, "MuMu-0"),
+            test_vm(1, "MuMu-1"),
+        ];
+        let dest = GameDestination::public_place("Pet Simulator 99!", "8737899170");
+
+        let res = apply_destination_to_all_accounts_and_vms(&mut config, &instances, &dest, false)
+            .unwrap();
+        assert_eq!(res.updated_accounts, 3);
+        assert_eq!(res.bound_existing_accounts, 1);
+        assert_eq!(res.created_vms, 1);
+        assert_eq!(config.targets.len(), 4);
+
+        // Unbound account claimed VM 0 (lowest free VM, skipping reserved VM 1).
+        assert_eq!(config.targets[0].mumu_vm_index, Some(0));
+        assert!(config.targets[0].mumu_auto_start);
+        // ADB phone kept adb_serial and stayed clear of mumu_vm_index.
+        assert_eq!(
+            config.targets[1].adb_serial.as_deref(),
+            Some("192.168.1.50:5555")
+        );
+        assert_eq!(config.targets[1].mumu_vm_index, None);
+        // Disabled VM 1 stayed bound to VM 1 without duplicate conflicts.
+        assert_eq!(config.targets[2].mumu_vm_index, Some(1));
+        assert!(!config.targets[2].enabled);
+        // Remaining VM 2 was auto-created and bound.
+        assert_eq!(config.targets[3].mumu_vm_index, Some(2));
+        assert!(config.targets[3].enabled);
+        assert!(config
+            .targets
+            .iter()
+            .all(|t| t.place_id == "8737899170" && t.game == "Pet Simulator 99!"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_bulk_apply_works_from_empty_account_list() {
+        let mut config = AppConfig::default();
+        let instances = vec![test_vm(0, "Main"), test_vm(1, "Alt")];
+        let dest = GameDestination::public_place("Blox Fruits", "2753915549");
+
+        let res = apply_destination_to_all_accounts_and_vms(&mut config, &instances, &dest, false)
+            .unwrap();
+        assert_eq!(res.updated_accounts, 0);
+        assert_eq!(res.bound_existing_accounts, 0);
+        assert_eq!(res.created_vms, 2);
+        assert_eq!(config.targets.len(), 2);
+        assert_eq!(config.targets[0].mumu_vm_index, Some(0));
+        assert_eq!(config.targets[1].mumu_vm_index, Some(1));
     }
 }
