@@ -32,7 +32,7 @@ try {
     New-Item -ItemType Directory -Force -Path $Stage | Out-Null
     Write-Host "Checking Hoho Rejoiner stable release..." -ForegroundColor Cyan
     $cacheBust = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
-    $manifest = Invoke-RestMethod -UseBasicParsing -TimeoutSec 30 -Uri "$ManifestUrl?t=$cacheBust" -Headers @{ "User-Agent" = "Hoho-Rejoiner-Installer"; "Cache-Control" = "no-cache" }
+    $manifest = Invoke-RestMethod -UseBasicParsing -TimeoutSec 30 -Uri "${ManifestUrl}?t=$cacheBust" -Headers @{ "User-Agent" = "Hoho-Rejoiner-Installer"; "Cache-Control" = "no-cache" }
     if ($manifest.schema_version -ne 1 -or $manifest.channel -ne "stable") {
         Stop-Install "The stable release manifest is invalid."
     }
