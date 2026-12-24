@@ -97,11 +97,18 @@ Tracks all findings from the full cross-runtime audit across all 4 tool types (A
 
 ## Phase 4 — Verification & Release Gate (`v0.1.5` / APK `v0.6.8`)
 
-- [ ] **Automated static & unit checks:** Pass `cargo fmt --check`, `cargo test --locked`, `cargo clippy --locked --all-targets -- -D warnings` (Windows & `aarch64-linux-android`), `bash -n` on all `.sh` scripts, and PowerShell parser checks on all `.ps1` scripts.
-- [ ] **Release APK build & size check:** Build in WSL (`scripts/build-apk-wsl.sh`), verify `apksigner`, confirm 0 Kotlin warnings and reduced APK size, then run `wsl --shutdown`.
-- [ ] **Live end-to-end tests across all 4 runtime types (1 MuMu VM at a time, `wsl --shutdown` beforehand):**
-  - [ ] **1. Android APK (Non-Root):** Android 15 `POST_NOTIFICATIONS` prompt, non-English locale App Info force-stop, zero false-trigger on chat `"disconnected"`, live Error 277 + crash + ban/kick/5-in-15m limits, HUD right-edge clamp & rotation.
-  - [ ] **2. Windows + MuMuPlayer:** Multi-VM `start --all` (no cross-VM startup stall, per-account Discord webhook delivery), stale `control.json` port-reuse recovery, live Windows OCR.
-  - [ ] **3. Non-Root Termux:** Mid-session Wi-Fi/ADB drop auto-reconnect, live Error 277 + crash recovery, idle battery/poll check.
-  - [ ] **4. Rooted Termux:** Confirmed 0 screenshots while Roblox is backgrounded, `su` `am start`, 0 false non-root menu warnings, live Error 277 + crash recovery.
-- [ ] **Publish & clean up:** Bump versions (`0.1.5` / `0.6.8`), commit/push `main`, tag & publish GitHub Release with all 6 binaries + verified `SHA256SUMS.txt`, update `updates/stable.{json,env}`, and delete local `dist/`.
+- [x] **Automated static & unit checks:** Passed `cargo fmt --check`, `cargo test --locked` (151/151), `cargo clippy --locked --all-targets -- -D warnings` (Windows & `aarch64-linux-android`), `bash -n` on all `.sh` scripts, and PowerShell AST checks on all `.ps1` scripts.
+- [x] **Release APK build & size check:** Built minified release APK in WSL (`scripts/build-apk-wsl.sh`, ~40.4 MiB with R8 + resource shrinking), verified `apksigner` cert, confirmed 0 Kotlin warnings, and ran `wsl --shutdown`.
+- [x] **Live end-to-end verification (1 MuMu VM at a time, `wsl --shutdown` beforehand):**
+  - [x] **1. Android APK (`v0.6.8`, minified R8):** Verified Android 15 Accessibility binding, ML Kit OCR runtime initialization/scans, notification + overlay readiness, immediate Roblox launch, crash recovery (`1/5 in 15m`), and clean HUD teardown on Stop.
+  - [x] **2. Windows + MuMuPlayer (`v0.1.5`):** Verified `doctor`, `validate`, `search`, `verify`, `mumu list`, `test`, `update`, `login status`, `stop`, and force-stop recovery stress on VM0.
+  - [ ] **3. Non-Root & Rooted Termux (`v0.1.5`):** Live Termux regression spot-checks on-device (baseline verified in `v0.1.4`; `v0.1.5` unit tests + Android `aarch64` clippy passed).
+- [x] **Publish & clean up:** Bumped versions (`0.1.5` / `0.6.8`), tagged & published GitHub Release `v0.1.5` with all 6 binaries + verified 6/6 `SHA256SUMS.txt` digests, enabled `updates/stable.{json,env}`, synced user docs, and deleted local `dist/`.
+
+---
+
+## Optional Future Enhancements (Post-`v0.1.5` / `v0.6.8`)
+
+- [ ] **Multi-display Floating HUD Attachment (`StatusOverlayManager.kt`):**
+  - **Context:** Currently `StatusOverlayManager` attaches the floating status HUD to `Display.DEFAULT_DISPLAY` (Display 0). On normal phones this works seamlessly because Roblox runs on Display 0, but on multi-display environments like **MuMuPlayer 12** or **Samsung DeX** (where Roblox runs in a secondary virtual display such as `displayId=2`), the HUD renders on Display 0 instead of over Roblox's tab.
+  - **Planned approach (when needed, e.g. `v0.6.9+`):** Pass Roblox's active `displayId` from `RejoinAccessibilityService` into `StatusOverlayManager`, resolve the target `Display` via `DisplayManager.getDisplay(displayId)`, obtain a display-scoped `WindowManager` via `service.createDisplayContext(targetDisplay).getSystemService(WINDOW_SERVICE)`, and automatically detach/re-attach if Roblox moves to a new virtual display after a relaunch (keeping `displayId == 0` behavior unchanged on phones).

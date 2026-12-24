@@ -44,6 +44,10 @@ Modern Android and OEM ROMs (MIUI/HyperOS, ColorOS/OxygenOS, One UI, Vivo) block
 
 Tap **Step 2 · Allow Unrestricted Battery** inside Hoho Rejoiner and lock the app in your OEM's recents/background settings if your phone vendor kills background Accessibility services aggressively.
 
+### Floating status HUD appears on my phone, but not inside MuMuPlayer
+
+This is expected on multi-display emulators like MuMuPlayer 12 (Android 15). Normal phones render both the launcher and Roblox on **Display 0**, where the HUD attaches. MuMu opens each app tab (like Roblox) on its own secondary virtual display (for example `displayId=2`), while the HUD remains attached to Display 0 in the background. Monitoring, OCR, and crash/disconnect recovery still run normally; on PC + MuMuPlayer, the Windows CLI (`rejoiner.exe`) is recommended instead of running the APK inside a VM.
+
 ### Stopping monitoring and clearing the notification / HUD
 
 Tap **Stop monitoring** inside the app, tap **■** on the floating status HUD, or tap **Stop monitoring** on the active notification. Both the foreground notification and floating HUD disappear immediately.

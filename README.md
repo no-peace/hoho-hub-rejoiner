@@ -19,6 +19,8 @@ Pick the option that matches your device. You do **not** need Rust, Android Stud
 | **4. Android Termux (Rooted)** | Rooted Android phones or rooted emulators | Termux + root manager (`su`, optional `tesseract`) | Termux installer (`install.sh`) |
 
 > **Important:** Do **not** run the Android APK monitor and the Termux CLI monitor at the same time on the same Roblox package.
+>
+> Need help choosing? See **[Runtime Modes & Feature Comparison (CLI vs. APK & Non-Root vs. Root)](docs/MODES.md)** for what each mode gives you and where root improves recovery.
 
 ---
 
