@@ -5,6 +5,7 @@ use sha2::{Digest, Sha256};
 use std::{
     fs,
     io::{self, IsTerminal, Read, Write},
+    net::{SocketAddr, ToSocketAddrs},
     path::Path,
     process::Command,
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -12,14 +13,18 @@ use std::{
 
 #[cfg(target_os = "android")]
 use crate::fsutil;
-use crate::{paths::AppPaths, ui};
+use crate::{
+    paths::AppPaths,
+    tui::ProgressReporter,
+    ui::{self, Tone},
+};
 
 const MANIFEST_URL: &str =
     "https://raw.githubusercontent.com/no-peace/hoho-hub-rejoiner/main/updates/stable.json";
 const CHECK_INTERVAL: u64 = 24 * 60 * 60;
 const MAX_BINARY_BYTES: u64 = 32 * 1024 * 1024;
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 struct UpdateManifest {
     schema_version: u32,
     enabled: bool,
@@ -41,6 +46,184 @@ struct Release {
 struct ReleaseAsset {
     name: String,
     browser_download_url: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct AvailableUpdate {
+    pub local: Version,
+    pub remote: Version,
+    #[allow(dead_code)]
+    pub tag: String,
+    manifest: UpdateManifest,
+}
+
+#[derive(Clone, Debug)]
+pub enum ManifestCheck {
+    Current { local: Version, latest: Version },
+    Disabled { version: String },
+    Unavailable(String),
+    Available(AvailableUpdate),
+}
+
+fn ipv4_first_resolver(addr: &str) -> io::Result<Vec<SocketAddr>> {
+    let mut addrs: Vec<SocketAddr> = addr.to_socket_addrs()?.collect();
+    addrs.sort_by_key(|sock| if sock.is_ipv4() { 0u8 } else { 1u8 });
+    Ok(addrs)
+}
+
+fn build_metadata_agent() -> ureq::Agent {
+    ureq::AgentBuilder::new()
+        .resolver(ipv4_first_resolver)
+        .timeout_connect(Duration::from_secs(10))
+        .timeout(Duration::from_secs(20))
+        .redirects(5)
+        .build()
+}
+
+fn build_download_agent() -> ureq::Agent {
+    ureq::AgentBuilder::new()
+        .resolver(ipv4_first_resolver)
+        .timeout_connect(Duration::from_secs(15))
+        .timeout_read(Duration::from_secs(30))
+        .redirects(5)
+        .build()
+}
+
+pub fn check_manifest_with_progress(
+    paths: &AppPaths,
+    force: bool,
+    progress: &ProgressReporter,
+) -> Result<ManifestCheck> {
+    if !cfg!(any(windows, target_os = "android")) {
+        return Ok(ManifestCheck::Unavailable(
+            "Automatic updates are only supported on Windows and Android/Termux.".into(),
+        ));
+    }
+    progress.set_detail(
+        15,
+        "Connecting to GitHub stable channel...",
+        "Resolving raw.githubusercontent.com (IPv4-first)",
+    );
+    let agent = build_metadata_agent();
+    let manifest_url = if force {
+        let ts = now_seconds();
+        format!("{MANIFEST_URL}?t={ts}")
+    } else {
+        MANIFEST_URL.to_owned()
+    };
+
+    progress.set_detail(
+        40,
+        "Downloading release manifest...",
+        "Fetching updates/stable.json over HTTPS",
+    );
+    let response = match agent
+        .get(&manifest_url)
+        .set(
+            "User-Agent",
+            concat!("Hoho-Rejoiner/", env!("CARGO_PKG_VERSION")),
+        )
+        .set("Cache-Control", "no-cache, no-store, max-age=0")
+        .call()
+    {
+        Ok(resp) => resp,
+        Err(error) => {
+            progress.log(Tone::Amber, format!("Connection failed: {error}"));
+            return Ok(ManifestCheck::Unavailable(format!(
+                "Could not reach GitHub update channel: {error}"
+            )));
+        }
+    };
+
+    if !response.get_url().starts_with("https://") {
+        return Ok(ManifestCheck::Unavailable(
+            "Update manifest redirected to a non-HTTPS URL.".into(),
+        ));
+    }
+    progress.log(Tone::Green, "Connected to GitHub stable channel");
+
+    progress.set_detail(
+        70,
+        "Validating update manifest...",
+        "Checking schema version and release tag",
+    );
+    let body = match response.into_string() {
+        Ok(text) => text,
+        Err(error) => {
+            return Ok(ManifestCheck::Unavailable(format!(
+                "Could not read manifest response: {error}"
+            )));
+        }
+    };
+    let manifest: UpdateManifest = match serde_json::from_str(&body) {
+        Ok(parsed) => parsed,
+        Err(error) => {
+            return Ok(ManifestCheck::Unavailable(format!(
+                "Invalid update manifest JSON: {error}"
+            )));
+        }
+    };
+    if manifest.schema_version != 1 || manifest.channel != "stable" {
+        return Ok(ManifestCheck::Unavailable(
+            "Unsupported update manifest schema or channel.".into(),
+        ));
+    }
+    if !manifest.enabled {
+        progress.set(100, "Stable channel paused");
+        return Ok(ManifestCheck::Disabled {
+            version: manifest.version,
+        });
+    }
+    let remote = match Version::parse(&manifest.version) {
+        Ok(value) if manifest.tag == format!("v{value}") => value,
+        _ => {
+            return Ok(ManifestCheck::Unavailable(
+                "Manifest version and release tag did not match.".into(),
+            ));
+        }
+    };
+    let local = Version::parse(env!("CARGO_PKG_VERSION"))?;
+    progress.log(
+        Tone::Cyan,
+        format!("Installed v{local} · Latest stable v{remote}"),
+    );
+
+    if remote <= local {
+        record_check(paths);
+        progress.set_detail(100, "Up to date", format!("Running v{local} (latest)"));
+        return Ok(ManifestCheck::Current {
+            local,
+            latest: remote,
+        });
+    }
+
+    progress.set_detail(
+        100,
+        format!("Update v{remote} available"),
+        format!("Ready to upgrade from v{local} to v{remote}"),
+    );
+    Ok(ManifestCheck::Available(AvailableUpdate {
+        local,
+        remote,
+        tag: manifest.tag.clone(),
+        manifest,
+    }))
+}
+
+pub fn install_update_with_progress(
+    paths: &AppPaths,
+    update: &AvailableUpdate,
+    progress: &ProgressReporter,
+) -> Result<()> {
+    let agent = build_metadata_agent();
+    let download_agent = build_download_agent();
+    install_release(paths, &agent, &download_agent, &update.manifest, progress)?;
+    record_check(paths);
+    Ok(())
+}
+
+pub fn record_declined_check(paths: &AppPaths) {
+    record_check(paths);
 }
 
 pub fn run() -> Result<()> {
@@ -79,59 +262,21 @@ pub fn check_and_prompt(paths: &AppPaths, force: bool) -> Result<CheckResult> {
     if !force && !due_for_check(paths) {
         return Ok(CheckResult::Throttled);
     }
-    let agent = ureq::AgentBuilder::new()
-        .timeout(Duration::from_secs(12))
-        .redirects(5)
-        .build();
-    let download_agent = ureq::AgentBuilder::new()
-        .timeout_connect(Duration::from_secs(15))
-        .timeout_read(Duration::from_secs(30))
-        .redirects(5)
-        .build();
-    let manifest_url = if force {
-        let ts = now_seconds();
-        format!("{MANIFEST_URL}?t={ts}")
-    } else {
-        MANIFEST_URL.to_owned()
+    let noop = ProgressReporter::noop();
+    let update = match check_manifest_with_progress(paths, force, &noop)? {
+        ManifestCheck::Current { .. } => return Ok(CheckResult::Current),
+        ManifestCheck::Disabled { .. } => return Ok(CheckResult::Disabled),
+        ManifestCheck::Unavailable(_) => return Ok(CheckResult::Unavailable),
+        ManifestCheck::Available(update) => update,
     };
-    let manifest_body = match agent
-        .get(&manifest_url)
-        .set(
-            "User-Agent",
-            concat!("Hoho-Rejoiner/", env!("CARGO_PKG_VERSION")),
-        )
-        .set("Cache-Control", "no-cache, no-store, max-age=0")
-        .call()
-    {
-        Ok(response) if response.get_url().starts_with("https://") => response.into_string().ok(),
-        _ => None,
-    };
-    let Some(manifest) = manifest_body
-        .as_deref()
-        .and_then(|body| serde_json::from_str::<UpdateManifest>(body).ok())
-    else {
-        return Ok(CheckResult::Unavailable);
-    };
-    if manifest.schema_version != 1 || manifest.channel != "stable" {
-        return Ok(CheckResult::Unavailable);
-    }
-    if !manifest.enabled {
-        return Ok(CheckResult::Disabled);
-    }
-    let remote = match Version::parse(&manifest.version) {
-        Ok(value) if manifest.tag == format!("v{value}") => value,
-        _ => return Ok(CheckResult::Unavailable),
-    };
-    let local = Version::parse(env!("CARGO_PKG_VERSION"))?;
-    if remote <= local {
-        record_check(paths);
-        return Ok(CheckResult::Current);
-    }
 
     println!();
-    ui::header("Hoho Rejoiner · Update available", &remote.to_string());
-    println!("  Installed: v{local}");
-    println!("  Available: v{remote}");
+    ui::header(
+        "Hoho Rejoiner · Update available",
+        &update.remote.to_string(),
+    );
+    println!("  Installed: v{}", update.local);
+    println!("  Available: v{}", update.remote);
     println!("  The maintainer has enabled this stable release.");
     if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
         return Ok(CheckResult::NotInteractive);
@@ -142,11 +287,10 @@ pub fn check_and_prompt(paths: &AppPaths, force: bool) -> Result<CheckResult> {
     io::stdin().read_line(&mut answer)?;
     if !matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes") {
         record_check(paths);
-        return Ok(CheckResult::Declined(remote));
+        return Ok(CheckResult::Declined(update.remote));
     }
-    install_release(paths, &agent, &download_agent, &manifest)?;
-    record_check(paths);
-    Ok(CheckResult::Available(remote))
+    install_update_with_progress(paths, &update, &noop)?;
+    Ok(CheckResult::Available(update.remote))
 }
 
 fn due_for_check(paths: &AppPaths) -> bool {
@@ -178,10 +322,16 @@ fn install_release(
     agent: &ureq::Agent,
     download_agent: &ureq::Agent,
     manifest: &UpdateManifest,
+    progress: &ProgressReporter,
 ) -> Result<()> {
     if !cfg!(any(target_os = "android", windows)) {
         bail!("Automatic binary updates are supported on Android/Termux and Windows.");
     }
+    progress.set_detail(
+        10,
+        format!("Fetching release {} metadata...", manifest.tag),
+        "Querying GitHub Releases API",
+    );
     let api_url = format!(
         "https://api.github.com/repos/no-peace/hoho-hub-rejoiner/releases/tags/{}",
         manifest.tag
@@ -259,13 +409,26 @@ fn install_release(
         bail!("GitHub returned an unexpected release asset URL.");
     }
 
+    progress.log(Tone::Green, format!("Found release asset {asset_name}"));
     let stage_dir = paths
         .runtime_dir
         .join(format!("update-{}", std::process::id()));
     fs::create_dir_all(&stage_dir)?;
     let staged = stage_dir.join("rejoiner.new");
     let result = (|| -> Result<()> {
-        download_to(download_agent, &asset.browser_download_url, &staged)?;
+        download_to(
+            download_agent,
+            &asset.browser_download_url,
+            &staged,
+            &asset_name,
+            progress,
+        )?;
+        progress.log(Tone::Green, format!("Downloaded {asset_name}"));
+        progress.set_detail(
+            84,
+            "Verifying SHA-256 checksum...",
+            "Downloading SHA256SUMS.txt and hashing binary",
+        );
         let sums_text = read_url(agent, &sums.browser_download_url)?;
         let expected = sums_text
             .lines()
@@ -280,11 +443,17 @@ fn install_release(
         if expected != actual {
             bail!("Downloaded binary failed SHA-256 verification.");
         }
+        progress.log(Tone::Green, "SHA-256 signature verified");
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             fs::set_permissions(&staged, fs::Permissions::from_mode(0o755))?;
         }
+        progress.set_detail(
+            92,
+            "Validating new binary...",
+            "Running --version self-check",
+        );
         let output = Command::new(&staged)
             .arg("--version")
             .output()
@@ -297,12 +466,26 @@ fn install_release(
         if reported_version.as_ref() != Some(&Version::parse(&manifest.version)?) {
             bail!("Downloaded binary version does not exactly match the update manifest.");
         }
+        progress.log(
+            Tone::Green,
+            format!("Verified binary reports v{}", manifest.version),
+        );
+        progress.set_detail(
+            97,
+            "Installing update...",
+            "Preparing atomic binary replacement",
+        );
         #[cfg(any(windows, target_os = "android"))]
         let current =
             std::env::current_exe().context("Could not locate the installed executable")?;
         #[cfg(windows)]
         {
             schedule_windows_update(paths, &stage_dir, &staged, &current, &manifest.version)?;
+            progress.set_detail(
+                100,
+                format!("Update v{} ready", manifest.version),
+                "Replacement scheduled on exit",
+            );
             Ok(())
         }
         #[cfg(target_os = "android")]
@@ -329,6 +512,11 @@ fn install_release(
                     .context("New binary failed after replacement and rollback also failed")?;
                 bail!("New binary failed its post-install check; previous version restored.");
             }
+            progress.set_detail(
+                100,
+                format!("Installed v{}", manifest.version),
+                "Relaunch Rejoiner to use the new version",
+            );
             Ok(())
         }
         #[cfg(not(any(windows, target_os = "android")))]
@@ -447,7 +635,18 @@ fn reported_binary_version(output: &str) -> Option<Version> {
         .and_then(|value| Version::parse(value).ok())
 }
 
-fn download_to(agent: &ureq::Agent, url: &str, path: &Path) -> Result<()> {
+fn download_to(
+    agent: &ureq::Agent,
+    url: &str,
+    path: &Path,
+    asset_name: &str,
+    progress: &ProgressReporter,
+) -> Result<()> {
+    progress.set_detail(
+        18,
+        format!("Downloading {asset_name}..."),
+        "Opening HTTPS stream from GitHub Releases",
+    );
     let response = agent
         .get(url)
         .set(
@@ -459,12 +658,53 @@ fn download_to(agent: &ureq::Agent, url: &str, path: &Path) -> Result<()> {
     if !response.get_url().starts_with("https://") {
         bail!("Release binary download redirected to a non-HTTPS URL.");
     }
+    let total_bytes = response
+        .header("Content-Length")
+        .and_then(|value| value.parse::<u64>().ok())
+        .filter(|&size| size > 0);
     let mut file = fs::File::create(path)?;
-    let mut limited = response.into_reader().take(MAX_BINARY_BYTES + 1);
-    let written = io::copy(&mut limited, &mut file)?;
-    if written > MAX_BINARY_BYTES {
-        let _ = fs::remove_file(path);
-        bail!("Downloaded release binary exceeded the {MAX_BINARY_BYTES}-byte size limit.");
+    let mut reader = response.into_reader().take(MAX_BINARY_BYTES + 1);
+    let mut buffer = [0u8; 64 * 1024];
+    let mut written: u64 = 0;
+    let mut last_pct: u8 = 18;
+    loop {
+        let read = match reader.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error.into()),
+        };
+        written = written.saturating_add(read as u64);
+        if written > MAX_BINARY_BYTES {
+            let _ = fs::remove_file(path);
+            bail!("Downloaded release binary exceeded the {MAX_BINARY_BYTES}-byte size limit.");
+        }
+        file.write_all(&buffer[..read])?;
+        if let Some(total) = total_bytes {
+            let pct = (18 + ((written.saturating_mul(64)) / total).min(64)) as u8;
+            if pct != last_pct || written == total {
+                last_pct = pct;
+                progress.set_detail(
+                    pct,
+                    format!("Downloading {asset_name}..."),
+                    format!(
+                        "{:.2} MB / {:.2} MB",
+                        written as f64 / (1024.0 * 1024.0),
+                        total as f64 / (1024.0 * 1024.0)
+                    ),
+                );
+            }
+        } else {
+            let pct = (18 + ((written / (256 * 1024)).min(60))) as u8;
+            if pct != last_pct {
+                last_pct = pct;
+                progress.set_detail(
+                    pct,
+                    format!("Downloading {asset_name}..."),
+                    format!("{:.2} MB downloaded", written as f64 / (1024.0 * 1024.0)),
+                );
+            }
+        }
     }
     file.sync_all()?;
     Ok(())

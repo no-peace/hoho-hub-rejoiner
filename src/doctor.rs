@@ -2,22 +2,37 @@
 use crate::command;
 #[cfg(not(windows))]
 use crate::platform;
-use crate::{paths::AppPaths, ui};
+use crate::{
+    paths::{self, AppPaths},
+    tui::ProgressReporter,
+    ui::{self, Tone},
+};
 use anyhow::{Context, Result};
 use serde::Serialize;
 #[cfg(not(windows))]
 use std::time::Duration;
 use std::{
     env, fs,
+    path::PathBuf,
     time::{SystemTime, UNIX_EPOCH},
 };
 
-#[derive(Serialize)]
-struct Check {
-    name: &'static str,
-    status: &'static str,
-    detail: String,
+#[derive(Clone, Debug, Serialize)]
+pub struct Check {
+    pub name: &'static str,
+    pub status: &'static str,
+    pub detail: String,
 }
+
+#[derive(Clone, Debug)]
+pub struct DoctorSummary {
+    pub checks: Vec<Check>,
+    pub notes: Vec<String>,
+    pub remediation_steps: Vec<String>,
+    pub report_path: PathBuf,
+    pub failures: usize,
+}
+
 #[derive(Serialize)]
 struct DeviceInfo {
     manufacturer: String,
@@ -42,21 +57,95 @@ struct Report {
     checks: Vec<Check>,
     notes: Vec<String>,
 }
+
 pub fn run(paths: &AppPaths, check_root: bool) -> Result<()> {
     #[cfg(windows)]
+    ui::header("Hoho Rejoiner · Windows Doctor", env!("CARGO_PKG_VERSION"));
+    #[cfg(not(windows))]
+    ui::header("Hoho Rejoiner · Device Doctor", env!("CARGO_PKG_VERSION"));
+
+    let summary = collect_with_progress(paths, check_root, &ProgressReporter::noop())?;
+    println!();
+    for check in &summary.checks {
+        match check.status {
+            "PASS" => ui::success(&format!("{} · {}", check.name, check.detail)),
+            "FAIL" => ui::error(&format!("{} · {}", check.name, check.detail)),
+            "INFO" => ui::info(&format!("{} · {}", check.name, check.detail)),
+            _ => ui::warning(&format!("{} · {}", check.name, check.detail)),
+        }
+    }
+    for note in &summary.notes {
+        ui::info(note);
+    }
+    if !summary.remediation_steps.is_empty() {
+        println!();
+        ui::warning("Action required · How to meet non-root Android requirements:");
+        for line in &summary.remediation_steps {
+            println!("{line}");
+        }
+        println!();
+    }
+    ui::success(&format!(
+        "Temporary diagnostic report saved: {}",
+        summary.report_path.display()
+    ));
+    if summary.failures > 0 {
+        ui::warning("This environment is not ready for normal operation.");
+    }
+    Ok(())
+}
+
+pub fn collect_with_progress(
+    paths: &AppPaths,
+    check_root: bool,
+    progress: &ProgressReporter,
+) -> Result<DoctorSummary> {
+    #[cfg(windows)]
     {
-        run_windows(paths, check_root)
+        collect_windows(paths, check_root, progress)
     }
     #[cfg(not(windows))]
     {
-        run_android(paths, check_root)
+        collect_android(paths, check_root, progress)
     }
 }
 
+fn check_tone(status: &str) -> Tone {
+    match status {
+        "PASS" => Tone::Green,
+        "FAIL" => Tone::Red,
+        "INFO" => Tone::Cyan,
+        _ => Tone::Amber,
+    }
+}
+
+fn write_temp_report(paths: &AppPaths, report: &Report) -> Result<PathBuf> {
+    // Clear any legacy persistent reports and older temp snapshots first.
+    paths.cleanup_unused_data();
+    paths::prune_temp_reports(&paths.report_dir, 0);
+    let file = paths.report_dir.join("device-report-latest.json");
+    fs::write(&file, serde_json::to_vec_pretty(report)?)
+        .with_context(|| format!("Could not save temporary report to {}", file.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o600))?;
+    }
+    Ok(file)
+}
+
 #[cfg(not(windows))]
-fn run_android(paths: &AppPaths, check_root: bool) -> Result<()> {
+fn collect_android(
+    paths: &AppPaths,
+    check_root: bool,
+    progress: &ProgressReporter,
+) -> Result<DoctorSummary> {
     paths.ensure_directories()?;
-    ui::header("Hoho Rejoiner · Device Doctor", env!("CARGO_PKG_VERSION"));
+    progress.set_detail(
+        10,
+        "Checking Termux & Android environment...",
+        "Inspecting PATH and system properties",
+    );
     let mut checks = Vec::new();
     let mut notes = Vec::new();
     let termux = env::var("TERMUX_VERSION").is_ok()
@@ -338,6 +427,12 @@ fn run_android(paths: &AppPaths, check_root: bool) -> Result<()> {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs();
+    progress.set_detail(
+        90,
+        "Writing temporary diagnostic report...",
+        "Cleaning old reports",
+    );
+    let failures = checks.iter().filter(|c| c.status == "FAIL").count();
     let report = Report {
         application: "Hoho Rejoiner",
         version: env!("CARGO_PKG_VERSION"),
@@ -345,69 +440,57 @@ fn run_android(paths: &AppPaths, check_root: bool) -> Result<()> {
         platform: env::consts::OS.into(),
         architecture: env::consts::ARCH,
         device,
+        checks: checks.clone(),
+        notes: notes.clone(),
+    };
+    let report_path = write_temp_report(paths, &report)?;
+    for check in &checks {
+        progress.log(
+            check_tone(check.status),
+            format!("{} · {}", check.name, check.detail),
+        );
+    }
+    progress.set(100, "Diagnostics complete");
+    Ok(DoctorSummary {
         checks,
         notes,
-    };
-    println!();
-    let mut failures = 0;
-    for check in &report.checks {
-        match check.status {
-            "PASS" => ui::success(&format!("{} · {}", check.name, check.detail)),
-            "FAIL" => {
-                failures += 1;
-                ui::error(&format!("{} · {}", check.name, check.detail));
-            }
-            "INFO" => ui::info(&format!("{} · {}", check.name, check.detail)),
-            _ => ui::warning(&format!("{} · {}", check.name, check.detail)),
-        }
-    }
-    for note in &report.notes {
-        ui::info(note);
-    }
-    if !unmet_android_steps.is_empty() {
-        println!();
-        ui::warning("Action required · How to meet non-root Android requirements:");
-        for line in &unmet_android_steps {
-            println!("{line}");
-        }
-        println!();
-    }
-    let file = paths
-        .report_dir
-        .join(format!("device-report-{generated}.json"));
-    fs::write(&file, serde_json::to_vec_pretty(&report)?)
-        .with_context(|| format!("Could not save report to {}", file.display()))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&file, fs::Permissions::from_mode(0o600))?;
-    }
-    prune_old_reports(&paths.report_dir, 10);
-    ui::success(&format!("Diagnostic report saved: {}", file.display()));
-    if failures > 0 {
-        ui::warning("This environment is not ready for normal operation.");
-    }
-    Ok(())
+        remediation_steps: unmet_android_steps,
+        report_path,
+        failures,
+    })
 }
 
 #[cfg(windows)]
-fn run_windows(paths: &AppPaths, _check_root: bool) -> Result<()> {
+fn collect_windows(
+    paths: &AppPaths,
+    _check_root: bool,
+    progress: &ProgressReporter,
+) -> Result<DoctorSummary> {
     use crate::{adb::AdbBackend, config::AppConfig, device::DeviceBackend, mumu};
     use std::collections::HashMap;
 
     paths.ensure_directories()?;
-    ui::header("Hoho Rejoiner · Windows Doctor", env!("CARGO_PKG_VERSION"));
     let mut checks = Vec::new();
     let mut notes = Vec::new();
 
-    checks.push(Check {
+    progress.set_detail(
+        10,
+        "Checking Windows host & OCR...",
+        "Probing Windows.Media.Ocr",
+    );
+    let host_check = Check {
         name: "Windows host",
         status: "PASS",
         detail: format!("{} · {}", env::consts::OS, env::consts::ARCH),
-    });
+    };
+    progress.log(
+        check_tone(host_check.status),
+        format!("{} · {}", host_check.name, host_check.detail),
+    );
+    checks.push(host_check);
 
     let ocr_ready = crate::ocr::is_available();
-    checks.push(Check {
+    let ocr_check = Check {
         name: "Windows OCR",
         status: if ocr_ready { "PASS" } else { "WARN" },
         detail: if ocr_ready {
@@ -415,7 +498,12 @@ fn run_windows(paths: &AppPaths, _check_root: bool) -> Result<()> {
         } else {
             "Windows OCR language pack is unavailable; disconnect-screen OCR is disabled".into()
         },
-    });
+    };
+    progress.log(
+        check_tone(ocr_check.status),
+        format!("{} · {}", ocr_check.name, ocr_check.detail),
+    );
+    checks.push(ocr_check);
     if !ocr_ready {
         notes.push(
             "Install an English (or supported) Windows language pack with OCR support in Settings -> Time & language -> Language & region."
@@ -423,13 +511,14 @@ fn run_windows(paths: &AppPaths, _check_root: bool) -> Result<()> {
         );
     }
 
+    progress.set_detail(30, "Scanning ADB devices...", "Running adb devices");
     let adb_devices = match AdbBackend::list_devices() {
         Ok(devices) => {
             let ready = devices
                 .iter()
                 .filter(|device| device.state == "device")
                 .count();
-            checks.push(Check {
+            let check = Check {
                 name: "ADB executable",
                 status: "PASS",
                 detail: format!(
@@ -437,7 +526,12 @@ fn run_windows(paths: &AppPaths, _check_root: bool) -> Result<()> {
                     ready,
                     devices.len().saturating_sub(ready)
                 ),
-            });
+            };
+            progress.log(
+                check_tone(check.status),
+                format!("{} · {}", check.name, check.detail),
+            );
+            checks.push(check);
             for device in &devices {
                 if device.state != "device" {
                     notes.push(format!(
@@ -449,11 +543,16 @@ fn run_windows(paths: &AppPaths, _check_root: bool) -> Result<()> {
             devices
         }
         Err(error) => {
-            checks.push(Check {
+            let check = Check {
                 name: "ADB executable",
                 status: "WARN",
                 detail: format!("{error:#}"),
-            });
+            };
+            progress.log(
+                check_tone(check.status),
+                format!("{} · {}", check.name, check.detail),
+            );
+            checks.push(check);
             notes.push(
                 "Install Android platform-tools, add adb.exe to PATH, or configure HOHO_ADB."
                     .into(),
@@ -462,44 +561,74 @@ fn run_windows(paths: &AppPaths, _check_root: bool) -> Result<()> {
         }
     };
 
+    progress.set_detail(
+        50,
+        "Inspecting MuMuPlayer instances...",
+        "Querying MuMu inventory",
+    );
     let mumu_instances = match mumu::instances() {
         Ok(instances) => {
-            checks.push(Check {
+            let check = Check {
                 name: "MuMu Player",
                 status: "PASS",
                 detail: format!("MuMu inventory detected {} instance(s)", instances.len()),
-            });
+            };
+            progress.log(
+                check_tone(check.status),
+                format!("{} · {}", check.name, check.detail),
+            );
+            checks.push(check);
             instances
         }
         Err(error) => {
-            checks.push(Check {
+            let check = Check {
                 name: "MuMu Player",
                 status: "WARN",
                 detail: format!("{error:#}"),
-            });
+            };
+            progress.log(
+                check_tone(check.status),
+                format!("{} · {}", check.name, check.detail),
+            );
+            checks.push(check);
             notes.push("Install MuMu Player or configure HOHO_MUMU_CLI if you intend to use MuMu accounts.".into());
             Vec::new()
         }
     };
 
+    progress.set_detail(
+        68,
+        "Validating saved configuration...",
+        "Checking config.json",
+    );
     let config = match AppConfig::load(&paths.config_file) {
         Ok(config) => {
-            checks.push(Check {
+            let check = Check {
                 name: "Application configuration",
                 status: "PASS",
                 detail: format!(
                     "Valid configuration with {} account(s)",
                     config.targets.len()
                 ),
-            });
+            };
+            progress.log(
+                check_tone(check.status),
+                format!("{} · {}", check.name, check.detail),
+            );
+            checks.push(check);
             Some(config)
         }
         Err(_) => {
-            checks.push(Check {
+            let check = Check {
                 name: "Application configuration",
                 status: "WARN",
                 detail: "Configuration is missing or invalid; run rejoiner setup and rejoiner config validate".into(),
-            });
+            };
+            progress.log(
+                check_tone(check.status),
+                format!("{} · {}", check.name, check.detail),
+            );
+            checks.push(check);
             None
         }
     };
@@ -515,19 +644,29 @@ fn run_windows(paths: &AppPaths, _check_root: bool) -> Result<()> {
         .collect();
 
     if let Some(config) = config {
+        progress.set_detail(
+            82,
+            "Checking assigned VM / ADB targets...",
+            "Verifying Roblox packages on running devices",
+        );
         let assigned = config
             .targets
             .iter()
             .filter(|target| target.mumu_vm_index.is_some() || target.adb_serial.is_some())
             .count();
         let unassigned = config.targets.len().saturating_sub(assigned);
-        checks.push(Check {
+        let assign_check = Check {
             name: "Account device assignments",
             status: if unassigned == 0 { "PASS" } else { "WARN" },
             detail: format!(
                 "{assigned} assigned account(s), {unassigned} without a Windows device assignment"
             ),
-        });
+        };
+        progress.log(
+            check_tone(assign_check.status),
+            format!("{} · {}", assign_check.name, assign_check.detail),
+        );
+        checks.push(assign_check);
 
         let mut checked = 0usize;
         let mut installed = 0usize;
@@ -591,11 +730,24 @@ fn run_windows(paths: &AppPaths, _check_root: bool) -> Result<()> {
                 )),
             }
         }
-        checks.push(Check {
-            name: "Roblox installation on assigned Android devices",
-            status: if checked == 0 { "WARN" } else if installed == checked && unavailable == 0 { "PASS" } else { "WARN" },
-            detail: format!("{installed} installation(s) confirmed across {checked} checked Android device(s); {unavailable} assigned device(s) unavailable"),
-        });
+        let pkg_check = Check {
+            name: "Roblox installation on assigned devices",
+            status: if checked == 0 {
+                "WARN"
+            } else if installed == checked && unavailable == 0 {
+                "PASS"
+            } else {
+                "WARN"
+            },
+            detail: format!(
+                "{installed} installation(s) confirmed across {checked} checked device(s); {unavailable} assigned device(s) offline/stopped"
+            ),
+        };
+        progress.log(
+            check_tone(pkg_check.status),
+            format!("{} · {}", pkg_check.name, pkg_check.detail),
+        );
+        checks.push(pkg_check);
     }
 
     notes.push(
@@ -606,10 +758,16 @@ fn run_windows(paths: &AppPaths, _check_root: bool) -> Result<()> {
             .into(),
     );
 
+    progress.set_detail(
+        94,
+        "Writing temporary report...",
+        "Cleaning old reports & stale files",
+    );
     let generated = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs();
+    let failures = checks.iter().filter(|c| c.status == "FAIL").count();
     let report = Report {
         application: "Hoho Rejoiner",
         version: env!("CARGO_PKG_VERSION"),
@@ -628,52 +786,19 @@ fn run_windows(paths: &AppPaths, _check_root: bool) -> Result<()> {
             free_storage_mb: None,
             roblox_packages: Vec::new(),
         },
+        checks: checks.clone(),
+        notes: notes.clone(),
+    };
+
+    let report_path = write_temp_report(paths, &report)?;
+    progress.set(100, "Diagnostics complete");
+    Ok(DoctorSummary {
         checks,
         notes,
-    };
-
-    println!();
-    for check in &report.checks {
-        match check.status {
-            "PASS" => ui::success(&format!("{} · {}", check.name, check.detail)),
-            "FAIL" => ui::error(&format!("{} · {}", check.name, check.detail)),
-            "INFO" => ui::info(&format!("{} · {}", check.name, check.detail)),
-            _ => ui::warning(&format!("{} · {}", check.name, check.detail)),
-        }
-    }
-    for note in &report.notes {
-        ui::info(note);
-    }
-    let file = paths
-        .report_dir
-        .join(format!("device-report-{generated}.json"));
-    fs::write(&file, serde_json::to_vec_pretty(&report)?)
-        .with_context(|| format!("Could not save report to {}", file.display()))?;
-    prune_old_reports(&paths.report_dir, 10);
-    ui::success(&format!("Diagnostic report saved: {}", file.display()));
-    Ok(())
-}
-
-fn prune_old_reports(report_dir: &std::path::Path, keep: usize) {
-    let Ok(entries) = fs::read_dir(report_dir) else {
-        return;
-    };
-    let mut reports: Vec<std::path::PathBuf> = entries
-        .flatten()
-        .map(|entry| entry.path())
-        .filter(|path| {
-            path.file_name()
-                .and_then(|name| name.to_str())
-                .is_some_and(|name| name.starts_with("device-report-") && name.ends_with(".json"))
-        })
-        .collect();
-    if reports.len() <= keep {
-        return;
-    }
-    reports.sort();
-    for old in reports.iter().take(reports.len().saturating_sub(keep)) {
-        let _ = fs::remove_file(old);
-    }
+        remediation_steps: Vec::new(),
+        report_path,
+        failures,
+    })
 }
 
 #[cfg(not(windows))]

@@ -239,8 +239,13 @@ pub fn run() -> Result<()> {
             )),
         }
         match config::run_menu(&paths)? {
-            Some(account) => return commands::start_monitor(&paths, Some(&account), false),
-            None => return Ok(()),
+            config::MenuOutcome::StartTarget(account) => {
+                return commands::start_monitor(&paths, Some(&account), false);
+            }
+            config::MenuOutcome::StartAll => {
+                return commands::start_monitor(&paths, None, true);
+            }
+            config::MenuOutcome::Exit => return Ok(()),
         }
     }
     match cli.command.unwrap_or(Commands::Status { json: false }) {

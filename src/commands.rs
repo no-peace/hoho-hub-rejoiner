@@ -951,55 +951,118 @@ enum ProfileSelection {
 }
 
 fn select_profile(config: &AppConfig) -> Result<ProfileSelection> {
-    use std::io::{IsTerminal, Write};
     if !std::io::stdin().is_terminal() {
         anyhow::bail!("The account picker needs an interactive terminal. Use 'rejoiner start --target NAME' or 'rejoiner start --all'.");
     }
 
-    println!();
-    ui::header("Choose an account", env!("CARGO_PKG_VERSION"));
-    println!("Select the Roblox account and its assigned game to launch and monitor.");
-    println!();
-
-    for (index, target) in config.targets.iter().enumerate() {
-        let kind = format!("{} · {}", target.game, profile_destination_summary(target));
-        let state = if target.enabled {
-            "enabled"
-        } else {
-            "disabled"
-        };
-        println!(
-            "  {:>2}. {:<24} {} · {}",
-            index + 1,
-            target.name,
-            kind,
-            state
-        );
-    }
     let enabled_count = config
         .targets
         .iter()
         .filter(|target| target.enabled)
         .count();
-    println!();
-    println!("   A. Start all enabled profiles ({enabled_count})");
-    println!("   0. Cancel");
-    println!();
+    let mut banner: Option<(ui::Tone, String)> = None;
 
     loop {
-        print!(
-            "Choose a profile [1-{}], A for bulk, or 0 to cancel: ",
-            config.targets.len()
-        );
-        std::io::stdout().flush()?;
-        let mut input = String::new();
-        if std::io::stdin().read_line(&mut input)? == 0 {
-            anyhow::bail!("No selection received; start cancelled.");
+        let mut spec = crate::tui::MenuSpec::new("START MONITORING", env!("CARGO_PKG_VERSION"))
+            .subtitle("Select an account or launch all enabled profiles")
+            .chip(
+                format!("{enabled_count}/{} ON", config.targets.len()),
+                if enabled_count > 0 {
+                    ui::Tone::Green
+                } else {
+                    ui::Tone::Amber
+                },
+            )
+            .banner(banner.take())
+            .footer("↑↓ Select · Enter Launch · A Start All · Esc Cancel");
+
+        if enabled_count > 1 {
+            spec = spec.item(
+                crate::tui::MenuItem::new(format!("Start ALL enabled accounts ({enabled_count})"))
+                    .hotkey('a')
+                    .badge("BULK", ui::Tone::Cyan)
+                    .detail("Monitor every enabled profile in parallel with live HUD dashboard"),
+            );
         }
-        let trimmed = input.trim();
-        if trimmed.eq_ignore_ascii_case("a") {
+
+        let offset = usize::from(enabled_count > 1);
+        for (index, target) in config.targets.iter().enumerate() {
+            let device_badge = if let Some(vm) = target.mumu_vm_index {
+                format!("VM {vm}")
+            } else if target.adb_serial.is_some() {
+                "ADB".to_owned()
+            } else if target.enabled {
+                "ON".to_owned()
+            } else {
+                "OFF".to_owned()
+            };
+            let badge_tone = if !target.enabled {
+                ui::Tone::Red
+            } else if target.mumu_vm_index.is_some() || target.adb_serial.is_some() {
+                ui::Tone::Green
+            } else {
+                ui::Tone::Cyan
+            };
+            let game_label = if target.game.is_empty() {
+                "Custom".to_owned()
+            } else {
+                target.game.clone()
+            };
+            let detail = format!(
+                "{} · {} · {}",
+                game_label,
+                profile_destination_summary(target),
+                target.package
+            );
+            let mut item = crate::tui::MenuItem::new(&target.name)
+                .badge(device_badge, badge_tone)
+                .detail(detail);
+            if index < 9 {
+                if let Some(digit) = char::from_digit((index + 1) as u32, 10) {
+                    item = item.hotkey(digit);
+                }
+            }
+            spec = spec.item(item);
+        }
+
+        if enabled_count <= 1 {
+            spec = spec.item(
+                crate::tui::MenuItem::new(format!("Start all enabled profiles ({enabled_count})"))
+                    .hotkey('a')
+                    .badge("ALL", ui::Tone::Cyan)
+                    .disabled(enabled_count == 0)
+                    .detail("Launch all enabled profiles"),
+            );
+        }
+
+        spec = spec.item(
+            crate::tui::MenuItem::new("Cancel")
+                .hotkey('0')
+                .detail("Return without starting monitor"),
+        );
+
+        let Some(choice) = crate::tui::select(&spec)? else {
+            ui::info("Start cancelled.");
+            return Ok(ProfileSelection::Cancel);
+        };
+
+        let is_bulk = if enabled_count > 1 {
+            choice == 0
+        } else {
+            choice == config.targets.len()
+        };
+        let is_cancel = choice == spec.items.len().saturating_sub(1);
+
+        if is_cancel {
+            ui::info("Start cancelled.");
+            return Ok(ProfileSelection::Cancel);
+        }
+        if is_bulk {
             if enabled_count == 0 {
-                ui::warning("There are no enabled profiles to monitor.");
+                banner = Some((
+                    ui::Tone::Amber,
+                    "There are no enabled profiles to monitor.".into(),
+                ));
                 continue;
             }
             validate_all_profiles(config)?;
@@ -1008,28 +1071,21 @@ fn select_profile(config: &AppConfig) -> Result<ProfileSelection> {
             ));
             return Ok(ProfileSelection::All);
         }
-        let choice = trimmed.parse::<usize>();
-        match choice {
-            Ok(0) => {
-                ui::info("Start cancelled.");
-                return Ok(ProfileSelection::Cancel);
+
+        let target_idx = choice.saturating_sub(offset);
+        if let Some(target) = config.targets.get(target_idx) {
+            if !target.enabled {
+                banner = Some((
+                    ui::Tone::Amber,
+                    format!(
+                        "'{}' is disabled. Enable it in Manage Accounts first.",
+                        target.name
+                    ),
+                ));
+                continue;
             }
-            Ok(index) if (1..=config.targets.len()).contains(&index) => {
-                let target = &config.targets[index - 1];
-                if !target.enabled {
-                    ui::warning(&format!(
-                        "'{}' is disabled. Enable it with: rejoiner target enable \"{}\"",
-                        target.name, target.name
-                    ));
-                    continue;
-                }
-                println!();
-                ui::success(&format!("Selected '{}' · {}", target.name, target.package));
-                return Ok(ProfileSelection::Target(Box::new(target.clone())));
-            }
-            _ => {
-                ui::warning("Enter an account number, A for all enabled profiles, or 0 to cancel.")
-            }
+            ui::success(&format!("Selected '{}' · {}", target.name, target.package));
+            return Ok(ProfileSelection::Target(Box::new(target.clone())));
         }
     }
 }

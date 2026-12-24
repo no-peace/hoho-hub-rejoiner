@@ -238,6 +238,11 @@ pub fn run(
     let mut last_status = Instant::now();
     let mut last_snapshot = Instant::now();
     let mut last_dashboard = String::new();
+    let mut last_terminal_size = if io::stdout().is_terminal() {
+        crossterm::terminal::size().ok()
+    } else {
+        None
+    };
     while running.load(Ordering::SeqCst) {
         let now = Instant::now();
         let any_active_target = targets.iter().any(|runtime| {
@@ -248,7 +253,12 @@ pub fn run(
         if !any_active_target {
             let dashboard = status_text(&targets);
             if dashboard != last_dashboard {
-                render_status(&dashboard, &last_dashboard);
+                render_status(
+                    &targets,
+                    &dashboard,
+                    &last_dashboard,
+                    started_at.elapsed().as_secs(),
+                );
             }
             ui::warning("All enabled targets have stopped or become unavailable. Exiting monitor.");
             let _ = append_event(
@@ -1113,11 +1123,24 @@ pub fn run(
             }
         }
 
-        if last_status.elapsed() >= Duration::from_secs(1) {
+        let is_tty = io::stdout().is_terminal();
+        let current_size = if is_tty {
+            crossterm::terminal::size().ok()
+        } else {
+            None
+        };
+        let resized = is_tty && current_size != last_terminal_size;
+        if resized {
+            last_terminal_size = current_size;
+        }
+        if resized || last_status.elapsed() >= Duration::from_secs(1) {
             let dashboard = status_text(&targets);
             let status_changed = dashboard != last_dashboard;
+            let uptime_secs = started_at.elapsed().as_secs();
+            if status_changed || is_tty {
+                render_status(&targets, &dashboard, &last_dashboard, uptime_secs);
+            }
             if status_changed {
-                render_status(&dashboard, &last_dashboard);
                 last_dashboard = dashboard;
             }
             if should_write_snapshot(last_snapshot, Instant::now(), status_changed) {
@@ -1126,7 +1149,7 @@ pub fn run(
                     &targets,
                     true,
                     started_unix,
-                    started_at.elapsed().as_secs(),
+                    uptime_secs,
                 )?;
                 last_snapshot = Instant::now();
             }
@@ -1137,7 +1160,34 @@ pub fn run(
         } else {
             config.global.healthy_poll_seconds
         };
-        thread::park_timeout(Duration::from_secs_f64(interval.clamp(0.2, 3600.0)));
+        let wait = Duration::from_secs_f64(interval.clamp(0.2, 3600.0));
+        if is_tty {
+            let deadline = Instant::now() + wait;
+            while running.load(Ordering::SeqCst) {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    break;
+                }
+                thread::park_timeout(remaining.min(Duration::from_millis(100)));
+                if !running.load(Ordering::SeqCst) {
+                    break;
+                }
+                let live_size = crossterm::terminal::size().ok();
+                if live_size != last_terminal_size {
+                    last_terminal_size = live_size;
+                    let dashboard = status_text(&targets);
+                    render_status(
+                        &targets,
+                        &dashboard,
+                        &last_dashboard,
+                        started_at.elapsed().as_secs(),
+                    );
+                    last_dashboard = dashboard;
+                }
+            }
+        } else {
+            thread::park_timeout(wait);
+        }
     }
     write_snapshot(
         &paths.data_dir.join("status.json"),
@@ -1581,11 +1631,284 @@ fn status_text(targets: &[Runtime]) -> String {
     lines.push("Ctrl+C: stop monitor   |   rejoiner stop: stop from another terminal".into());
     lines.join("\n")
 }
-fn render_status(dashboard: &str, previous: &str) {
+fn format_monitor_uptime(seconds: u64) -> String {
+    let hours = seconds / 3_600;
+    let minutes = (seconds % 3_600) / 60;
+    let secs = seconds % 60;
+    if hours > 0 {
+        format!("{hours:02}:{minutes:02}:{secs:02}")
+    } else {
+        format!("{minutes:02}:{secs:02}")
+    }
+}
+
+fn hud_truncate(text: &str, max_chars: usize) -> String {
+    if max_chars == 0 {
+        return String::new();
+    }
+    if text.chars().count() <= max_chars {
+        return text.to_owned();
+    }
+    if max_chars == 1 {
+        return "…".to_owned();
+    }
+    let mut out: String = text.chars().take(max_chars - 1).collect();
+    out.push('…');
+    out
+}
+
+fn status_dashboard_hud(targets: &[Runtime], uptime_secs: u64) -> String {
+    let (cols, rows) = crossterm::terminal::size().unwrap_or((84, 24));
+    let enabled_states: Vec<&TargetStatus> = targets
+        .iter()
+        .filter(|runtime| runtime.target.enabled)
+        .map(|runtime| &runtime.state)
+        .collect();
+    status_dashboard_hud_for_size(&enabled_states, uptime_secs, cols, rows)
+}
+
+fn status_dashboard_hud_for_size(
+    targets: &[&TargetStatus],
+    uptime_secs: u64,
+    cols: u16,
+    rows: u16,
+) -> String {
+    let width = usize::from(cols).max(24);
+    let inner = width.saturating_sub(2);
+    let target_rows = usize::from(rows);
+    let border_top = ui::border_fg(&format!("╭{}╮", "─".repeat(inner)));
+    let border_mid = ui::border_fg(&format!("├{}┤", "─".repeat(inner)));
+    let border_bot = ui::border_fg(&format!("╰{}╯", "─".repeat(inner)));
+    let bar = ui::border_fg("│");
+
+    let total = targets.len();
+    let healthy = targets
+        .iter()
+        .filter(|s| matches!(s.state.as_str(), "running" | "fixed"))
+        .count();
+    let recovering = targets
+        .iter()
+        .filter(|s| matches!(s.state.as_str(), "rejoining" | "launching" | "suspect"))
+        .count();
+    let failed = targets.iter().filter(|s| needs_attention(&s.state)).count();
+
+    let pulse = if uptime_secs.is_multiple_of(2) {
+        "●"
+    } else {
+        "◉"
+    };
+    let uptime = format_monitor_uptime(uptime_secs);
+    let title_plain = format!(
+        "◈ HOHO REJOINER · LIVE MONITOR  v{}",
+        env!("CARGO_PKG_VERSION")
+    );
+    let right_plain = format!("{pulse} LIVE  UP {uptime}");
+    let right_clipped = hud_truncate(&right_plain, inner.saturating_sub(6));
+    let title_clipped = hud_truncate(
+        &title_plain,
+        inner.saturating_sub(right_clipped.chars().count() + 6),
+    );
+    let header_gap =
+        inner.saturating_sub(title_clipped.chars().count() + right_clipped.chars().count() + 4);
+
+    let mut lines: Vec<String> = Vec::with_capacity(target_rows.max(12));
+    lines.push(border_top);
+    lines.push(format!(
+        "{bar}  {}{}{}  {bar}",
+        ui::style_fg(ui::Tone::Cyan, true, &title_clipped),
+        " ".repeat(header_gap),
+        ui::style_fg(ui::Tone::Green, true, &right_clipped)
+    ));
+
+    // Telemetry strip
+    let mut chips: Vec<(String, ui::Tone)> = vec![
+        (format!("ACCOUNTS {total}"), ui::Tone::Cyan),
+        (format!("ACTIVE {healthy}"), ui::Tone::Green),
+    ];
+    if recovering > 0 {
+        chips.push((format!("RECOVERING {recovering}"), ui::Tone::Amber));
+    }
+    if failed > 0 {
+        chips.push((format!("ATTENTION {failed}"), ui::Tone::Red));
+    }
+    let mut chip_row = String::new();
+    let mut chip_used = 0usize;
+    for (text, tone) in chips {
+        let w = text.chars().count() + 2;
+        let sep = if chip_used > 0 { 1 } else { 0 };
+        if chip_used + sep + w > inner.saturating_sub(4) {
+            break;
+        }
+        if sep > 0 {
+            chip_row.push(' ');
+            chip_used += 1;
+        }
+        chip_row.push_str(&ui::pill(tone, &text));
+        chip_used += w;
+    }
+    let chip_pad = inner.saturating_sub(chip_used + 4);
+    lines.push(format!("{bar}  {chip_row}{}  {bar}", " ".repeat(chip_pad)));
+    lines.push(border_mid.clone());
+
+    // Responsive column widths across full terminal width
+    let usable_cols = inner.saturating_sub(10);
+    let launch_w = if usable_cols >= 26 { 6 } else { 4 };
+    let status_w = if inner >= 100 {
+        15
+    } else if usable_cols >= 32 {
+        13
+    } else {
+        11.min(usable_cols.saturating_sub(launch_w + 6))
+    };
+    let name_w = if inner >= 100 {
+        (usable_cols / 4).clamp(18, 32)
+    } else if usable_cols >= 32 {
+        (usable_cols / 4).clamp(11, 20)
+    } else {
+        (usable_cols.saturating_sub(status_w + launch_w) / 2).max(4)
+    };
+    let exp_w = usable_cols.saturating_sub(name_w + status_w + launch_w);
+
+    let col_head = format!(
+        "{:<name_w$}  {:<status_w$}  {:>launch_w$}  {:<exp_w$}",
+        hud_truncate("ACCOUNT", name_w),
+        hud_truncate("STATUS", status_w),
+        hud_truncate("JOINS", launch_w),
+        hud_truncate("EXPERIENCE", exp_w),
+    );
+    let col_head_clipped = hud_truncate(&col_head, inner.saturating_sub(4));
+    let col_head_pad = inner.saturating_sub(col_head_clipped.chars().count() + 4);
+    lines.push(format!(
+        "{bar}  {}{}  {bar}",
+        ui::style_fg(ui::Tone::Muted, true, &col_head_clipped),
+        " ".repeat(col_head_pad)
+    ));
+    lines.push(border_mid.clone());
+
+    let mut body_rows: Vec<String> = Vec::new();
+    for state in targets {
+        let (status_label, tone) = match state.state.as_str() {
+            "running" => ("● RUNNING", ui::Tone::Green),
+            "fixed" => ("✓ FIXED", ui::Tone::Green),
+            "rejoining" => ("◌ RECOVERING", ui::Tone::Amber),
+            "launching" => ("◌ LAUNCHING", ui::Tone::Cyan),
+            "suspect" => ("◌ CHECKING", ui::Tone::Amber),
+            "cooldown" => ("! RETRY WAIT", ui::Tone::Amber),
+            "recovery unconfirmed" => ("! UNCONFIRMED", ui::Tone::Amber),
+            "unavailable" | "device unavailable" => ("! OFFLINE", ui::Tone::Red),
+            "paused" | "paused (VM stop failed)" | "paused (force-stop failed)" => {
+                ("✕ PAUSED", ui::Tone::Red)
+            }
+            "stopped (experience restriction)" | "stopped (recovery limit)" => {
+                ("✕ STOPPED", ui::Tone::Red)
+            }
+            _ => ("· WAITING", ui::Tone::Muted),
+        };
+        let experience = if state.state == "fixed" {
+            "Active experience"
+        } else if state.state == "rejoining" {
+            "Verifying reconnect"
+        } else if state.state == "recovery unconfirmed" {
+            "Reconnect unconfirmed"
+        } else if !state.experience.is_empty() {
+            state.experience.as_str()
+        } else {
+            "Waiting for status"
+        };
+
+        let acc_col = format!("{:<name_w$}", hud_truncate(&state.name, name_w));
+        let st_col = format!("{:<status_w$}", hud_truncate(status_label, status_w));
+        let joins_col = format!(
+            "{:>launch_w$}",
+            hud_truncate(&state.launches_started.to_string(), launch_w)
+        );
+        let exp_col = format!("{:<exp_w$}", hud_truncate(experience, exp_w));
+        let used = acc_col.chars().count()
+            + 2
+            + st_col.chars().count()
+            + 2
+            + joins_col.chars().count()
+            + 2
+            + exp_col.chars().count();
+        let row_pad = inner.saturating_sub(used + 4);
+        body_rows.push(format!(
+            "{bar}  {}  {}  {}  {}{}  {bar}",
+            ui::style_fg(ui::Tone::Bright, true, &acc_col),
+            ui::style_fg(tone, true, &st_col),
+            ui::style_fg(ui::Tone::Violet, true, &joins_col),
+            ui::style_fg(ui::Tone::Muted, false, &exp_col),
+            " ".repeat(row_pad)
+        ));
+
+        if !state.last_error.is_empty() && state.state != "rejoining" && state.state != "fixed" {
+            let err_plain = format!(
+                "  ! {}",
+                hud_truncate(&state.last_error, inner.saturating_sub(8))
+            );
+            let err_pad = inner.saturating_sub(err_plain.chars().count() + 4);
+            body_rows.push(format!(
+                "{bar}  {}{}  {bar}",
+                ui::style_fg(ui::Tone::Amber, false, &err_plain),
+                " ".repeat(err_pad)
+            ));
+        }
+    }
+
+    // Fit body rows cleanly into available vertical space and pad to full terminal height
+    let bottom_chrome_rows = 3usize;
+    let body_budget = target_rows.saturating_sub(lines.len() + bottom_chrome_rows);
+    if body_budget == 0 {
+        // Extremely short terminal: show at most one row without crashing
+        if let Some(first) = body_rows.into_iter().next() {
+            lines.push(first);
+        }
+    } else if body_rows.len() <= body_budget {
+        lines.extend(body_rows);
+        let target_before_bottom = target_rows.saturating_sub(bottom_chrome_rows);
+        if lines.len() < target_before_bottom {
+            let blank_row = format!("{bar}{}{bar}", " ".repeat(inner));
+            while lines.len() < target_before_bottom {
+                lines.push(blank_row.clone());
+            }
+        }
+    } else {
+        let shown = body_budget.saturating_sub(1);
+        let hidden = body_rows.len().saturating_sub(shown);
+        lines.extend(body_rows.into_iter().take(shown));
+        let overflow = hud_truncate(
+            &format!("… +{hidden} more row(s) — enlarge terminal to view"),
+            inner.saturating_sub(4),
+        );
+        let overflow_pad = inner.saturating_sub(overflow.chars().count() + 4);
+        lines.push(format!(
+            "{bar}  {}{}  {bar}",
+            ui::style_fg(ui::Tone::Muted, false, &overflow),
+            " ".repeat(overflow_pad)
+        ));
+    }
+
+    lines.push(border_mid);
+    let hint = hud_truncate(
+        "Ctrl+C Stop Monitor · rejoiner stop (another terminal)",
+        inner.saturating_sub(4),
+    );
+    let hint_pad = inner.saturating_sub(hint.chars().count() + 4);
+    lines.push(format!(
+        "{bar}  {}{}  {bar}",
+        ui::style_fg(ui::Tone::Muted, false, &hint),
+        " ".repeat(hint_pad)
+    ));
+    lines.push(border_bot);
+    // Joined without a trailing newline so full-height redraws never scroll the terminal
+    lines.join("\n")
+}
+
+fn render_status(targets: &[Runtime], dashboard: &str, previous: &str, uptime_secs: u64) {
     let mut stdout = io::stdout();
     if stdout.is_terminal() {
-        // Clear and redraw at the same cursor position in interactive terminals.
-        let _ = write!(stdout, "\x1b[2J\x1b[H{dashboard}\x1b[J");
+        let hud = status_dashboard_hud(targets, uptime_secs);
+        // Synchronized Output + in-place redraw eliminates flicker in Windows Terminal & Termux.
+        let _ = write!(stdout, "\x1b[?2026h\x1b[2J\x1b[H{hud}\x1b[?2026l");
     } else {
         // IDE output panes and redirected logs cannot redraw. Emit only changed rows
         // instead of appending the entire dashboard on every state transition.
@@ -2018,5 +2341,98 @@ mod tests {
             super::format_utc_timestamp(1_704_067_200),
             "2024-01-01 00:00:00 UTC"
         );
+    }
+
+    fn strip_ansi(input: &str) -> String {
+        let mut out = String::with_capacity(input.len());
+        let mut chars = input.chars().peekable();
+        while let Some(ch) = chars.next() {
+            if ch == '\x1b' && chars.peek() == Some(&'[') {
+                let _ = chars.next();
+                for c in chars.by_ref() {
+                    if ('@'..='~').contains(&c) {
+                        break;
+                    }
+                }
+            } else {
+                out.push(ch);
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn monitor_hud_fills_full_terminal_width_and_height_without_trailing_newline() {
+        let sample = [
+            super::TargetStatus {
+                name: "Account 1".into(),
+                package: "com.roblox.client".into(),
+                experience: "Active experience".into(),
+                enabled: true,
+                state: "running".into(),
+                launches_started: 3,
+                consecutive_failures: 0,
+                last_error: String::new(),
+            },
+            super::TargetStatus {
+                name: "Account 2".into(),
+                package: "com.roblox.client".into(),
+                experience: "Checking screen".into(),
+                enabled: true,
+                state: "cooldown".into(),
+                launches_started: 1,
+                consecutive_failures: 1,
+                last_error: "Temporary ADB timeout while checking status".into(),
+            },
+        ];
+        let refs: Vec<&super::TargetStatus> = sample.iter().collect();
+
+        for (cols, rows) in [(36, 16), (80, 24), (120, 32), (172, 46)] {
+            let hud = super::status_dashboard_hud_for_size(&refs, 125, cols, rows);
+            assert!(
+                !hud.ends_with('\n') && !hud.ends_with('\r'),
+                "monitor HUD must not end with trailing newline at {cols}x{rows}"
+            );
+            let lines: Vec<&str> = hud.split('\n').collect();
+            assert_eq!(
+                lines.len(),
+                usize::from(rows),
+                "monitor HUD row count mismatch at {cols}x{rows}"
+            );
+            for (idx, line) in lines.iter().enumerate() {
+                let visible = strip_ansi(line);
+                assert_eq!(
+                    visible.chars().count(),
+                    usize::from(cols),
+                    "monitor HUD border misalignment on line {idx} at {cols}x{rows}: {visible}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn monitor_hud_clamps_overflow_rows_to_terminal_height() {
+        let many: Vec<super::TargetStatus> = (1..=15)
+            .map(|i| super::TargetStatus {
+                name: format!("Account {i}"),
+                package: "com.roblox.client".into(),
+                experience: "Active experience".into(),
+                enabled: true,
+                state: "running".into(),
+                launches_started: i,
+                consecutive_failures: 0,
+                last_error: String::new(),
+            })
+            .collect();
+        let refs: Vec<&super::TargetStatus> = many.iter().collect();
+
+        let hud = super::status_dashboard_hud_for_size(&refs, 42, 100, 16);
+        assert!(!hud.ends_with('\n'));
+        let lines: Vec<&str> = hud.split('\n').collect();
+        assert_eq!(lines.len(), 16);
+        assert!(strip_ansi(&hud).contains("more row(s)"));
+        for line in lines {
+            assert_eq!(strip_ansi(line).chars().count(), 100);
+        }
     }
 }
