@@ -273,8 +273,12 @@ impl TerminalGuard {
 
     fn draw(&mut self, frame: &str) -> io::Result<()> {
         let mut stdout = io::stdout();
-        // Synchronized Output (\x1b[?2026h / l) eliminates flicker in Windows Terminal & Termux.
-        write!(stdout, "\x1b[?2026h\x1b[2J\x1b[H{frame}\x1b[?2026l")?;
+        // Synchronized Output (\x1b[?2026h / l) eliminates flicker and DECAWM off (\x1b[?7l)
+        // prevents wide Unicode/emoji glyphs from wrapping a row and scrolling the top header off-screen.
+        write!(
+            stdout,
+            "\x1b[?2026h\x1b[?7l\x1b[2J\x1b[H{frame}\x1b[?7h\x1b[?2026l"
+        )?;
         stdout.flush()
     }
 }
@@ -283,7 +287,7 @@ impl Drop for TerminalGuard {
     fn drop(&mut self) {
         if self.active {
             let mut stdout = io::stdout();
-            let _ = write!(stdout, "\x1b[0m\x1b[?2026l");
+            let _ = write!(stdout, "\x1b[0m\x1b[?7h\x1b[?2026l");
             let _ = execute!(stdout, Show, LeaveAlternateScreen);
             let _ = terminal::disable_raw_mode();
             let _ = stdout.flush();
@@ -423,18 +427,195 @@ fn compute_viewport(
     (*scroll_top, end)
 }
 
-fn truncate_chars(text: &str, max_chars: usize) -> String {
-    if max_chars == 0 {
+fn is_zero_width_char(ch: char) -> bool {
+    let cp = ch as u32;
+    ch.is_control()
+        || matches!(
+            cp,
+            0x0300..=0x036F // Combining Diacritical Marks
+                | 0x1AB0..=0x1AFF // Combining Diacritical Marks Extended
+                | 0x1DC0..=0x1DFF // Combining Diacritical Marks Supplement
+                | 0x200B..=0x200F // Zero-width spaces / ZWJ / ZWNJ / direction marks
+                | 0x202A..=0x202E // Bidi embedding
+                | 0x2060..=0x206F // Word joiner / invisible operators
+                | 0x20D0..=0x20FF // Combining Diacritical Marks for Symbols
+                | 0xFE00..=0xFE0F // Variation Selectors (including FE0F emoji presentation)
+                | 0xFE20..=0xFE2F // Combining Half Marks
+                | 0xFEFF // BOM / ZWNBSP
+                | 0x1F3FB..=0x1F3FF // Emoji Fitzpatrick skin tone modifiers
+                | 0xE0100..=0xE01EF // Variation Selectors Supplement
+        )
+}
+
+fn is_wide_char(ch: char) -> bool {
+    let cp = ch as u32;
+    matches!(
+        cp,
+        0x1100..=0x115F // Hangul Jamo
+            | 0x231A..=0x231B // Watch, Hourglass
+            | 0x2329..=0x232A
+            | 0x23E9..=0x23F3 // Media / timer emoji
+            | 0x23F8..=0x23FA
+            | 0x25FD..=0x25FE
+            | 0x2614..=0x2615 // Umbrella, Hot beverage
+            | 0x2648..=0x2653 // Zodiac
+            | 0x267F
+            | 0x2693
+            | 0x26A1 // High voltage
+            | 0x26AA..=0x26AB
+            | 0x26BD..=0x26BE
+            | 0x26C4..=0x26C5
+            | 0x26CE
+            | 0x26D4
+            | 0x26EA
+            | 0x26F2..=0x26F3
+            | 0x26F5
+            | 0x26FA
+            | 0x26FD
+            | 0x2705 // White heavy check mark
+            | 0x270A..=0x270B
+            | 0x2728 // Sparkles
+            | 0x274C
+            | 0x274E
+            | 0x2753..=0x2755
+            | 0x2757
+            | 0x2795..=0x2797
+            | 0x27B0
+            | 0x27BF
+            | 0x2B1B..=0x2B1C
+            | 0x2B50 // Star
+            | 0x2B55
+            | 0x2E80..=0x303E // CJK Radicals / Symbols
+            | 0x3041..=0x33FF // Hiragana, Katakana, CJK Compatibility
+            | 0x3400..=0x4DBF // CJK Unified Ideographs Ext A
+            | 0x4E00..=0xA4CF // CJK Unified Ideographs, Yi
+            | 0xA960..=0xA97C // Hangul Jamo Ext A
+            | 0xAC00..=0xD7A3 // Hangul Syllables
+            | 0xF900..=0xFAFF // CJK Compatibility Ideographs
+            | 0xFE10..=0xFE19
+            | 0xFE30..=0xFE6F
+            | 0xFF01..=0xFF60 // Fullwidth ASCII
+            | 0xFFE0..=0xFFE6
+            | 0x1F000..=0x1FAFF // Mahjong, Playing Cards, Pictographs, Emoticons, Transport, Symbols
+            | 0x20000..=0x3FFFD // CJK Ext B..G
+    )
+}
+
+/// Computes terminal cell width for plain text, accounting for 2-column emojis/CJK,
+/// 0-column combining/variation selectors, ZWJ ligatures, and VS16 (`U+FE0F`) emoji promotion.
+pub(crate) fn display_width(text: &str) -> usize {
+    let mut width = 0usize;
+    let mut prev_w = 0usize;
+    let mut after_zwj = false;
+
+    for ch in text.chars() {
+        if ch == '\u{200D}' {
+            after_zwj = true;
+            continue;
+        }
+        if ch == '\u{FE0F}' {
+            // Emoji presentation selector promotes a 1-column symbol (e.g. ❄️, ⚔️) to 2 columns.
+            if prev_w == 1 {
+                width += 1;
+                prev_w = 2;
+            }
+            continue;
+        }
+        if is_zero_width_char(ch) {
+            continue;
+        }
+        let w = if after_zwj {
+            after_zwj = false;
+            0
+        } else if is_wide_char(ch) {
+            2
+        } else {
+            1
+        };
+        width += w;
+        prev_w = w;
+    }
+    width
+}
+
+pub(crate) fn truncate_chars(text: &str, max_width: usize) -> String {
+    if max_width == 0 {
         return String::new();
     }
-    let count = text.chars().count();
-    if count <= max_chars {
+    if display_width(text) <= max_width {
         return text.to_owned();
     }
-    if max_chars == 1 {
+    if max_width == 1 {
         return "…".to_owned();
     }
-    let mut out: String = text.chars().take(max_chars - 1).collect();
+    let budget = max_width - 1;
+    let mut out = String::new();
+    let mut used = 0usize;
+    let mut prev_w = 0usize;
+    let mut after_zwj = false;
+
+    let chars: Vec<char> = text.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        let ch = chars[i];
+        if ch == '\u{200D}' {
+            after_zwj = true;
+            out.push(ch);
+            i += 1;
+            continue;
+        }
+        if ch == '\u{FE0F}' {
+            if prev_w == 1 {
+                if used + 1 > budget {
+                    // Drop the promoted symbol if it no longer fits as 2 columns.
+                    out.pop();
+                    break;
+                }
+                used += 1;
+                prev_w = 2;
+            }
+            out.push(ch);
+            i += 1;
+            continue;
+        }
+        if is_zero_width_char(ch) {
+            out.push(ch);
+            i += 1;
+            continue;
+        }
+        let next_is_vs16 = chars.get(i + 1) == Some(&'\u{FE0F}');
+        let base_w = if after_zwj {
+            0
+        } else if is_wide_char(ch) || next_is_vs16 {
+            2
+        } else {
+            1
+        };
+        if used + base_w > budget {
+            break;
+        }
+        after_zwj = false;
+        used += if is_wide_char(ch) {
+            2
+        } else if base_w == 0 {
+            0
+        } else {
+            1
+        };
+        prev_w = if base_w == 0 {
+            0
+        } else if is_wide_char(ch) {
+            2
+        } else {
+            1
+        };
+        out.push(ch);
+        i += 1;
+    }
+    // Strip dangling ZWJ at the truncation boundary.
+    while out.ends_with('\u{200D}') {
+        out.pop();
+    }
     out.push('…');
     out
 }
@@ -497,7 +678,7 @@ fn reset_code(level: ColorLevel) -> &'static str {
 }
 
 fn render_pill(level: ColorLevel, tone: Tone, text: &str) -> (String, usize) {
-    let width = text.chars().count() + 2;
+    let width = display_width(text) + 2;
     let rendered = match level {
         ColorLevel::None => format!("[{text}]"),
         ColorLevel::TrueColor => {
@@ -540,10 +721,10 @@ fn render_frame(
 
     // Header title + version row
     let ver_text = format!("v{}", spec.version);
-    let ver_len = ver_text.chars().count();
+    let ver_len = display_width(&ver_text);
     let max_title = inner.saturating_sub(ver_len + 6);
     let title_plain = truncate_chars(&format!("◈ {}", spec.title), max_title);
-    let title_len = title_plain.chars().count();
+    let title_len = display_width(&title_plain);
     let gap = inner.saturating_sub(title_len + ver_len + 4);
     lines.push(format!(
         "{bc}│{rst}  {}{title_plain}{rst}{}{}{ver_text}{rst}  {bc}│{rst}",
@@ -558,14 +739,14 @@ fn render_frame(
         let mut used = 0usize;
         if let Some(sub) = &spec.subtitle {
             let clipped = truncate_chars(sub, inner.saturating_sub(4));
-            used += clipped.chars().count();
+            used += display_width(&clipped);
             content.push_str(fg_code(level, Tone::Muted, false));
             content.push_str(&clipped);
             content.push_str(rst);
         }
         for (chip_text, tone) in &spec.status_chips {
             let sep = if used > 0 { 1 } else { 0 };
-            let pill_w = chip_text.chars().count() + 2;
+            let pill_w = display_width(chip_text) + 2;
             if used + sep + pill_w > inner.saturating_sub(4) {
                 break;
             }
@@ -596,7 +777,7 @@ fn render_frame(
             _ => "›",
         };
         let clipped = truncate_chars(&format!("{icon} {msg}"), inner.saturating_sub(4));
-        let pad = inner.saturating_sub(clipped.chars().count() + 4);
+        let pad = inner.saturating_sub(display_width(&clipped) + 4);
         lines.push(format!(
             "{bc}│{rst}  {}{clipped}{rst}{}  {bc}│{rst}",
             fg_code(level, *tone, true),
@@ -626,7 +807,7 @@ fn render_frame(
         };
         for line in spec.summary_lines.iter().take(shown_summary) {
             let clipped = truncate_chars(line, inner.saturating_sub(4));
-            let pad = inner.saturating_sub(clipped.chars().count() + 4);
+            let pad = inner.saturating_sub(display_width(&clipped) + 4);
             lines.push(format!(
                 "{bc}│{rst}  {}{clipped}{rst}{}  {bc}│{rst}",
                 fg_code(level, Tone::Muted, false),
@@ -636,7 +817,7 @@ fn render_frame(
         if show_more {
             let more = format!("… +{} more", spec.summary_lines.len() - shown_summary);
             let clipped = truncate_chars(&more, inner.saturating_sub(4));
-            let pad = inner.saturating_sub(clipped.chars().count() + 4);
+            let pad = inner.saturating_sub(display_width(&clipped) + 4);
             lines.push(format!(
                 "{bc}│{rst}  {}{clipped}{rst}{}  {bc}│{rst}",
                 fg_code(level, Tone::Muted, false),
@@ -659,7 +840,7 @@ fn render_frame(
     if start > 0 {
         let hint = format!("▲ {start} more above");
         let clipped = truncate_chars(&hint, inner.saturating_sub(4));
-        let pad = inner.saturating_sub(clipped.chars().count() + 4);
+        let pad = inner.saturating_sub(display_width(&clipped) + 4);
         lines.push(format!(
             "{bc}│{rst}  {}{clipped}{rst}{}  {bc}│{rst}",
             fg_code(level, Tone::Muted, false),
@@ -677,7 +858,7 @@ fn render_frame(
     if hidden_below > 0 {
         let hint = format!("▼ {hidden_below} more below");
         let clipped = truncate_chars(&hint, inner.saturating_sub(4));
-        let pad = inner.saturating_sub(clipped.chars().count() + 4);
+        let pad = inner.saturating_sub(display_width(&clipped) + 4);
         lines.push(format!(
             "{bc}│{rst}  {}{clipped}{rst}{}  {bc}│{rst}",
             fg_code(level, Tone::Muted, false),
@@ -698,7 +879,7 @@ fn render_frame(
     if let Some(detail) = spec.items.get(selected).and_then(|i| i.detail.as_ref()) {
         lines.push(format!("{bc}├{}┤{rst}", "─".repeat(inner)));
         let clipped = truncate_chars(&format!("› {detail}"), inner.saturating_sub(4));
-        let pad = inner.saturating_sub(clipped.chars().count() + 4);
+        let pad = inner.saturating_sub(display_width(&clipped) + 4);
         lines.push(format!(
             "{bc}│{rst}  {}{clipped}{rst}{}  {bc}│{rst}",
             fg_code(level, Tone::Cyan, false),
@@ -709,7 +890,7 @@ fn render_frame(
     // Footer divider & keybind hints
     lines.push(format!("{bc}├{}┤{rst}", "─".repeat(inner)));
     let footer_clipped = truncate_chars(&spec.footer_hint, inner.saturating_sub(4));
-    let footer_pad = inner.saturating_sub(footer_clipped.chars().count() + 4);
+    let footer_pad = inner.saturating_sub(display_width(&footer_clipped) + 4);
     lines.push(format!(
         "{bc}│{rst}  {}{footer_clipped}{rst}{}  {bc}│{rst}",
         fg_code(level, Tone::Muted, false),
@@ -730,20 +911,20 @@ fn render_item_row(item: &MenuItem, active: bool, inner: usize, level: ColorLeve
     let badge_plain_w = item
         .badge
         .as_ref()
-        .map(|(text, _)| text.chars().count() + 3) // 1 space + [text] or ` text `
+        .map(|(text, _)| display_width(text) + 3) // 1 space + [text] or ` text `
         .unwrap_or(0);
 
     // Leading gutter is 4 chars: "▍ ▸ " (active) or "    " (inactive)
     let lead_w = 4usize;
     let right_pad_w = 2usize;
     let available_without_badge =
-        inner.saturating_sub(lead_w + hotkey_prefix.chars().count() + right_pad_w);
+        inner.saturating_sub(lead_w + display_width(&hotkey_prefix) + right_pad_w);
     let show_badge = badge_plain_w > 0 && available_without_badge >= badge_plain_w + 4;
     let effective_badge_w = if show_badge { badge_plain_w } else { 0 };
     let max_label_w = available_without_badge.saturating_sub(effective_badge_w);
     let label = truncate_chars(&item.label, max_label_w);
     let content_w =
-        lead_w + hotkey_prefix.chars().count() + label.chars().count() + effective_badge_w;
+        lead_w + display_width(&hotkey_prefix) + display_width(&label) + effective_badge_w;
     let gap = inner.saturating_sub(content_w + right_pad_w);
 
     if active {
@@ -1072,10 +1253,10 @@ fn render_progress_frame(
 
     // Header
     let ver_text = format!("v{}", spec.version);
-    let ver_len = ver_text.chars().count();
+    let ver_len = display_width(&ver_text);
     let max_title = inner.saturating_sub(ver_len + 6);
     let title_plain = truncate_chars(&format!("◈ {}", spec.title), max_title);
-    let gap = inner.saturating_sub(title_plain.chars().count() + ver_len + 4);
+    let gap = inner.saturating_sub(display_width(&title_plain) + ver_len + 4);
     lines.push(format!(
         "{bc}│{rst}  {}{title_plain}{rst}{}{}{ver_text}{rst}  {bc}│{rst}",
         fg_code(level, Tone::Cyan, true),
@@ -1085,7 +1266,7 @@ fn render_progress_frame(
 
     if let Some(sub) = &spec.subtitle {
         let clipped = truncate_chars(sub, inner.saturating_sub(4));
-        let pad = inner.saturating_sub(clipped.chars().count() + 4);
+        let pad = inner.saturating_sub(display_width(&clipped) + 4);
         lines.push(format!(
             "{bc}│{rst}  {}{clipped}{rst}{}  {bc}│{rst}",
             fg_code(level, Tone::Muted, false),
@@ -1106,10 +1287,10 @@ fn render_progress_frame(
         SPINNER[tick % SPINNER.len()]
     };
     let elapsed_txt = format!("{:.1}s", elapsed.as_secs_f64());
-    let stage_max = inner.saturating_sub(elapsed_txt.chars().count() + 8);
+    let stage_max = inner.saturating_sub(display_width(&elapsed_txt) + 8);
     let stage_clipped = truncate_chars(&format!("{spin} {stage}"), stage_max);
     let stage_gap =
-        inner.saturating_sub(stage_clipped.chars().count() + elapsed_txt.chars().count() + 4);
+        inner.saturating_sub(display_width(&stage_clipped) + display_width(&elapsed_txt) + 4);
     lines.push(format!(
         "{bc}│{rst}  {}{stage_clipped}{rst}{}{}{elapsed_txt}{rst}  {bc}│{rst}",
         fg_code(
@@ -1127,10 +1308,10 @@ fn render_progress_frame(
 
     // Full-width visual progress bar
     let pct_label = format!("{:>3}%", percent.min(100));
-    let bar_w = inner.saturating_sub(pct_label.chars().count() + 6).max(8);
+    let bar_w = inner.saturating_sub(display_width(&pct_label) + 6).max(8);
     let filled = (bar_w * usize::from(percent.min(100))) / 100;
     let empty = bar_w.saturating_sub(filled);
-    let bar_used = filled + empty + 2 + pct_label.chars().count();
+    let bar_used = filled + empty + 2 + display_width(&pct_label);
     let bar_pad = inner.saturating_sub(bar_used + 4);
     lines.push(format!(
         "{bc}│{rst}  {}{}{rst}{}{}{rst}  {}{pct_label}{rst}{}  {bc}│{rst}",
@@ -1152,7 +1333,7 @@ fn render_progress_frame(
 
     if !detail.is_empty() {
         let det_clipped = truncate_chars(detail, inner.saturating_sub(4));
-        let det_pad = inner.saturating_sub(det_clipped.chars().count() + 4);
+        let det_pad = inner.saturating_sub(display_width(&det_clipped) + 4);
         lines.push(format!(
             "{bc}│{rst}  {}{det_clipped}{rst}{}  {bc}│{rst}",
             fg_code(level, Tone::Muted, false),
@@ -1176,7 +1357,7 @@ fn render_progress_frame(
                 _ => "›",
             };
             let clipped = truncate_chars(&format!("{icon} {msg}"), inner.saturating_sub(4));
-            let pad = inner.saturating_sub(clipped.chars().count() + 4);
+            let pad = inner.saturating_sub(display_width(&clipped) + 4);
             lines.push(format!(
                 "{bc}│{rst}  {}{clipped}{rst}{}  {bc}│{rst}",
                 fg_code(level, *tone, *tone != Tone::Muted),
@@ -1194,7 +1375,7 @@ fn render_progress_frame(
     // Footer
     lines.push(format!("{bc}├{}┤{rst}", "─".repeat(inner)));
     let footer_clipped = truncate_chars(&spec.footer_hint, inner.saturating_sub(4));
-    let footer_pad = inner.saturating_sub(footer_clipped.chars().count() + 4);
+    let footer_pad = inner.saturating_sub(display_width(&footer_clipped) + 4);
     lines.push(format!(
         "{bc}│{rst}  {}{footer_clipped}{rst}{}  {bc}│{rst}",
         fg_code(level, Tone::Muted, false),
@@ -1426,14 +1607,14 @@ fn wrap_text(text: &str, max_width: usize) -> Vec<String> {
         let mut current = String::new();
         let mut current_len = 0usize;
         for word in raw_line.split_whitespace() {
-            let word_len = word.chars().count();
+            let word_len = display_width(word);
             if current_len == 0 {
                 if word_len <= limit {
                     current.push_str(word);
                     current_len = word_len;
                 } else {
                     for chunk in split_chars(word, limit) {
-                        let len = chunk.chars().count();
+                        let len = display_width(&chunk);
                         if len == limit {
                             wrapped.push(chunk);
                         } else {
@@ -1454,7 +1635,7 @@ fn wrap_text(text: &str, max_width: usize) -> Vec<String> {
                     current_len = word_len;
                 } else {
                     for chunk in split_chars(word, limit) {
-                        let len = chunk.chars().count();
+                        let len = display_width(&chunk);
                         if len == limit {
                             wrapped.push(chunk);
                         } else {
@@ -1473,16 +1654,16 @@ fn wrap_text(text: &str, max_width: usize) -> Vec<String> {
 }
 
 fn split_chars(word: &str, limit: usize) -> Vec<String> {
+    let max_w = limit.max(1);
     let mut parts = Vec::new();
     let mut buf = String::new();
-    let mut count = 0usize;
     for ch in word.chars() {
-        buf.push(ch);
-        count += 1;
-        if count == limit {
+        let mut candidate = buf.clone();
+        candidate.push(ch);
+        if !buf.is_empty() && display_width(&candidate) > max_w {
             parts.push(std::mem::take(&mut buf));
-            count = 0;
         }
+        buf.push(ch);
     }
     if !buf.is_empty() {
         parts.push(buf);
@@ -1511,10 +1692,10 @@ fn render_viewer_frame(
 
     // Header
     let ver_text = format!("v{}", spec.version);
-    let ver_len = ver_text.chars().count();
+    let ver_len = display_width(&ver_text);
     let max_title = inner.saturating_sub(ver_len + 6);
     let title_plain = truncate_chars(&format!("◈ {}", spec.title), max_title);
-    let gap = inner.saturating_sub(title_plain.chars().count() + ver_len + 4);
+    let gap = inner.saturating_sub(display_width(&title_plain) + ver_len + 4);
     lines.push(format!(
         "{bc}│{rst}  {}{title_plain}{rst}{}{}{ver_text}{rst}  {bc}│{rst}",
         fg_code(level, Tone::Cyan, true),
@@ -1528,14 +1709,14 @@ fn render_viewer_frame(
         let mut used = 0usize;
         if let Some(sub) = &spec.subtitle {
             let clipped = truncate_chars(sub, content_w);
-            used += clipped.chars().count();
+            used += display_width(&clipped);
             content.push_str(fg_code(level, Tone::Muted, false));
             content.push_str(&clipped);
             content.push_str(rst);
         }
         for (chip_text, tone) in &spec.status_chips {
             let sep = if used > 0 { 1 } else { 0 };
-            let pill_w = chip_text.chars().count() + 2;
+            let pill_w = display_width(chip_text) + 2;
             if used + sep + pill_w > content_w {
                 break;
             }
@@ -1564,7 +1745,7 @@ fn render_viewer_frame(
             _ => "›",
         };
         let clipped = truncate_chars(&format!("{icon} {msg}"), content_w);
-        let pad = inner.saturating_sub(clipped.chars().count() + 4);
+        let pad = inner.saturating_sub(display_width(&clipped) + 4);
         lines.push(format!(
             "{bc}│{rst}  {}{clipped}{rst}{}  {bc}│{rst}",
             fg_code(level, *tone, true),
@@ -1584,7 +1765,7 @@ fn render_viewer_frame(
             }
             ViewerLine::Heading(text) => {
                 for chunk in wrap_text(text, content_w) {
-                    let pad = inner.saturating_sub(chunk.chars().count() + 4);
+                    let pad = inner.saturating_sub(display_width(&chunk) + 4);
                     rendered_body.push(format!(
                         "{bc}│{rst}  {}{chunk}{rst}{}  {bc}│{rst}",
                         fg_code(level, Tone::Cyan, true),
@@ -1593,13 +1774,13 @@ fn render_viewer_frame(
                 }
             }
             ViewerLine::Entry { tone, icon, text } => {
-                let prefix_w = icon.chars().count() + 1;
+                let prefix_w = display_width(icon) + 1;
                 let wrap_w = content_w.saturating_sub(prefix_w).max(4);
                 let chunks = wrap_text(text, wrap_w);
                 let indent = " ".repeat(prefix_w);
                 for (idx, chunk) in chunks.iter().enumerate() {
                     if idx == 0 {
-                        let used = prefix_w + chunk.chars().count();
+                        let used = prefix_w + display_width(chunk);
                         let pad = inner.saturating_sub(used + 4);
                         rendered_body.push(format!(
                             "{bc}│{rst}  {}{icon}{rst} {}{chunk}{rst}{}  {bc}│{rst}",
@@ -1616,7 +1797,7 @@ fn render_viewer_frame(
                             " ".repeat(pad)
                         ));
                     } else {
-                        let used = prefix_w + chunk.chars().count();
+                        let used = prefix_w + display_width(chunk);
                         let pad = inner.saturating_sub(used + 4);
                         rendered_body.push(format!(
                             "{bc}│{rst}  {indent}{}{chunk}{rst}{}  {bc}│{rst}",
@@ -1627,14 +1808,14 @@ fn render_viewer_frame(
                 }
             }
             ViewerLine::KeyValue { label, value, tone } => {
-                let label_w = (label.chars().count() + 2).min(content_w.saturating_sub(4).max(1));
+                let label_w = (display_width(label) + 2).min(content_w.saturating_sub(4).max(1));
                 let val_w = content_w.saturating_sub(label_w).max(4);
                 let label_clipped = truncate_chars(label, label_w.saturating_sub(2).max(1));
                 let chunks = wrap_text(value, val_w);
-                let indent = " ".repeat(label_clipped.chars().count() + 2);
+                let indent = " ".repeat(display_width(&label_clipped) + 2);
                 for (idx, chunk) in chunks.iter().enumerate() {
                     if idx == 0 {
-                        let used = label_clipped.chars().count() + 2 + chunk.chars().count();
+                        let used = display_width(&label_clipped) + 2 + display_width(chunk);
                         let pad = inner.saturating_sub(used + 4);
                         rendered_body.push(format!(
                             "{bc}│{rst}  {}{label_clipped}:{rst} {}{chunk}{rst}{}  {bc}│{rst}",
@@ -1643,7 +1824,7 @@ fn render_viewer_frame(
                             " ".repeat(pad)
                         ));
                     } else {
-                        let used = indent.chars().count() + chunk.chars().count();
+                        let used = display_width(&indent) + display_width(chunk);
                         let pad = inner.saturating_sub(used + 4);
                         rendered_body.push(format!(
                             "{bc}│{rst}  {indent}{}{chunk}{rst}{}  {bc}│{rst}",
@@ -1655,7 +1836,7 @@ fn render_viewer_frame(
             }
             ViewerLine::Text(text) => {
                 for chunk in wrap_text(text, content_w) {
-                    let pad = inner.saturating_sub(chunk.chars().count() + 4);
+                    let pad = inner.saturating_sub(display_width(&chunk) + 4);
                     rendered_body.push(format!(
                         "{bc}│{rst}  {}{chunk}{rst}{}  {bc}│{rst}",
                         fg_code(level, Tone::Bright, false),
@@ -1695,10 +1876,10 @@ fn render_viewer_frame(
     } else {
         String::new()
     };
-    let footer_max = content_w.saturating_sub(scroll_tag.chars().count());
+    let footer_max = content_w.saturating_sub(display_width(&scroll_tag));
     let footer_clipped = truncate_chars(&spec.footer_hint, footer_max);
     let footer_gap =
-        inner.saturating_sub(footer_clipped.chars().count() + scroll_tag.chars().count() + 4);
+        inner.saturating_sub(display_width(&footer_clipped) + display_width(&scroll_tag) + 4);
     lines.push(format!(
         "{bc}│{rst}  {}{footer_clipped}{rst}{}{}{scroll_tag}{rst}  {bc}│{rst}",
         fg_code(level, Tone::Muted, false),
@@ -1954,10 +2135,10 @@ fn render_input_frame(
 
     // Header
     let ver_text = format!("v{}", spec.version);
-    let ver_len = ver_text.chars().count();
+    let ver_len = display_width(&ver_text);
     let max_title = inner.saturating_sub(ver_len + 6);
     let title_plain = truncate_chars(&format!("◈ {}", spec.title), max_title);
-    let gap = inner.saturating_sub(title_plain.chars().count() + ver_len + 4);
+    let gap = inner.saturating_sub(display_width(&title_plain) + ver_len + 4);
     lines.push(format!(
         "{bc}│{rst}  {}{title_plain}{rst}{}{}{ver_text}{rst}  {bc}│{rst}",
         fg_code(level, Tone::Cyan, true),
@@ -1967,7 +2148,7 @@ fn render_input_frame(
 
     if let Some(sub) = &spec.subtitle {
         let clipped = truncate_chars(sub, content_w);
-        let pad = inner.saturating_sub(clipped.chars().count() + 4);
+        let pad = inner.saturating_sub(display_width(&clipped) + 4);
         lines.push(format!(
             "{bc}│{rst}  {}{clipped}{rst}{}  {bc}│{rst}",
             fg_code(level, Tone::Muted, false),
@@ -1985,7 +2166,7 @@ fn render_input_frame(
             _ => "›",
         };
         let clipped = truncate_chars(&format!("{icon} {msg}"), content_w);
-        let pad = inner.saturating_sub(clipped.chars().count() + 4);
+        let pad = inner.saturating_sub(display_width(&clipped) + 4);
         lines.push(format!(
             "{bc}│{rst}  {}{clipped}{rst}{}  {bc}│{rst}",
             fg_code(level, *tone, true),
@@ -1998,7 +2179,7 @@ fn render_input_frame(
 
     // Prompt label
     let label_clipped = truncate_chars(&spec.prompt_label, content_w);
-    let label_pad = inner.saturating_sub(label_clipped.chars().count() + 4);
+    let label_pad = inner.saturating_sub(display_width(&label_clipped) + 4);
     lines.push(format!(
         "{bc}│{rst}  {}{label_clipped}{rst}{}  {bc}│{rst}",
         fg_code(level, Tone::Cyan, true),
@@ -2025,7 +2206,7 @@ fn render_input_frame(
         let placeholder = spec.placeholder.as_deref().unwrap_or("");
         let ph_max = field_inner_w.saturating_sub(1);
         let ph_clipped = truncate_chars(placeholder, ph_max);
-        let used = 1 + ph_clipped.chars().count();
+        let used = 1 + display_width(&ph_clipped);
         let rendered = format!(
             "{}█{rst}{}{ph_clipped}{rst}",
             fg_code(level, Tone::Cyan, true),
@@ -2038,7 +2219,7 @@ fn render_input_frame(
         let win_end = (win_start + max_visible).min(display_chars.len());
         let before: String = display_chars[win_start..cursor_clamped].iter().collect();
         let after: String = display_chars[cursor_clamped..win_end].iter().collect();
-        let used = before.chars().count() + 1 + after.chars().count();
+        let used = display_width(&before) + 1 + display_width(&after);
         let rendered = format!(
             "{}{before}{rst}{}█{rst}{}{after}{rst}",
             fg_code(level, Tone::Bright, true),
@@ -2067,7 +2248,7 @@ fn render_input_frame(
             lines.push(blank_row.clone());
             let max_hint_lines = remaining - 1;
             for chunk in wrap_text(hint, content_w).into_iter().take(max_hint_lines) {
-                let pad = inner.saturating_sub(chunk.chars().count() + 4);
+                let pad = inner.saturating_sub(display_width(&chunk) + 4);
                 lines.push(format!(
                     "{bc}│{rst}  {}{chunk}{rst}{}  {bc}│{rst}",
                     fg_code(level, Tone::Muted, false),
@@ -2076,7 +2257,7 @@ fn render_input_frame(
             }
         } else if remaining == 1 {
             let clipped = truncate_chars(hint, content_w);
-            let pad = inner.saturating_sub(clipped.chars().count() + 4);
+            let pad = inner.saturating_sub(display_width(&clipped) + 4);
             lines.push(format!(
                 "{bc}│{rst}  {}{clipped}{rst}{}  {bc}│{rst}",
                 fg_code(level, Tone::Muted, false),
@@ -2093,7 +2274,7 @@ fn render_input_frame(
     // Footer
     lines.push(format!("{bc}├{}┤{rst}", "─".repeat(inner)));
     let footer_clipped = truncate_chars(&spec.footer_hint, content_w);
-    let footer_pad = inner.saturating_sub(footer_clipped.chars().count() + 4);
+    let footer_pad = inner.saturating_sub(display_width(&footer_clipped) + 4);
     lines.push(format!(
         "{bc}│{rst}  {}{footer_clipped}{rst}{}  {bc}│{rst}",
         fg_code(level, Tone::Muted, false),
@@ -2170,7 +2351,7 @@ mod tests {
             );
             for (idx, line) in lines.iter().enumerate() {
                 assert_eq!(
-                    line.chars().count(),
+                    display_width(line),
                     usize::from(cols),
                     "border misalignment on line {idx} at {cols}x{rows}:\n{frame}"
                 );
@@ -2196,7 +2377,7 @@ mod tests {
             let lines: Vec<&str> = frame.split("\r\n").collect();
             assert_eq!(lines.len(), usize::from(rows));
             for line in lines {
-                assert_eq!(line.chars().count(), usize::from(cols));
+                assert_eq!(display_width(line), usize::from(cols));
             }
         }
     }
@@ -2228,7 +2409,7 @@ mod tests {
             let lines: Vec<&str> = frame.split("\r\n").collect();
             assert_eq!(lines.len(), usize::from(rows));
             for line in lines {
-                assert_eq!(line.chars().count(), usize::from(cols));
+                assert_eq!(display_width(line), usize::from(cols));
             }
         }
 
@@ -2255,7 +2436,7 @@ mod tests {
             let lines: Vec<&str> = frame.split("\r\n").collect();
             assert_eq!(lines.len(), usize::from(rows));
             for line in lines {
-                assert_eq!(line.chars().count(), usize::from(cols));
+                assert_eq!(display_width(line), usize::from(cols));
             }
         }
 
@@ -2277,8 +2458,75 @@ mod tests {
                 let lines: Vec<&str> = frame.split("\r\n").collect();
                 assert_eq!(lines.len(), usize::from(rows));
                 for line in lines {
-                    assert_eq!(line.chars().count(), usize::from(cols));
+                    assert_eq!(display_width(line), usize::from(cols));
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn emoji_game_titles_never_overflow_or_shift_borders() {
+        assert_eq!(display_width("🎁"), 2);
+        assert_eq!(display_width("❄️"), 2);
+        assert_eq!(display_width("Brookhaven 🎁RP"), 15);
+        assert_eq!(display_width("Dreamville 🏡 RP [Winter! ❄️]"), 29);
+
+        let spec = MenuSpec::new("ROBLOX GAME SEARCH", "0.1.5")
+            .subtitle("Query: \"adopt\"")
+            .chip("10 MATCHES", Tone::Cyan)
+            .item(
+                MenuItem::new("Adopt Me!")
+                    .hotkey('1')
+                    .badge("114.2K playing", Tone::Green)
+                    .detail("Place ID 920587237 · by Uplift Games"),
+            )
+            .item(
+                MenuItem::new("Brookhaven 🎁RP")
+                    .hotkey('2')
+                    .badge("320.1K playing", Tone::Green),
+            )
+            .item(
+                MenuItem::new("Metro Life 🎄 City RP")
+                    .hotkey('5')
+                    .badge("8.9K playing", Tone::Green),
+            )
+            .item(
+                MenuItem::new("Raise Your Family! 🥚")
+                    .hotkey('7')
+                    .badge("1.4K playing", Tone::Green),
+            )
+            .item(
+                MenuItem::new("Dreamville 🏡 RP [Winter! ❄️]")
+                    .hotkey('8')
+                    .badge("11.5K playing", Tone::Green),
+            )
+            .item(MenuItem::new("[🎁] Raise the Biggest Family").badge("865 playing", Tone::Green));
+
+        for (cols, rows) in [(36, 16), (80, 24), (120, 32)] {
+            let mut scroll = 0;
+            let frame = render_frame(&spec, 0, &mut scroll, cols, rows, ColorLevel::None);
+            let lines: Vec<&str> = frame.split("\r\n").collect();
+            assert_eq!(lines.len(), usize::from(rows));
+            assert!(
+                lines[0].starts_with('╭') && lines[0].ends_with('╮'),
+                "top border must stay visible on row 0 at {cols}x{rows}"
+            );
+            assert!(
+                frame.contains("[1] Adopt"),
+                "option 1 must remain visible on screen at {cols}x{rows}"
+            );
+            if cols >= 48 {
+                assert!(
+                    frame.contains("[1] Adopt Me!"),
+                    "full option 1 label must remain visible on screen at {cols}x{rows}"
+                );
+            }
+            for (idx, line) in lines.iter().enumerate() {
+                assert_eq!(
+                    display_width(line),
+                    usize::from(cols),
+                    "emoji border drift on line {idx} at {cols}x{rows}: {line}"
+                );
             }
         }
     }

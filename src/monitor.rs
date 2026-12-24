@@ -1642,19 +1642,20 @@ fn format_monitor_uptime(seconds: u64) -> String {
     }
 }
 
-fn hud_truncate(text: &str, max_chars: usize) -> String {
-    if max_chars == 0 {
-        return String::new();
-    }
-    if text.chars().count() <= max_chars {
-        return text.to_owned();
-    }
-    if max_chars == 1 {
-        return "…".to_owned();
-    }
-    let mut out: String = text.chars().take(max_chars - 1).collect();
-    out.push('…');
-    out
+fn hud_truncate(text: &str, max_width: usize) -> String {
+    crate::tui::truncate_chars(text, max_width)
+}
+
+fn hud_pad_right(text: &str, width: usize) -> String {
+    let clipped = hud_truncate(text, width);
+    let pad = width.saturating_sub(crate::tui::display_width(&clipped));
+    format!("{clipped}{}", " ".repeat(pad))
+}
+
+fn hud_pad_left(text: &str, width: usize) -> String {
+    let clipped = hud_truncate(text, width);
+    let pad = width.saturating_sub(crate::tui::display_width(&clipped));
+    format!("{}{clipped}", " ".repeat(pad))
 }
 
 fn status_dashboard_hud(targets: &[Runtime], uptime_secs: u64) -> String {
@@ -1706,10 +1707,11 @@ fn status_dashboard_hud_for_size(
     let right_clipped = hud_truncate(&right_plain, inner.saturating_sub(6));
     let title_clipped = hud_truncate(
         &title_plain,
-        inner.saturating_sub(right_clipped.chars().count() + 6),
+        inner.saturating_sub(crate::tui::display_width(&right_clipped) + 6),
     );
-    let header_gap =
-        inner.saturating_sub(title_clipped.chars().count() + right_clipped.chars().count() + 4);
+    let header_gap = inner.saturating_sub(
+        crate::tui::display_width(&title_clipped) + crate::tui::display_width(&right_clipped) + 4,
+    );
 
     let mut lines: Vec<String> = Vec::with_capacity(target_rows.max(12));
     lines.push(border_top);
@@ -1734,7 +1736,7 @@ fn status_dashboard_hud_for_size(
     let mut chip_row = String::new();
     let mut chip_used = 0usize;
     for (text, tone) in chips {
-        let w = text.chars().count() + 2;
+        let w = crate::tui::display_width(&text) + 2;
         let sep = if chip_used > 0 { 1 } else { 0 };
         if chip_used + sep + w > inner.saturating_sub(4) {
             break;
@@ -1770,14 +1772,14 @@ fn status_dashboard_hud_for_size(
     let exp_w = usable_cols.saturating_sub(name_w + status_w + launch_w);
 
     let col_head = format!(
-        "{:<name_w$}  {:<status_w$}  {:>launch_w$}  {:<exp_w$}",
-        hud_truncate("ACCOUNT", name_w),
-        hud_truncate("STATUS", status_w),
-        hud_truncate("JOINS", launch_w),
-        hud_truncate("EXPERIENCE", exp_w),
+        "{}  {}  {}  {}",
+        hud_pad_right("ACCOUNT", name_w),
+        hud_pad_right("STATUS", status_w),
+        hud_pad_left("JOINS", launch_w),
+        hud_pad_right("EXPERIENCE", exp_w),
     );
     let col_head_clipped = hud_truncate(&col_head, inner.saturating_sub(4));
-    let col_head_pad = inner.saturating_sub(col_head_clipped.chars().count() + 4);
+    let col_head_pad = inner.saturating_sub(crate::tui::display_width(&col_head_clipped) + 4);
     lines.push(format!(
         "{bar}  {}{}  {bar}",
         ui::style_fg(ui::Tone::Muted, true, &col_head_clipped),
@@ -1816,20 +1818,17 @@ fn status_dashboard_hud_for_size(
             "Waiting for status"
         };
 
-        let acc_col = format!("{:<name_w$}", hud_truncate(&state.name, name_w));
-        let st_col = format!("{:<status_w$}", hud_truncate(status_label, status_w));
-        let joins_col = format!(
-            "{:>launch_w$}",
-            hud_truncate(&state.launches_started.to_string(), launch_w)
-        );
-        let exp_col = format!("{:<exp_w$}", hud_truncate(experience, exp_w));
-        let used = acc_col.chars().count()
+        let acc_col = hud_pad_right(&state.name, name_w);
+        let st_col = hud_pad_right(status_label, status_w);
+        let joins_col = hud_pad_left(&state.launches_started.to_string(), launch_w);
+        let exp_col = hud_pad_right(experience, exp_w);
+        let used = crate::tui::display_width(&acc_col)
             + 2
-            + st_col.chars().count()
+            + crate::tui::display_width(&st_col)
             + 2
-            + joins_col.chars().count()
+            + crate::tui::display_width(&joins_col)
             + 2
-            + exp_col.chars().count();
+            + crate::tui::display_width(&exp_col);
         let row_pad = inner.saturating_sub(used + 4);
         body_rows.push(format!(
             "{bar}  {}  {}  {}  {}{}  {bar}",
@@ -1845,7 +1844,7 @@ fn status_dashboard_hud_for_size(
                 "  ! {}",
                 hud_truncate(&state.last_error, inner.saturating_sub(8))
             );
-            let err_pad = inner.saturating_sub(err_plain.chars().count() + 4);
+            let err_pad = inner.saturating_sub(crate::tui::display_width(&err_plain) + 4);
             body_rows.push(format!(
                 "{bar}  {}{}  {bar}",
                 ui::style_fg(ui::Tone::Amber, false, &err_plain),
@@ -1879,7 +1878,7 @@ fn status_dashboard_hud_for_size(
             &format!("… +{hidden} more row(s) — enlarge terminal to view"),
             inner.saturating_sub(4),
         );
-        let overflow_pad = inner.saturating_sub(overflow.chars().count() + 4);
+        let overflow_pad = inner.saturating_sub(crate::tui::display_width(&overflow) + 4);
         lines.push(format!(
             "{bar}  {}{}  {bar}",
             ui::style_fg(ui::Tone::Muted, false, &overflow),
@@ -1892,7 +1891,7 @@ fn status_dashboard_hud_for_size(
         "Ctrl+C Stop Monitor · rejoiner stop (another terminal)",
         inner.saturating_sub(4),
     );
-    let hint_pad = inner.saturating_sub(hint.chars().count() + 4);
+    let hint_pad = inner.saturating_sub(crate::tui::display_width(&hint) + 4);
     lines.push(format!(
         "{bar}  {}{}  {bar}",
         ui::style_fg(ui::Tone::Muted, false, &hint),
@@ -1907,8 +1906,11 @@ fn render_status(targets: &[Runtime], dashboard: &str, previous: &str, uptime_se
     let mut stdout = io::stdout();
     if stdout.is_terminal() {
         let hud = status_dashboard_hud(targets, uptime_secs);
-        // Synchronized Output + in-place redraw eliminates flicker in Windows Terminal & Termux.
-        let _ = write!(stdout, "\x1b[?2026h\x1b[2J\x1b[H{hud}\x1b[?2026l");
+        // Synchronized Output + DECAWM off eliminates flicker and prevents wide glyphs from wrapping.
+        let _ = write!(
+            stdout,
+            "\x1b[?2026h\x1b[?7l\x1b[2J\x1b[H{hud}\x1b[?7h\x1b[?2026l"
+        );
     } else {
         // IDE output panes and redirected logs cannot redraw. Emit only changed rows
         // instead of appending the entire dashboard on every state transition.
@@ -2402,7 +2404,7 @@ mod tests {
             for (idx, line) in lines.iter().enumerate() {
                 let visible = strip_ansi(line);
                 assert_eq!(
-                    visible.chars().count(),
+                    crate::tui::display_width(&visible),
                     usize::from(cols),
                     "monitor HUD border misalignment on line {idx} at {cols}x{rows}: {visible}"
                 );
@@ -2414,9 +2416,9 @@ mod tests {
     fn monitor_hud_clamps_overflow_rows_to_terminal_height() {
         let many: Vec<super::TargetStatus> = (1..=15)
             .map(|i| super::TargetStatus {
-                name: format!("Account {i}"),
+                name: format!("Account {i} 🎁"),
                 package: "com.roblox.client".into(),
-                experience: "Active experience".into(),
+                experience: "Dreamville 🏡 RP [Winter! ❄️]".into(),
                 enabled: true,
                 state: "running".into(),
                 launches_started: i,
@@ -2432,7 +2434,7 @@ mod tests {
         assert_eq!(lines.len(), 16);
         assert!(strip_ansi(&hud).contains("more row(s)"));
         for line in lines {
-            assert_eq!(strip_ansi(line).chars().count(), 100);
+            assert_eq!(crate::tui::display_width(&strip_ansi(line)), 100);
         }
     }
 }
