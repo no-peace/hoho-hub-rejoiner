@@ -5,14 +5,11 @@ use crate::{
     ocr,
     paths::AppPaths,
     platform, roblox_api,
-    tui::{self, MenuItem, MenuSpec, ProgressSpec, ViewerLine, ViewerSpec},
+    tui::{self, InputSpec, MenuItem, MenuSpec, ProgressSpec, ViewerLine, ViewerSpec},
     ui::{self, Tone},
 };
-use anyhow::{bail, Context, Result};
-use std::{
-    fs,
-    io::{self, Write},
-};
+use anyhow::{Context, Result};
+use std::fs;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MenuOutcome {
@@ -112,32 +109,59 @@ fn prompt_target(
     index: usize,
     detected_packages: &[String],
     games: &std::collections::BTreeMap<String, String>,
-) -> Result<TargetConfig> {
-    println!();
-    ui::info(&format!("Account {index}"));
+) -> Result<Option<TargetConfig>> {
     let default_name = if index == 1 {
         "Roblox".to_owned()
     } else {
         format!("Roblox {index}")
     };
-    let name = prompt_default("Account name", &default_name)?;
+    let name_spec = InputSpec::new(format!("ADD ACCOUNT {index}"), env!("CARGO_PKG_VERSION"))
+        .subtitle("Step 1 of 4 · Account profile name")
+        .label("Account name")
+        .initial(&default_name)
+        .placeholder("e.g. Main Account")
+        .hint("Enter a friendly name to identify this Roblox profile in the menu.");
+    let Some(raw_name) = tui::prompt_input(&name_spec)? else {
+        return Ok(None);
+    };
+    let name = if raw_name.is_empty() {
+        default_name
+    } else {
+        raw_name
+    };
+
     let suggested_package = detected_packages
         .first()
         .map(String::as_str)
         .unwrap_or("com.roblox.client");
-    if detected_packages.is_empty() {
-        ui::warning("No Roblox package was detected. Keep the suggested package or enter the package installed on this device.");
+    let pkg_hint = if detected_packages.is_empty() {
+        "No Roblox package was auto-detected. Keep com.roblox.client or enter a cloned package name."
     } else {
-        ui::success(&format!("Detected Roblox package: {suggested_package}"));
-    }
-    let package = prompt_default("Android package", suggested_package)?;
+        "Auto-detected installed Roblox package. Press Enter to keep or edit for a clone."
+    };
+    let pkg_spec = InputSpec::new(format!("ADD ACCOUNT · {name}"), env!("CARGO_PKG_VERSION"))
+        .subtitle("Step 2 of 4 · Android package identifier")
+        .label("Android package")
+        .initial(suggested_package)
+        .placeholder("com.roblox.client")
+        .hint(pkg_hint);
+    let Some(raw_pkg) = tui::prompt_input(&pkg_spec)? else {
+        return Ok(None);
+    };
+    let package = if raw_pkg.is_empty() {
+        suggested_package.to_owned()
+    } else {
+        raw_pkg
+    };
 
     let game_entries: Vec<(String, String)> =
         games.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
 
     let mut game_spec = MenuSpec::new("SELECT ROBLOX EXPERIENCE", env!("CARGO_PKG_VERSION"))
-        .subtitle(format!("Configuring destination for '{name}'"))
-        .footer("↑↓ Select · Enter Confirm · S Search Roblox · C Custom");
+        .subtitle(format!(
+            "Step 3 of 4 · Configuring destination for '{name}'"
+        ))
+        .footer("↑↓ Select · Enter Confirm · S Search Roblox · C Custom · Esc Cancel");
 
     game_spec = game_spec.item(
         MenuItem::new("Search Roblox games by name")
@@ -165,23 +189,36 @@ fn prompt_target(
             .detail("Type a game name and Place ID, URL, or private server link manually"),
     );
 
-    let (mut game, default_place_id) = match tui::select(&game_spec)? {
-        Some(0) => {
-            if let Some(found) = prompt_roblox_game_search()? {
-                (found.name, found.place_id)
-            } else {
-                (prompt_default("Game name", "Custom game")?, String::new())
-            }
-        }
-        Some(idx) if idx <= game_entries.len() => {
-            let (g_name, g_id) = &game_entries[idx - 1];
-            (g_name.clone(), g_id.clone())
-        }
-        _ => (prompt_default("Game name", "Custom game")?, String::new()),
+    let Some(game_choice) = tui::select(&game_spec)? else {
+        return Ok(None);
+    };
+    let (mut game, default_place_id) = if game_choice == 0 {
+        let Some(found) = prompt_roblox_game_search()? else {
+            return Ok(None);
+        };
+        (found.name, found.place_id)
+    } else if game_choice <= game_entries.len() {
+        let (g_name, g_id) = &game_entries[game_choice - 1];
+        (g_name.clone(), g_id.clone())
+    } else {
+        let custom_spec = InputSpec::new("CUSTOM GAME", env!("CARGO_PKG_VERSION"))
+            .subtitle(format!("Target account: {name}"))
+            .label("Game name")
+            .initial("Custom game")
+            .placeholder("e.g. Blox Fruits");
+        let Some(raw_game) = tui::prompt_input(&custom_spec)? else {
+            return Ok(None);
+        };
+        let game_name = if raw_game.is_empty() {
+            "Custom game".to_owned()
+        } else {
+            raw_game
+        };
+        (game_name, String::new())
     };
 
     let mode_spec = MenuSpec::new("JOIN MODE", env!("CARGO_PKG_VERSION"))
-        .subtitle(format!("How should '{name}' join {game}?"))
+        .subtitle(format!("Step 4 of 4 · How should '{name}' join {game}?"))
         .item(
             MenuItem::new("Public experience")
                 .hotkey('1')
@@ -200,14 +237,20 @@ fn prompt_target(
                 .badge("ACCESS CODE", Tone::Amber)
                 .detail("Join using a Place ID paired with a private server access code"),
         )
-        .footer("↑↓ Select · Enter Confirm · Esc Default (Public)");
+        .footer("↑↓ Select · Enter Confirm · Esc Cancel");
 
-    let mode = tui::select(&mode_spec)?.map(|idx| idx + 1).unwrap_or(1);
+    let Some(mode_idx) = tui::select(&mode_spec)? else {
+        return Ok(None);
+    };
+    let mode = mode_idx + 1;
 
     let (place_id, private_link, access_code, job_id) = match mode {
         1 => {
-            let (place_id, verified_name) =
-                prompt_verified_place_id("Place ID or public game URL", &default_place_id)?;
+            let Some((place_id, verified_name)) =
+                prompt_verified_place_id("Place ID or public game URL", &default_place_id)?
+            else {
+                return Ok(None);
+            };
             if let Some(official) = verified_name {
                 if game.trim().is_empty() || game.eq_ignore_ascii_case("custom game") {
                     game = official;
@@ -216,33 +259,63 @@ fn prompt_target(
             (place_id, String::new(), String::new(), String::new())
         }
         2 => {
+            let mut err_banner: Option<(Tone, String)> = None;
             let link = loop {
-                let link = prompt("Private/share link: ")?;
+                let link_spec = InputSpec::new("PRIVATE SERVER LINK", env!("CARGO_PKG_VERSION"))
+                    .subtitle(format!("Account: {name} · {game}"))
+                    .label("Private / share link")
+                    .placeholder("https://www.roblox.com/share?code=... or roblox://...")
+                    .hint("Paste a supported Roblox HTTPS share link or roblox:// deeplink.")
+                    .banner(err_banner.take());
+                let Some(link) = tui::prompt_input(&link_spec)? else {
+                    return Ok(None);
+                };
                 if valid_roblox_link(&link) {
                     break link;
                 }
-                ui::warning("That does not look like a supported Roblox HTTPS or roblox:// link. Try again.");
+                err_banner = Some((
+                    Tone::Amber,
+                    "That does not look like a supported Roblox HTTPS or roblox:// link.".into(),
+                ));
             };
             (String::new(), link, String::new(), String::new())
         }
         3 => {
-            let (place_id, verified_name) = prompt_verified_place_id(
+            let Some((place_id, verified_name)) = prompt_verified_place_id(
                 "Experience Place ID or public game URL",
                 &default_place_id,
-            )?;
+            )?
+            else {
+                return Ok(None);
+            };
             if let Some(official) = verified_name {
                 if game.trim().is_empty() || game.eq_ignore_ascii_case("custom game") {
                     game = official;
                 }
             }
+            let mut err_banner: Option<(Tone, String)> = None;
             let access_code = loop {
-                let value = prompt("Private server access code: ")?;
+                let ac_spec =
+                    InputSpec::new("PRIVATE SERVER ACCESS CODE", env!("CARGO_PKG_VERSION"))
+                        .subtitle(format!("Account: {name} · Place ID {place_id}"))
+                        .label("Private server access code")
+                        .placeholder("Paste access code")
+                        .banner(err_banner.take());
+                let Some(value) = tui::prompt_input(&ac_spec)? else {
+                    return Ok(None);
+                };
                 if !value.is_empty() {
                     break value;
                 }
-                ui::warning("The access code cannot be empty.");
+                err_banner = Some((Tone::Amber, "The access code cannot be empty.".into()));
             };
-            let job_id = prompt("Specific Job ID (optional; press Enter to skip): ")?;
+            let job_spec = InputSpec::new("SPECIFIC JOB ID (OPTIONAL)", env!("CARGO_PKG_VERSION"))
+                .subtitle(format!("Account: {name} · Place ID {place_id}"))
+                .label("Job ID (leave blank to skip)")
+                .placeholder("Optional server Job ID");
+            let Some(job_id) = tui::prompt_input(&job_spec)? else {
+                return Ok(None);
+            };
             (place_id, String::new(), access_code, job_id)
         }
         _ => unreachable!(),
@@ -263,20 +336,48 @@ fn prompt_target(
         ..AppConfig::default()
     }
     .validate()?;
-    Ok(target)
+    Ok(Some(target))
 }
 
 fn prompt_roblox_game_search() -> Result<Option<roblox_api::RobloxGameInfo>> {
+    let mut search_banner: Option<(Tone, String)> = None;
+    let mut last_query = String::new();
     loop {
-        println!();
-        let query = prompt("Search Roblox game name (blank to cancel): ")?;
+        let input_spec = InputSpec::new("SEARCH ROBLOX GAMES", env!("CARGO_PKG_VERSION"))
+            .subtitle("Search live Roblox experiences by name")
+            .label("Game name")
+            .initial(&last_query)
+            .placeholder("e.g. Blox Fruits")
+            .hint("Type a game name and press Enter to search, or press Esc to go back.")
+            .banner(search_banner.take());
+        let Some(query) = tui::prompt_input(&input_spec)? else {
+            return Ok(None);
+        };
         if query.is_empty() {
             return Ok(None);
         }
-        ui::info("Searching Roblox experiences...");
-        let outcome = roblox_api::search_games(&query, 10);
+        last_query = query.clone();
+
+        let query_owned = query.clone();
+        let prog_spec = ProgressSpec::new("SEARCHING ROBLOX", env!("CARGO_PKG_VERSION"))
+            .subtitle(format!("Query: \"{query}\""))
+            .initial_stage("Querying Roblox experience search API...");
+        let outcome = tui::run_with_progress(&prog_spec, move |reporter| {
+            reporter.set_detail(
+                35,
+                "Searching Roblox experiences...",
+                format!("Looking up \"{query_owned}\""),
+            );
+            let res = roblox_api::search_games(&query_owned, 10);
+            reporter.set(100, format!("Found {} match(es)", res.results.len()));
+            Ok(res)
+        })?;
+
         if outcome.results.is_empty() {
-            ui::warning("No games matched that search. Try another keyword.");
+            search_banner = Some((
+                Tone::Amber,
+                format!("No games matched \"{query}\". Try another keyword."),
+            ));
             continue;
         }
 
@@ -288,7 +389,7 @@ fn prompt_roblox_game_search() -> Result<Option<roblox_api::RobloxGameInfo>> {
         if outcome.from_fallback {
             spec = spec.banner(Some((
                 Tone::Amber,
-                "Roblox search API unavailable; showing built-in catalog matches.".into(),
+                "Roblox search API unavailable; showing built-in match.".into(),
             )));
         }
 
@@ -332,12 +433,7 @@ fn prompt_roblox_game_search() -> Result<Option<roblox_api::RobloxGameInfo>> {
             return Ok(None);
         };
         if choice < outcome.results.len() {
-            let selected = &outcome.results[choice];
-            ui::success(&format!(
-                "Selected {} (Place ID {})",
-                selected.name, selected.place_id
-            ));
-            return Ok(Some(selected.clone()));
+            return Ok(Some(outcome.results[choice].clone()));
         }
         if choice == outcome.results.len() {
             continue;
@@ -349,88 +445,123 @@ fn prompt_roblox_game_search() -> Result<Option<roblox_api::RobloxGameInfo>> {
 fn prompt_verified_place_id(
     label: &str,
     default_place_id: &str,
-) -> Result<(String, Option<String>)> {
+) -> Result<Option<(String, Option<String>)>> {
+    let mut err_banner: Option<(Tone, String)> = None;
+    let mut current = default_place_id.to_owned();
     loop {
-        let value = prompt_default(label, default_place_id)?;
+        let input_spec = InputSpec::new("ROBLOX PLACE ID", env!("CARGO_PKG_VERSION"))
+            .subtitle("Verify a numeric Place ID or public Roblox game URL")
+            .label(label)
+            .initial(&current)
+            .placeholder("e.g. 2753915549")
+            .hint("Enter a numeric Place ID or paste a public roblox.com/games/... URL.")
+            .banner(err_banner.take());
+        let Some(value) = tui::prompt_input(&input_spec)? else {
+            return Ok(None);
+        };
+        current = value.clone();
         let place_id = match parse_public_place_id(&value) {
             Ok(id) => id,
             Err(error) => {
-                ui::warning(&format!("{error:#}"));
+                err_banner = Some((Tone::Amber, format!("{error:#}")));
                 continue;
             }
         };
-        ui::info(&format!("Verifying Place ID {place_id} on Roblox..."));
-        match roblox_api::verify_place_id(&place_id) {
+
+        let pid_owned = place_id.clone();
+        let prog_spec = ProgressSpec::new("VERIFYING PLACE ID", env!("CARGO_PKG_VERSION"))
+            .subtitle(format!("Place ID {place_id}"))
+            .initial_stage("Checking Roblox public API...");
+        let lookup = tui::run_with_progress(&prog_spec, move |reporter| {
+            reporter.set_detail(
+                45,
+                "Verifying Place ID on Roblox...",
+                format!("ID {pid_owned}"),
+            );
+            let res = roblox_api::verify_place_id(&pid_owned);
+            reporter.set(100, "Verification complete");
+            Ok(res)
+        })?;
+
+        match lookup {
             roblox_api::PlaceLookup::Valid(info) => {
-                let players = roblox_api::format_player_count(info.playing);
-                let suffix = if players.is_empty() {
-                    String::new()
-                } else {
-                    format!(" · {players}")
-                };
-                ui::success(&format!(
-                    "Verified on Roblox: {} (ID {}{suffix})",
-                    info.name, info.place_id
-                ));
-                return Ok((place_id, Some(info.name)));
+                return Ok(Some((place_id, Some(info.name))));
             }
             roblox_api::PlaceLookup::NotFound => {
-                ui::warning(&format!(
-                    "Place ID {place_id} was not found on Roblox. Double-check the number."
-                ));
-                if prompt_yes_no("Keep this Place ID anyway? [y/N]: ")? {
-                    return Ok((place_id, None));
+                let keep = tui::confirm(
+                    "PLACE ID NOT FOUND",
+                    format!("Place ID {place_id} was not found on Roblox"),
+                    "Double-check the number, or confirm if you still want to keep it.",
+                    "Keep this Place ID anyway",
+                    "Go back and re-enter",
+                    false,
+                )?;
+                if keep {
+                    return Ok(Some((place_id, None)));
                 }
             }
-            roblox_api::PlaceLookup::Unavailable(reason) => {
-                ui::info(&format!(
-                    "Could not verify Place ID online ({reason}); keeping {place_id}."
-                ));
-                return Ok((place_id, None));
+            roblox_api::PlaceLookup::Unavailable(_) => {
+                return Ok(Some((place_id, None)));
             }
         }
     }
 }
 
-fn prompt(label: &str) -> Result<String> {
-    print!("{label}");
-    io::stdout().flush()?;
-    let mut value = String::new();
-    if io::stdin().read_line(&mut value)? == 0 {
-        bail!("Input ended before setup was completed.");
+fn prompt_u64_hud(title: &str, subtitle: &str, label: &str, default: u64) -> Result<Option<u64>> {
+    let mut err_banner: Option<(Tone, String)> = None;
+    let mut current = default.to_string();
+    loop {
+        let spec = InputSpec::new(title, env!("CARGO_PKG_VERSION"))
+            .subtitle(subtitle)
+            .label(label)
+            .initial(&current)
+            .banner(err_banner.take());
+        let Some(raw) = tui::prompt_input(&spec)? else {
+            return Ok(None);
+        };
+        let value = if raw.is_empty() {
+            default.to_string()
+        } else {
+            raw
+        };
+        current = value.clone();
+        match value.parse::<u64>() {
+            Ok(parsed) => return Ok(Some(parsed)),
+            Err(_) => {
+                err_banner = Some((Tone::Amber, format!("{label} must be a whole number.")));
+            }
+        }
     }
-    Ok(value.trim().to_owned())
 }
 
-fn prompt_default(label: &str, default: &str) -> Result<String> {
-    let value = prompt(&format!("{label} [{default}]: "))?;
-    Ok(if value.is_empty() {
-        default.to_owned()
-    } else {
-        value
-    })
+fn prompt_f64_hud(title: &str, subtitle: &str, label: &str, default: f64) -> Result<Option<f64>> {
+    let mut err_banner: Option<(Tone, String)> = None;
+    let mut current = default.to_string();
+    loop {
+        let spec = InputSpec::new(title, env!("CARGO_PKG_VERSION"))
+            .subtitle(subtitle)
+            .label(label)
+            .initial(&current)
+            .banner(err_banner.take());
+        let Some(raw) = tui::prompt_input(&spec)? else {
+            return Ok(None);
+        };
+        let value = if raw.is_empty() {
+            default.to_string()
+        } else {
+            raw
+        };
+        current = value.clone();
+        match value.parse::<f64>() {
+            Ok(parsed) => return Ok(Some(parsed)),
+            Err(_) => {
+                err_banner = Some((Tone::Amber, format!("{label} must be a number.")));
+            }
+        }
+    }
 }
 
-fn prompt_yes_no(label: &str) -> Result<bool> {
-    let answer = prompt(label)?;
-    Ok(matches!(answer.to_ascii_lowercase().as_str(), "y" | "yes"))
-}
-
-fn prompt_u64(label: &str, default: u64) -> Result<u64> {
-    let value = prompt_default(label, &default.to_string())?;
-    value
-        .parse()
-        .with_context(|| format!("{label} must be a whole number"))
-}
-
-fn prompt_f64(label: &str, default: f64) -> Result<f64> {
-    let value = prompt_default(label, &default.to_string())?;
-    value
-        .parse()
-        .with_context(|| format!("{label} must be a number"))
-}
-
-pub fn run_add_target(paths: &AppPaths) -> Result<()> {
+fn add_target_interactive(paths: &AppPaths) -> Result<Option<(Tone, String)>> {
     paths.ensure_directories()?;
     let mut config = if paths.config_file.exists() {
         AppConfig::load(&paths.config_file)?
@@ -438,7 +569,11 @@ pub fn run_add_target(paths: &AppPaths) -> Result<()> {
         AppConfig::default()
     };
     let detected_packages = platform::installed_roblox_packages();
-    let target = prompt_target(config.targets.len() + 1, &detected_packages, &config.games)?;
+    let Some(target) = prompt_target(config.targets.len() + 1, &detected_packages, &config.games)?
+    else {
+        return Ok(None);
+    };
+    let saved_name = target.name.clone();
     if !target.game.is_empty() && !target.place_id.is_empty() {
         config
             .games
@@ -447,16 +582,23 @@ pub fn run_add_target(paths: &AppPaths) -> Result<()> {
     config.targets.push(target);
     config.validate()?;
     config.save(&paths.config_file)?;
-    ui::success("Account saved.");
+    Ok(Some((
+        Tone::Green,
+        format!("Saved account '{saved_name}'."),
+    )))
+}
+
+pub fn run_add_target(paths: &AppPaths) -> Result<()> {
+    if let Some((_, msg)) = add_target_interactive(paths)? {
+        if !tui::is_interactive() {
+            ui::success(&msg);
+        }
+    }
     Ok(())
 }
 
 pub fn run_setup(paths: &AppPaths) -> Result<()> {
     paths.ensure_directories()?;
-    ui::header("Hoho Rejoiner · Setup", env!("CARGO_PKG_VERSION"));
-    println!("This guided setup saves Roblox accounts for the start menu.");
-    println!("You can add more accounts later with 'rejoiner target add'.");
-    println!("Private-server links and access codes are visible while you type.");
 
     if !paths.config_file.exists() {
         if let Some(source) = find_legacy_config() {
@@ -473,10 +615,12 @@ pub fn run_setup(paths: &AppPaths) -> Result<()> {
                 )
             })?;
             migrated.save(&paths.config_file)?;
-            ui::success(&format!(
-                "Imported existing settings from {}. The source file was left unchanged.",
-                source.display()
-            ));
+            if !tui::is_interactive() {
+                ui::success(&format!(
+                    "Imported existing settings from {}. The source file was left unchanged.",
+                    source.display()
+                ));
+            }
             return Ok(());
         }
     }
@@ -498,7 +642,7 @@ pub fn run_setup(paths: &AppPaths) -> Result<()> {
                 MenuItem::new("Replace configuration")
                     .hotkey('2')
                     .badge("RESET", Tone::Red)
-                    .detail("Start fresh (requires typing REPLACE to confirm)"),
+                    .detail("Start fresh and replace all existing accounts and settings"),
             )
             .item(
                 MenuItem::new("Cancel")
@@ -509,18 +653,23 @@ pub fn run_setup(paths: &AppPaths) -> Result<()> {
         match tui::select(&spec)? {
             Some(0) => existing,
             Some(1) => {
-                if prompt("Type REPLACE to confirm replacing all accounts and settings: ")?
-                    != "REPLACE"
-                {
-                    ui::info("Existing configuration preserved. Setup cancelled.");
+                let confirmed = tui::confirm(
+                    "REPLACE CONFIGURATION",
+                    "This will overwrite all saved accounts and settings",
+                    format!(
+                        "{} existing account(s) will be replaced with a fresh configuration.",
+                        existing.targets.len()
+                    ),
+                    "Confirm Replace",
+                    "Cancel",
+                    true,
+                )?;
+                if !confirmed {
                     return Ok(());
                 }
                 AppConfig::default()
             }
-            _ => {
-                ui::info("Setup cancelled. Existing configuration preserved.");
-                return Ok(());
-            }
+            _ => return Ok(()),
         }
     } else {
         AppConfig::default()
@@ -528,80 +677,63 @@ pub fn run_setup(paths: &AppPaths) -> Result<()> {
 
     let detected_packages = platform::installed_roblox_packages();
     loop {
-        let target = prompt_target(config.targets.len() + 1, &detected_packages, &config.games)?;
+        let Some(target) =
+            prompt_target(config.targets.len() + 1, &detected_packages, &config.games)?
+        else {
+            if config.targets.is_empty() {
+                return Ok(());
+            }
+            break;
+        };
         if !target.game.is_empty() && !target.place_id.is_empty() {
             config
                 .games
                 .insert(target.game.clone(), target.place_id.clone());
         }
         config.targets.push(target);
-        if !prompt_yes_no("Add another account? [y/N]: ")? {
+        let add_another = tui::confirm(
+            "ACCOUNT ADDED",
+            format!("{} account(s) configured so far", config.targets.len()),
+            "Would you like to add another Roblox account now?",
+            "Add another account",
+            "Continue to finish setup",
+            false,
+        )?;
+        if !add_another {
             break;
         }
     }
 
-    println!();
-    ui::info("Recommended monitoring settings are ready to use.");
-    if prompt_yes_no("Customize advanced retry and monitoring settings? [y/N]: ")? {
-        config.global.strictness = prompt_default(
-            "Detection strictness (fast/aggressive/balanced/conservative)",
-            &config.global.strictness,
-        )?;
-        config.global.healthy_poll_seconds = prompt_f64(
-            "Normal polling interval in seconds",
-            config.global.healthy_poll_seconds,
-        )?;
-        config.global.suspect_poll_seconds = prompt_f64(
-            "Suspect polling interval in seconds",
-            config.global.suspect_poll_seconds,
-        )?;
-        config.global.loading_timeout_seconds = prompt_u64(
-            "Launch verification timeout in seconds",
-            config.global.loading_timeout_seconds,
-        )?;
-        config.global.recovery_cooldown_seconds = prompt_u64(
-            "Initial recovery cooldown in seconds",
-            config.global.recovery_cooldown_seconds,
-        )?;
-        config.global.max_backoff_seconds = prompt_u64(
-            "Maximum retry backoff in seconds",
-            config.global.max_backoff_seconds,
-        )?;
-        config.global.max_consecutive_failures = u32::try_from(prompt_u64(
-            "Maximum consecutive failures before pausing",
-            u64::from(config.global.max_consecutive_failures),
-        )?)
-        .context("Maximum consecutive failures is too large")?;
-        config.global.backoff_multiplier = prompt_f64(
-            "Exponential backoff multiplier",
-            config.global.backoff_multiplier,
-        )?;
-    }
-
     if config.global.webhook_url.is_empty()
-        && prompt_yes_no("Configure optional Discord notifications? [y/N]: ")?
+        && tui::confirm(
+            "DISCORD NOTIFICATIONS",
+            "Optional webhook alerts for crashes, disconnects, kicks, and bans",
+            "You can also configure or change this anytime in Settings.",
+            "Configure Discord webhook",
+            "Skip for now",
+            false,
+        )?
     {
-        config.global.webhook_url =
-            rpassword::prompt_password("Discord webhook URL (input hidden): ")?;
+        let wh_spec = InputSpec::new("DISCORD WEBHOOK", env!("CARGO_PKG_VERSION"))
+            .subtitle("Optional notification webhook")
+            .label("Discord webhook URL (masked)")
+            .placeholder("https://discord.com/api/webhooks/...")
+            .masked(true);
+        if let Some(url) = tui::prompt_input(&wh_spec)? {
+            if valid_discord_webhook(&url) {
+                config.global.webhook_url = url;
+            }
+        }
     }
 
     config.validate()?;
     config.save(&paths.config_file)?;
-    ui::success(&format!(
-        "Setup complete. Saved {} game profile(s).",
-        config.targets.len()
-    ));
-    #[cfg(not(windows))]
-    if platform::cross_process_visibility_restricted() && !platform::can_use_root_shell() {
-        println!();
-        ui::warning("Android restricts local /proc visibility for non-root Termux on this device.");
-        ui::info("To auto-monitor Roblox on a non-root phone without a PC:");
-        println!("  1. Install ADB in Termux: pkg install android-tools");
-        println!("  2. Enable Android Wireless Debugging (Developer options)");
-        println!("  3. Open 'rejoiner' -> Wireless Debugging Setup (or run 'rejoiner guide')");
+    if !tui::is_interactive() {
+        ui::success(&format!(
+            "Setup complete. Saved {} game profile(s).",
+            config.targets.len()
+        ));
     }
-    ui::info("Run 'rejoiner start' to choose which experience to join.");
-    ui::info("Use 'rejoiner target list' to review saved profile names.");
     Ok(())
 }
 
@@ -1358,14 +1490,25 @@ fn wireless_debugging_setup_menu(paths: &AppPaths) -> Result<()> {
         };
         match choice {
             0 => {
-                println!();
-                ui::info("Open Developer options -> Wireless debugging -> Pair device with pairing code.");
-                println!("  Tip: Use Split Screen so the pairing port and code stay active.");
-                let endpoint = prompt("Pairing IP:PORT (example 192.168.1.5:37123): ")?;
+                let ep_spec = InputSpec::new("PAIR WIRELESS DEBUGGING", env!("CARGO_PKG_VERSION"))
+                    .subtitle("Developer options -> Wireless debugging -> Pair with pairing code")
+                    .label("Pairing IP:PORT")
+                    .placeholder("e.g. 192.168.1.5:37123")
+                    .hint("Use Split Screen so the pairing port and 6-digit code stay active.");
+                let Some(endpoint) = tui::prompt_input(&ep_spec)? else {
+                    continue;
+                };
                 if endpoint.is_empty() {
                     continue;
                 }
-                let code = rpassword::prompt_password("6-digit pairing code (input hidden): ")?;
+                let code_spec = InputSpec::new("6-DIGIT PAIRING CODE", env!("CARGO_PKG_VERSION"))
+                    .subtitle(format!("Pairing with {endpoint}"))
+                    .label("6-digit pairing code (masked)")
+                    .placeholder("123456")
+                    .masked(true);
+                let Some(code) = tui::prompt_input(&code_spec)? else {
+                    continue;
+                };
                 match crate::adb::AdbBackend::pair(&endpoint, &code) {
                     Ok(()) => {
                         banner = Some((
@@ -1380,19 +1523,29 @@ fn wireless_debugging_setup_menu(paths: &AppPaths) -> Result<()> {
                 }
             }
             1 => {
-                println!();
-                ui::info("Read the main 'IP address & Port' on the Wireless debugging screen.");
-                let endpoint = prompt("Wireless Debugging IP:PORT (example 127.0.0.1:41234): ")?;
+                let ep_spec =
+                    InputSpec::new("CONNECT WIRELESS DEBUGGING", env!("CARGO_PKG_VERSION"))
+                        .subtitle(
+                            "Read the main IP address & Port on the Wireless debugging screen",
+                        )
+                        .label("Wireless Debugging IP:PORT")
+                        .placeholder("e.g. 127.0.0.1:41234");
+                let Some(endpoint) = tui::prompt_input(&ep_spec)? else {
+                    continue;
+                };
                 if endpoint.is_empty() {
                     continue;
                 }
                 match crate::adb::AdbBackend::connect(&endpoint) {
                     Ok(()) => {
-                        if prompt_yes_no(
-                            "Assign this Wireless Debugging endpoint to an account now? [y/N]: ",
-                        )
-                        .unwrap_or(false)
-                        {
+                        if tui::confirm(
+                            "ADB CONNECTED",
+                            format!("Connected to {endpoint}"),
+                            "Assign this Wireless Debugging endpoint to an account now?",
+                            "Assign to an account",
+                            "Not now",
+                            false,
+                        )? {
                             if let Some(msg) =
                                 assign_adb_serial_to_account(paths, None, Some(&endpoint))?
                             {
@@ -1413,27 +1566,43 @@ fn wireless_debugging_setup_menu(paths: &AppPaths) -> Result<()> {
                 }
             }
             3 => {
-                println!();
-                ui::header("Connected ADB Devices", env!("CARGO_PKG_VERSION"));
+                let mut viewer =
+                    ViewerSpec::new("CONNECTED ADB DEVICES", env!("CARGO_PKG_VERSION"))
+                        .subtitle("Current ADB endpoints and states")
+                        .footer("↑↓ Scroll · Enter / Esc Back");
                 match crate::adb::AdbBackend::list_devices() {
                     Ok(devices) if devices.is_empty() => {
-                        ui::info("No ADB devices connected yet. Choose Step 1 or Step 2 first.");
+                        viewer = viewer.banner(Some((
+                            Tone::Amber,
+                            "No ADB devices connected yet. Choose Step 1 or Step 2 first.".into(),
+                        )));
                     }
                     Ok(devices) => {
+                        viewer = viewer.chip(format!("{} FOUND", devices.len()), Tone::Cyan);
                         for device in devices {
-                            println!(
-                                "  {:<28} {:<14} {}",
-                                device.serial, device.state, device.details
-                            );
+                            let tone = if device.state == "device" {
+                                Tone::Green
+                            } else {
+                                Tone::Amber
+                            };
+                            viewer = viewer.line(ViewerLine::entry(
+                                tone,
+                                "•",
+                                format!(
+                                    "{} · {} · {}",
+                                    device.serial, device.state, device.details
+                                ),
+                            ));
                         }
                     }
-                    Err(error) => ui::warning(&format!("{error:#}")),
+                    Err(error) => {
+                        viewer = viewer.banner(Some((Tone::Amber, format!("{error:#}"))));
+                    }
                 }
-                tui::pause_for_enter("Press Enter to return...");
+                let _ = tui::show_viewer(&viewer);
             }
             4 => {
                 print_setup_guides();
-                tui::pause_for_enter("Press Enter to return...");
             }
             _ => return Ok(()),
         }
@@ -1554,8 +1723,13 @@ fn assign_adb_serial_to_account(
         if choice < devices.len() {
             Some(devices[choice].serial.clone())
         } else if choice == devices.len() {
-            println!();
-            let manual = prompt("ADB serial or IP:PORT: ")?;
+            let manual_spec = InputSpec::new("MANUAL ADB DEVICE", env!("CARGO_PKG_VERSION"))
+                .subtitle(format!("Target account: {account_name}"))
+                .label("ADB serial or IP:PORT")
+                .placeholder("e.g. 127.0.0.1:16384 or 192.168.1.5:41234");
+            let Some(manual) = tui::prompt_input(&manual_spec)? else {
+                return Ok(None);
+            };
             if manual.is_empty() {
                 return Ok(Some((Tone::Cyan, "Assignment unchanged.".into())));
             }
@@ -1788,16 +1962,20 @@ fn delete_account(paths: &AppPaths, idx: usize) -> Result<(bool, (Tone, String))
         return Ok((false, (Tone::Amber, "Account no longer exists.".into())));
     };
     let name = target.name.clone();
-    println!();
-    if prompt(&format!("Type DELETE to remove '{name}': "))? != "DELETE" {
+    let confirmed = tui::confirm(
+        "DELETE ACCOUNT",
+        format!("Remove saved account '{name}'?"),
+        account_detail_line(target),
+        format!("Delete '{name}'"),
+        "Cancel",
+        true,
+    )?;
+    if !confirmed {
         return Ok((false, (Tone::Cyan, "Deletion cancelled.".into())));
     }
     updated.targets.remove(idx);
     if updated.targets.is_empty() {
         let _ = fs::remove_file(&paths.config_file);
-        ui::success(&format!(
-            "Removed final account '{name}' and cleared configuration. Run Setup to add accounts again."
-        ));
         return Ok((
             true,
             (Tone::Green, format!("Removed final account '{name}'.")),
@@ -2033,8 +2211,7 @@ fn manage_accounts_menu(paths: &AppPaths) -> Result<()> {
         #[cfg(windows)]
         match action_offset {
             0 => {
-                run_add_target(paths)?;
-                banner = Some((Tone::Green, "New account added.".into()));
+                banner = add_target_interactive(paths)?;
             }
             1 => {
                 banner = assign_mumu_to_account(paths, None)?;
@@ -2070,8 +2247,7 @@ fn manage_accounts_menu(paths: &AppPaths) -> Result<()> {
         #[cfg(not(windows))]
         match action_offset {
             0 => {
-                run_add_target(paths)?;
-                banner = Some((Tone::Green, "New account added.".into()));
+                banner = add_target_interactive(paths)?;
             }
             1 => {
                 banner = assign_adb_serial_to_account(paths, None, None)?;
@@ -2171,23 +2347,29 @@ fn manage_games_menu(paths: &AppPaths) -> Result<()> {
                 }
             }
             1 => {
-                println!();
-                let (place_id, verified_name) =
-                    prompt_verified_place_id("Place ID or public game URL", "")?;
-                let default_name = verified_name.as_deref().unwrap_or("");
-                let name = if default_name.is_empty() {
-                    prompt("Game name: ")?
-                } else {
-                    prompt_default("Game name", default_name)?
+                let Some((place_id, verified_name)) =
+                    prompt_verified_place_id("Place ID or public game URL", "")?
+                else {
+                    continue;
                 };
-                if name.trim().is_empty() {
+                let default_name = verified_name.as_deref().unwrap_or("");
+                let name_spec = InputSpec::new("ADD GAME TO CATALOGUE", env!("CARGO_PKG_VERSION"))
+                    .subtitle(format!("Place ID {place_id}"))
+                    .label("Game name")
+                    .initial(default_name)
+                    .placeholder("e.g. Blox Fruits");
+                let Some(raw_name) = tui::prompt_input(&name_spec)? else {
+                    continue;
+                };
+                let trimmed = raw_name.trim();
+                if trimmed.is_empty() {
                     banner = Some((Tone::Amber, "Game name cannot be empty.".into()));
                     continue;
                 }
-                let trimmed = name.trim().to_owned();
-                config.games.insert(trimmed.clone(), place_id);
+                let saved_name = trimmed.to_owned();
+                config.games.insert(saved_name.clone(), place_id);
                 config.save(&paths.config_file)?;
-                banner = Some((Tone::Green, format!("Saved '{trimmed}' to catalogue.")));
+                banner = Some((Tone::Green, format!("Saved '{saved_name}' to catalogue.")));
             }
             2 => {
                 let mut del_spec = MenuSpec::new("DELETE GAME", env!("CARGO_PKG_VERSION"))
@@ -2208,12 +2390,18 @@ fn manage_games_menu(paths: &AppPaths) -> Result<()> {
                 let Some(pick) = tui::select(&del_spec)? else {
                     continue;
                 };
-                if let Some((name, _)) = entries.get(pick) {
-                    println!();
-                    if prompt(&format!(
-                        "Type DELETE to remove '{name}' from the catalogue: "
-                    ))? != "DELETE"
-                    {
+                if let Some((name, place_id)) = entries.get(pick) {
+                    let confirmed = tui::confirm(
+                        "DELETE SAVED GAME",
+                        format!("Remove '{name}' from your saved catalogue?"),
+                        format!(
+                            "Place ID {place_id} · Existing account destinations are not affected."
+                        ),
+                        format!("Delete '{name}'"),
+                        "Cancel",
+                        true,
+                    )?;
+                    if !confirmed {
                         banner = Some((Tone::Cyan, "Deletion cancelled.".into()));
                         continue;
                     }
@@ -2353,31 +2541,60 @@ fn manage_settings_menu(paths: &AppPaths) -> Result<bool> {
                 banner = Some((Tone::Green, format!("Applied '{preset}' speed preset.")));
             }
             1 => {
-                println!();
-                let healthy = prompt_f64(
+                let Some(healthy) = prompt_f64_hud(
+                    "CUSTOM SPEED & TIMING",
+                    "Step 1 of 6 · Process poll interval",
                     "Normal process-check interval in seconds (0.2-3600)",
                     config.global.healthy_poll_seconds,
-                )?;
-                let suspect = prompt_f64(
+                )?
+                else {
+                    continue;
+                };
+                let Some(suspect) = prompt_f64_hud(
+                    "CUSTOM SPEED & TIMING",
+                    "Step 2 of 6 · Suspect re-check interval",
                     "Suspect re-check interval in seconds (0.2-3600)",
                     config.global.suspect_poll_seconds,
-                )?;
-                let ocr_interval = prompt_u64(
+                )?
+                else {
+                    continue;
+                };
+                let Some(ocr_interval) = prompt_u64_hud(
+                    "CUSTOM SPEED & TIMING",
+                    "Step 3 of 6 · Visual OCR scan cadence",
                     "Error-screen OCR scan interval in seconds (3-300)",
                     config.global.ocr_probe_interval_seconds,
-                )?;
-                let confirmations = prompt_u64(
+                )?
+                else {
+                    continue;
+                };
+                let Some(confirmations) = prompt_u64_hud(
+                    "CUSTOM SPEED & TIMING",
+                    "Step 4 of 6 · Disconnect confirmation threshold",
                     "Disconnect OCR confirmations before rejoin (1-5)",
                     u64::from(config.global.disconnect_confirmations),
-                )?;
-                let cooldown = prompt_u64(
+                )?
+                else {
+                    continue;
+                };
+                let Some(cooldown) = prompt_u64_hud(
+                    "CUSTOM SPEED & TIMING",
+                    "Step 5 of 6 · Cooldown between relaunches",
                     "Recovery cooldown in seconds (1-86400)",
                     config.global.recovery_cooldown_seconds,
-                )?;
-                let loading = prompt_u64(
+                )?
+                else {
+                    continue;
+                };
+                let Some(loading) = prompt_u64_hud(
+                    "CUSTOM SPEED & TIMING",
+                    "Step 6 of 6 · Launch verification timeout",
                     "Launch verification timeout in seconds (5-3600)",
                     config.global.loading_timeout_seconds,
-                )?;
+                )?
+                else {
+                    continue;
+                };
                 let mut candidate = config.clone();
                 candidate.global.healthy_poll_seconds = healthy;
                 candidate.global.suspect_poll_seconds = suspect;
@@ -2438,8 +2655,16 @@ fn manage_settings_menu(paths: &AppPaths) -> Result<bool> {
                 ));
             }
             3 => {
-                println!();
-                let value = rpassword::prompt_password("Discord webhook URL (input hidden): ")?;
+                let wh_spec =
+                    InputSpec::new("CONFIGURE DISCORD WEBHOOK", env!("CARGO_PKG_VERSION"))
+                        .subtitle("Async alerts for crashes, disconnects, kicks, and bans")
+                        .label("Discord webhook URL (masked)")
+                        .placeholder("discord.com/api/webhooks/...")
+                        .hint("Paste a valid Discord webhook URL (discord.com / canary / ptb).")
+                        .masked(true);
+                let Some(value) = tui::prompt_input(&wh_spec)? else {
+                    continue;
+                };
                 if !valid_discord_webhook(&value) {
                     banner = Some((
                         Tone::Amber,

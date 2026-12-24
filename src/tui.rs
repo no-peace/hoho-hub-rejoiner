@@ -1710,6 +1710,399 @@ fn render_viewer_frame(
     lines.join("\r\n")
 }
 
+#[derive(Clone, Debug)]
+pub struct InputSpec {
+    pub title: String,
+    pub subtitle: Option<String>,
+    pub version: String,
+    pub prompt_label: String,
+    pub initial_value: String,
+    pub placeholder: Option<String>,
+    pub hint: Option<String>,
+    pub banner: Option<(Tone, String)>,
+    pub masked: bool,
+    pub footer_hint: String,
+}
+
+impl InputSpec {
+    pub fn new(title: impl Into<String>, version: impl Into<String>) -> Self {
+        Self {
+            title: title.into(),
+            subtitle: None,
+            version: version.into(),
+            prompt_label: "Value".into(),
+            initial_value: String::new(),
+            placeholder: None,
+            hint: None,
+            banner: None,
+            masked: false,
+            footer_hint: "Type to edit · Enter Confirm · Ctrl+U Clear · Esc Cancel".into(),
+        }
+    }
+
+    pub fn subtitle(mut self, subtitle: impl Into<String>) -> Self {
+        let value = subtitle.into();
+        if !value.is_empty() {
+            self.subtitle = Some(value);
+        }
+        self
+    }
+
+    pub fn label(mut self, label: impl Into<String>) -> Self {
+        self.prompt_label = label.into();
+        self
+    }
+
+    pub fn initial(mut self, value: impl Into<String>) -> Self {
+        self.initial_value = value.into();
+        self
+    }
+
+    pub fn placeholder(mut self, text: impl Into<String>) -> Self {
+        let value = text.into();
+        if !value.is_empty() {
+            self.placeholder = Some(value);
+        }
+        self
+    }
+
+    pub fn hint(mut self, text: impl Into<String>) -> Self {
+        let value = text.into();
+        if !value.is_empty() {
+            self.hint = Some(value);
+        }
+        self
+    }
+
+    pub fn banner(mut self, banner: Option<(Tone, String)>) -> Self {
+        self.banner = banner;
+        self
+    }
+
+    pub fn masked(mut self, masked: bool) -> Self {
+        self.masked = masked;
+        self
+    }
+}
+
+pub fn confirm(
+    title: impl Into<String>,
+    subtitle: impl Into<String>,
+    summary: impl Into<String>,
+    confirm_label: impl Into<String>,
+    cancel_label: impl Into<String>,
+    danger: bool,
+) -> Result<bool> {
+    let badge_text = if danger { "CONFIRM" } else { "YES" };
+    let badge_tone = if danger { Tone::Red } else { Tone::Green };
+    let mut spec = MenuSpec::new(title, env!("CARGO_PKG_VERSION"))
+        .subtitle(subtitle)
+        .item(
+            MenuItem::new(confirm_label)
+                .hotkey('y')
+                .badge(badge_text, badge_tone)
+                .detail("Press Enter or Y to confirm this action"),
+        )
+        .item(
+            MenuItem::new(cancel_label)
+                .hotkey('n')
+                .badge("CANCEL", Tone::Muted)
+                .detail("Press Enter, N, or Esc to go back without changes"),
+        )
+        .initial_selection(usize::from(danger))
+        .footer("↑↓ Select · Y Confirm · N / Esc Cancel");
+
+    let summary_text = summary.into();
+    if !summary_text.is_empty() {
+        spec = spec.summary(summary_text);
+    }
+
+    Ok(matches!(select(&spec)?, Some(0)))
+}
+
+pub fn prompt_input(spec: &InputSpec) -> Result<Option<String>> {
+    if !is_interactive() {
+        let mut stdout = io::stdout();
+        if spec.masked {
+            let value = rpassword::prompt_password(format!("{}: ", spec.prompt_label))?;
+            return Ok(Some(value.trim().to_owned()));
+        }
+        if spec.initial_value.is_empty() {
+            print!("{}: ", spec.prompt_label);
+        } else {
+            print!("{} [{}]: ", spec.prompt_label, spec.initial_value);
+        }
+        stdout.flush()?;
+        let mut line = String::new();
+        if io::stdin().read_line(&mut line)? == 0 {
+            return Ok(None);
+        }
+        let trimmed = line.trim();
+        return Ok(Some(if trimmed.is_empty() {
+            spec.initial_value.clone()
+        } else {
+            trimmed.to_owned()
+        }));
+    }
+
+    let mut guard = match TerminalGuard::enter() {
+        Ok(guard) => guard,
+        Err(_) => return Ok(None),
+    };
+
+    let mut chars: Vec<char> = spec.initial_value.chars().collect();
+    let mut cursor = chars.len();
+    let (mut cols, mut rows) = terminal::size().unwrap_or((80, 24));
+
+    loop {
+        if let Ok((live_cols, live_rows)) = terminal::size() {
+            if live_cols > 0 && live_rows > 0 {
+                cols = live_cols;
+                rows = live_rows;
+            }
+        }
+
+        let frame = render_input_frame(spec, &chars, cursor, cols, rows, ui::color_level());
+        guard.draw(&frame)?;
+
+        match event::read()? {
+            Event::Resize(new_cols, new_rows) => {
+                if new_cols > 0 && new_rows > 0 {
+                    cols = new_cols;
+                    rows = new_rows;
+                }
+                continue;
+            }
+            Event::Key(key) if matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat) => {
+                if key.modifiers.contains(KeyModifiers::CONTROL) {
+                    match key.code {
+                        KeyCode::Char('c') | KeyCode::Char('C') => return Ok(None),
+                        KeyCode::Char('u') | KeyCode::Char('U') => {
+                            chars.clear();
+                            cursor = 0;
+                        }
+                        _ => {}
+                    }
+                    continue;
+                }
+
+                match key.code {
+                    KeyCode::Enter => {
+                        let out: String = chars.into_iter().collect();
+                        return Ok(Some(out.trim().to_owned()));
+                    }
+                    KeyCode::Esc => return Ok(None),
+                    KeyCode::Backspace => {
+                        if cursor > 0 {
+                            cursor -= 1;
+                            chars.remove(cursor);
+                        }
+                    }
+                    KeyCode::Delete => {
+                        if cursor < chars.len() {
+                            chars.remove(cursor);
+                        }
+                    }
+                    KeyCode::Left => {
+                        cursor = cursor.saturating_sub(1);
+                    }
+                    KeyCode::Right => {
+                        if cursor < chars.len() {
+                            cursor += 1;
+                        }
+                    }
+                    KeyCode::Home => {
+                        cursor = 0;
+                    }
+                    KeyCode::End => {
+                        cursor = chars.len();
+                    }
+                    KeyCode::Char(ch)
+                        if !key.modifiers.contains(KeyModifiers::ALT) && !ch.is_control() =>
+                    {
+                        chars.insert(cursor, ch);
+                        cursor += 1;
+                    }
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn render_input_frame(
+    spec: &InputSpec,
+    chars: &[char],
+    cursor: usize,
+    cols: u16,
+    rows: u16,
+    level: ColorLevel,
+) -> String {
+    let width = box_width(cols);
+    let inner = width.saturating_sub(2);
+    let target_rows = usize::from(rows);
+    let bc = border_code(level);
+    let rst = reset_code(level);
+    let content_w = inner.saturating_sub(4).max(1);
+    let blank_row = format!("{bc}│{rst}{}{bc}│{rst}", " ".repeat(inner));
+
+    let mut lines: Vec<String> = Vec::with_capacity(target_rows.max(16));
+
+    // Top border
+    lines.push(format!("{bc}╭{}╮{rst}", "─".repeat(inner)));
+
+    // Header
+    let ver_text = format!("v{}", spec.version);
+    let ver_len = ver_text.chars().count();
+    let max_title = inner.saturating_sub(ver_len + 6);
+    let title_plain = truncate_chars(&format!("◈ {}", spec.title), max_title);
+    let gap = inner.saturating_sub(title_plain.chars().count() + ver_len + 4);
+    lines.push(format!(
+        "{bc}│{rst}  {}{title_plain}{rst}{}{}{ver_text}{rst}  {bc}│{rst}",
+        fg_code(level, Tone::Cyan, true),
+        " ".repeat(gap),
+        fg_code(level, Tone::Violet, true),
+    ));
+
+    if let Some(sub) = &spec.subtitle {
+        let clipped = truncate_chars(sub, content_w);
+        let pad = inner.saturating_sub(clipped.chars().count() + 4);
+        lines.push(format!(
+            "{bc}│{rst}  {}{clipped}{rst}{}  {bc}│{rst}",
+            fg_code(level, Tone::Muted, false),
+            " ".repeat(pad)
+        ));
+    }
+
+    lines.push(format!("{bc}├{}┤{rst}", "─".repeat(inner)));
+
+    if let Some((tone, msg)) = &spec.banner {
+        let icon = match tone {
+            Tone::Green => "✓",
+            Tone::Amber => "!",
+            Tone::Red => "✕",
+            _ => "›",
+        };
+        let clipped = truncate_chars(&format!("{icon} {msg}"), content_w);
+        let pad = inner.saturating_sub(clipped.chars().count() + 4);
+        lines.push(format!(
+            "{bc}│{rst}  {}{clipped}{rst}{}  {bc}│{rst}",
+            fg_code(level, *tone, true),
+            " ".repeat(pad)
+        ));
+        lines.push(format!("{bc}├{}┤{rst}", "─".repeat(inner)));
+    }
+
+    lines.push(blank_row.clone());
+
+    // Prompt label
+    let label_clipped = truncate_chars(&spec.prompt_label, content_w);
+    let label_pad = inner.saturating_sub(label_clipped.chars().count() + 4);
+    lines.push(format!(
+        "{bc}│{rst}  {}{label_clipped}{rst}{}  {bc}│{rst}",
+        fg_code(level, Tone::Cyan, true),
+        " ".repeat(label_pad)
+    ));
+
+    // Framed input box inside the HUD
+    let field_inner_w = content_w.saturating_sub(4).max(4);
+    let box_bar = "─".repeat(field_inner_w + 2);
+    let box_pad = inner.saturating_sub(field_inner_w + 4 + 4);
+    lines.push(format!(
+        "{bc}│{rst}  {bc}┌{box_bar}┐{rst}{}  {bc}│{rst}",
+        " ".repeat(box_pad)
+    ));
+
+    // Compute visible text window around cursor (reserve 1 char for cursor glyph)
+    let display_chars: Vec<char> = if spec.masked {
+        vec!['•'; chars.len()]
+    } else {
+        chars.to_vec()
+    };
+    let cursor_clamped = cursor.min(display_chars.len());
+    let (field_rendered, field_used) = if display_chars.is_empty() {
+        let placeholder = spec.placeholder.as_deref().unwrap_or("");
+        let ph_max = field_inner_w.saturating_sub(1);
+        let ph_clipped = truncate_chars(placeholder, ph_max);
+        let used = 1 + ph_clipped.chars().count();
+        let rendered = format!(
+            "{}█{rst}{}{ph_clipped}{rst}",
+            fg_code(level, Tone::Cyan, true),
+            fg_code(level, Tone::Muted, false),
+        );
+        (rendered, used)
+    } else {
+        let max_visible = field_inner_w.saturating_sub(1).max(1);
+        let win_start = cursor_clamped.saturating_sub(max_visible);
+        let win_end = (win_start + max_visible).min(display_chars.len());
+        let before: String = display_chars[win_start..cursor_clamped].iter().collect();
+        let after: String = display_chars[cursor_clamped..win_end].iter().collect();
+        let used = before.chars().count() + 1 + after.chars().count();
+        let rendered = format!(
+            "{}{before}{rst}{}█{rst}{}{after}{rst}",
+            fg_code(level, Tone::Bright, true),
+            fg_code(level, Tone::Cyan, true),
+            fg_code(level, Tone::Bright, true),
+        );
+        (rendered, used)
+    };
+    let field_pad = field_inner_w.saturating_sub(field_used);
+    lines.push(format!(
+        "{bc}│{rst}  {bc}│{rst} {field_rendered}{} {bc}│{rst}{}  {bc}│{rst}",
+        " ".repeat(field_pad),
+        " ".repeat(box_pad)
+    ));
+    lines.push(format!(
+        "{bc}│{rst}  {bc}└{box_bar}┘{rst}{}  {bc}│{rst}",
+        " ".repeat(box_pad)
+    ));
+
+    let bottom_chrome_rows = 3usize;
+    let target_before_bottom = target_rows.saturating_sub(bottom_chrome_rows);
+
+    if let Some(hint) = &spec.hint {
+        let remaining = target_before_bottom.saturating_sub(lines.len());
+        if remaining >= 2 {
+            lines.push(blank_row.clone());
+            let max_hint_lines = remaining - 1;
+            for chunk in wrap_text(hint, content_w).into_iter().take(max_hint_lines) {
+                let pad = inner.saturating_sub(chunk.chars().count() + 4);
+                lines.push(format!(
+                    "{bc}│{rst}  {}{chunk}{rst}{}  {bc}│{rst}",
+                    fg_code(level, Tone::Muted, false),
+                    " ".repeat(pad)
+                ));
+            }
+        } else if remaining == 1 {
+            let clipped = truncate_chars(hint, content_w);
+            let pad = inner.saturating_sub(clipped.chars().count() + 4);
+            lines.push(format!(
+                "{bc}│{rst}  {}{clipped}{rst}{}  {bc}│{rst}",
+                fg_code(level, Tone::Muted, false),
+                " ".repeat(pad)
+            ));
+        }
+    }
+
+    // Pad vertical space to full terminal height
+    while lines.len() < target_before_bottom {
+        lines.push(blank_row.clone());
+    }
+
+    // Footer
+    lines.push(format!("{bc}├{}┤{rst}", "─".repeat(inner)));
+    let footer_clipped = truncate_chars(&spec.footer_hint, content_w);
+    let footer_pad = inner.saturating_sub(footer_clipped.chars().count() + 4);
+    lines.push(format!(
+        "{bc}│{rst}  {}{footer_clipped}{rst}{}  {bc}│{rst}",
+        fg_code(level, Tone::Muted, false),
+        " ".repeat(footer_pad)
+    ));
+    lines.push(format!("{bc}╰{}╯{rst}", "─".repeat(inner)));
+    lines.join("\r\n")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1863,6 +2256,29 @@ mod tests {
             assert_eq!(lines.len(), usize::from(rows));
             for line in lines {
                 assert_eq!(line.chars().count(), usize::from(cols));
+            }
+        }
+
+        let input_spec = InputSpec::new("SEARCH ROBLOX GAMES", "0.1.5")
+            .subtitle("Live Roblox search")
+            .label("Game name")
+            .placeholder("e.g. Blox Fruits")
+            .hint("Press Enter to search or Esc to cancel")
+            .banner(Some((Tone::Amber, "No results for previous query".into())));
+        let long_chars: Vec<char> =
+            "Blox Fruits Private Experience With A Very Long Title To Test Horizontal Scrolling"
+                .chars()
+                .collect();
+        for (cols, rows) in [(36, 16), (80, 24), (150, 36)] {
+            for (chars, cursor) in [(&[][..], 0usize), (&long_chars[..], long_chars.len())] {
+                let frame =
+                    render_input_frame(&input_spec, chars, cursor, cols, rows, ColorLevel::None);
+                assert!(!frame.ends_with('\n') && !frame.ends_with('\r'));
+                let lines: Vec<&str> = frame.split("\r\n").collect();
+                assert_eq!(lines.len(), usize::from(rows));
+                for line in lines {
+                    assert_eq!(line.chars().count(), usize::from(cols));
+                }
             }
         }
     }

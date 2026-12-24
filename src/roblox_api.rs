@@ -95,28 +95,7 @@ struct OmniSearchItem {
     creator_name: String,
 }
 
-const FALLBACK_CATALOG: &[(&str, &str, &str)] = &[
-    ("Blox Fruits", "2753915549", "Gamer Robot Inc"),
-    (
-        "Grow a Garden",
-        "126884695634066",
-        "Splitting Point Studios",
-    ),
-    ("Brookhaven RP", "4924922222", "Wolfpaq"),
-    ("Adopt Me!", "920587237", "Uplift Games"),
-    ("Murder Mystery 2", "142823291", "Nikilis"),
-    ("Pet Simulator 99!", "8737899170", "BIG Games Pets"),
-    ("Pet Simulator X", "6284583030", "BIG Games Pets"),
-    ("Dress To Impress", "15101393044", "Dress To Impress Group"),
-    ("Jailbreak", "606849621", "Badimo"),
-    ("Tower of Hell", "1962086868", "YXCeptional Studios"),
-    ("DOORS", "6516141723", "LSPLASH"),
-    ("Blade Ball", "13772394625", "Wiggity."),
-    ("King Legacy", "4520749081", "Venture Lagoons"),
-    ("Grand Piece Online", "1730877806", "Grand Quest Games"),
-    ("Fisch", "16732694052", "Fisching"),
-    ("Anime Vanguards", "16146832113", "Kitawari"),
-];
+const FALLBACK_CATALOG: &[(&str, &str, &str)] = &[("Blox Fruits", "2753915549", "Gamer Robot Inc")];
 
 fn build_agent() -> ureq::Agent {
     ureq::AgentBuilder::new()

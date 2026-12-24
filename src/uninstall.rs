@@ -1,4 +1,9 @@
-use crate::{control, paths::AppPaths, ui};
+use crate::{
+    control,
+    paths::AppPaths,
+    tui::{self, MenuItem, MenuSpec},
+    ui::{self, Tone},
+};
 use anyhow::{bail, Context, Result};
 use std::{
     env, fs,
@@ -29,6 +34,63 @@ struct UninstallPlan {
 /// completed or `Ok(false)` when cancelled by the user.
 pub fn run(paths: &AppPaths, skip_confirm: bool) -> Result<bool> {
     let plan = build_plan(paths);
+
+    if !skip_confirm && tui::is_interactive() {
+        let mut spec = MenuSpec::new("UNINSTALL HOHO REJOINER", env!("CARGO_PKG_VERSION"))
+            .subtitle("Permanently remove binary, config, logs, and PATH / alias entries")
+            .chip("DANGER", Tone::Red)
+            .banner(Some((
+                Tone::Amber,
+                "Roblox, Termux, android-tools, and MuMuPlayer will NOT be touched.".into(),
+            )))
+            .initial_selection(1)
+            .footer("↑↓ Select · Y Confirm Uninstall · N / Esc Cancel");
+
+        for dir in &plan.directories {
+            if dir.exists() {
+                spec = spec.summary(format!("[dir ] {}", dir.display()));
+            }
+        }
+        for file in &plan.files {
+            if file.exists() {
+                spec = spec.summary(format!("[file] {}", file.display()));
+            }
+        }
+        if let Some(exe) = &plan.current_exe {
+            spec = spec.summary(format!("[bin ] {}", exe.display()));
+        }
+        #[cfg(windows)]
+        if let Some(dir) = &plan.windows_install_dir {
+            spec = spec.summary(format!("[path] Remove {} from user PATH", dir.display()));
+        }
+        #[cfg(not(windows))]
+        for rc in &plan.alias_files {
+            spec = spec.summary(format!("[rc  ] Remove alias block from {}", rc.display()));
+        }
+
+        spec = spec
+            .item(
+                MenuItem::new("Confirm Uninstall")
+                    .hotkey('y')
+                    .badge("REMOVE ALL", Tone::Red)
+                    .detail("Delete Hoho Rejoiner and all saved configuration and data"),
+            )
+            .item(
+                MenuItem::new("Cancel")
+                    .hotkey('n')
+                    .badge("KEEP", Tone::Muted)
+                    .detail("Return to Settings without making any changes"),
+            );
+
+        if !matches!(tui::select(&spec)?, Some(0)) {
+            return Ok(false);
+        }
+
+        stop_active_monitor(paths)?;
+        execute_plan(&plan)?;
+        ui::success("Hoho Rejoiner has been uninstalled.");
+        return Ok(true);
+    }
 
     println!();
     ui::header("Hoho Rejoiner · Uninstall", env!("CARGO_PKG_VERSION"));

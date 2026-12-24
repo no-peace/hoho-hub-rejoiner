@@ -44,18 +44,10 @@ pub struct TargetConfig {
     pub mumu_auto_start: bool,
 }
 fn default_game_catalogue() -> std::collections::BTreeMap<String, String> {
-    [
-        ("Blox Fruits", "2753915549"),
-        ("Pet Simulator X", "6284583030"),
-        ("Adopt Me", "920587237"),
-        ("Murder Mystery 2", "142823291"),
-        ("Jailbreak", "606849621"),
-        ("Brookhaven", "4924922222"),
-        ("Tower of Hell", "1962086868"),
-    ]
-    .into_iter()
-    .map(|(name, place_id)| (name.to_owned(), place_id.to_owned()))
-    .collect()
+    [("Blox Fruits", "2753915549")]
+        .into_iter()
+        .map(|(name, place_id)| (name.to_owned(), place_id.to_owned()))
+        .collect()
 }
 
 impl Default for AppConfig {
