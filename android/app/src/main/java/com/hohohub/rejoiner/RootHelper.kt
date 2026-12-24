@@ -140,7 +140,7 @@ object RootHelper {
 
                 val destQuoted = "'" + canonical.absolutePath.replace("'", "'\\''") + "'"
                 val captureCmd = if (displayId > 0) {
-                    "(screencap -d $displayId -p $destQuoted || screencap -p $destQuoted) && chmod 644 $destQuoted"
+                    "screencap -d $displayId -p $destQuoted && chmod 644 $destQuoted"
                 } else {
                     "screencap -p $destQuoted && chmod 644 $destQuoted"
                 }

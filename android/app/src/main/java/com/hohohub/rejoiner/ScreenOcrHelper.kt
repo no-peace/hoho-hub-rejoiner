@@ -93,11 +93,7 @@ object ScreenOcrHelper {
         ) {
             val winBitmap = captureWindowViaAccessibility(service, windowId)
             if (winBitmap != null) {
-                val res = try {
-                    recognizeBitmap(winBitmap)
-                } finally {
-                    try { winBitmap.recycle() } catch (_: Exception) { }
-                }
+                val res = recognizeBitmapAndRecycle(winBitmap)
                 if (res != null && res.fullText.isNotBlank()) {
                     return@withContext res
                 }
@@ -115,11 +111,6 @@ object ScreenOcrHelper {
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 capturedBitmap = captureViaAccessibility(service, displayId, cropRect)
-                    ?: if (displayId != Display.DEFAULT_DISPLAY) {
-                        captureViaAccessibility(service, Display.DEFAULT_DISPLAY, cropRect)
-                    } else {
-                        null
-                    }
             }
 
             if (capturedBitmap == null && allowRootFallback) {
@@ -127,7 +118,10 @@ object ScreenOcrHelper {
             }
 
             val bitmap = capturedBitmap ?: return@withContext null
-            recognizeBitmap(bitmap)
+            // Ownership transfers to recognizeBitmapAndRecycle, which recycles
+            // strictly in ML Kit's onComplete callback so timeouts cannot recycle in-use memory.
+            capturedBitmap = null
+            recognizeBitmapAndRecycle(bitmap)
         } catch (e: Exception) {
             Log.d(TAG, "Screen OCR scan skipped: ${e.message}")
             null
@@ -335,10 +329,11 @@ object ScreenOcrHelper {
         return resized
     }
 
-    private suspend fun recognizeBitmap(
+    private suspend fun recognizeBitmapAndRecycle(
         bitmap: Bitmap,
     ): OcrScanResult? = withTimeoutOrNull(OCR_TIMEOUT_MS) {
         suspendCancellableCoroutine { cont ->
+            var taskStarted = false
             try {
                 val image = InputImage.fromBitmap(bitmap, 0)
                 obtainRecognizer()
@@ -356,8 +351,21 @@ object ScreenOcrHelper {
                         Log.d(TAG, "ML Kit recognition failed: ${e.message}")
                         if (cont.isActive) cont.resume(null)
                     }
+                    .addOnCompleteListener {
+                        try {
+                            if (!bitmap.isRecycled) bitmap.recycle()
+                        } catch (_: Exception) {
+                        }
+                    }
+                taskStarted = true
             } catch (e: Exception) {
                 Log.d(TAG, "ML Kit invocation error", e)
+                if (!taskStarted) {
+                    try {
+                        if (!bitmap.isRecycled) bitmap.recycle()
+                    } catch (_: Exception) {
+                    }
+                }
                 if (cont.isActive) cont.resume(null)
             }
         }
