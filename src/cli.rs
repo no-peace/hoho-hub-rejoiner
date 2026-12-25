@@ -54,6 +54,19 @@ pub(super) enum ConfigCommands {
         #[arg(long)]
         loading_timeout: Option<u64>,
     },
+    /// Configure disconnect-screen OCR engine, scan region, or install Windows Tesseract fallback.
+    Ocr {
+        /// OCR engine: auto (default), windows, tesseract, or off (crash-only).
+        #[arg(long)]
+        engine: Option<String>,
+        /// OCR scan region: full (default) or center (modal-only, ignores corner chat/HUD).
+        #[arg(long)]
+        region: Option<String>,
+        /// On Windows, install local Tesseract OCR fallback via winget (UB-Mannheim.TesseractOCR).
+        #[cfg(windows)]
+        #[arg(long)]
+        install_fallback: bool,
+    },
 }
 #[cfg(windows)]
 #[derive(Debug, Subcommand)]
@@ -304,6 +317,18 @@ pub fn run() -> Result<()> {
                 confirmations,
                 cooldown,
                 loading_timeout,
+            ),
+            ConfigCommands::Ocr {
+                engine,
+                region,
+                #[cfg(windows)]
+                install_fallback,
+            } => commands::configure_ocr(
+                &paths,
+                engine.as_deref(),
+                region.as_deref(),
+                #[cfg(windows)]
+                install_fallback,
             ),
         },
         Commands::Status { json } => commands::show_status(&paths, json),

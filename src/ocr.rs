@@ -1,15 +1,26 @@
 //! Local OCR for transient Android screenshots.
 //!
-//! - Windows: native WinRT `Windows.Media.Ocr.OcrEngine` (no external tools).
-//! - Android/Termux & Unix: optional `tesseract` CLI with `OMP_THREAD_LIMIT=1`
-//!   and pure-Rust raw-RGBA -> downscaled inverted PGM preprocessing so
-//!   white-on-dark Roblox error modals read accurately with minimal RAM.
+//! - Windows: native WinRT `Windows.Media.Ocr.OcrEngine` (user profile or any
+//!   installed recognizer language) with optional local `tesseract.exe` fallback
+//!   for Windows N/KN, LTSC, or custom ISOs where `Windows.Media.Ocr.dll` is
+//!   absent.
+//! - Android/Termux & Unix: optional `tesseract` CLI with `OMP_THREAD_LIMIT=1`,
+//!   pure-Rust raw-RGBA -> downscaled inverted PGM preprocessing, optional
+//!   `HOHO_TESSERACT_LANGS` override (default `eng`), and a `--psm 6` retry when
+//!   `--psm 11` yields no digits.
 //!
 //! The caller must remove the screenshot after recognition. OCR text is returned
 //! in a zeroizing buffer and must never be logged or persisted.
 
 use anyhow::{bail, Context, Result};
-use std::{path::Path, time::Duration};
+use std::{
+    io::Read,
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    sync::atomic::{AtomicU8, Ordering},
+    thread,
+    time::{Duration, Instant},
+};
 use zeroize::Zeroizing;
 
 #[cfg(windows)]
@@ -19,38 +30,450 @@ const MAX_RAW_SCREENSHOT_BYTES: u64 = 48 * 1024 * 1024;
 const MAX_OCR_TEXT_BYTES: usize = 32 * 1024;
 const OCR_OPERATION_TIMEOUT: Duration = Duration::from_secs(20);
 
-/// Returns true when local OCR is available on this device.
-pub fn is_available() -> bool {
-    #[cfg(windows)]
-    {
-        windows_ocr_engine_available()
-    }
-    #[cfg(not(windows))]
-    {
-        find_tesseract().is_some()
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum OcrEngineMode {
+    Auto = 0,
+    Windows = 1,
+    Tesseract = 2,
+    Off = 3,
+}
+
+impl OcrEngineMode {
+    pub fn from_config(raw: &str) -> Self {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "windows" => Self::Windows,
+            "tesseract" => Self::Tesseract,
+            "off" | "disabled" | "none" => Self::Off,
+            _ => Self::Auto,
+        }
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum OcrRegionMode {
+    Full = 0,
+    Center = 1,
+}
+
+impl OcrRegionMode {
+    pub fn from_config(raw: &str) -> Self {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "center" | "modal" | "modal-only" => Self::Center,
+            _ => Self::Full,
+        }
+    }
+}
+
+static RUNTIME_OCR_ENGINE: AtomicU8 = AtomicU8::new(OcrEngineMode::Auto as u8);
+static RUNTIME_OCR_REGION: AtomicU8 = AtomicU8::new(OcrRegionMode::Full as u8);
+
+pub fn set_runtime_options(engine: OcrEngineMode, region: OcrRegionMode) {
+    RUNTIME_OCR_ENGINE.store(engine as u8, Ordering::Relaxed);
+    RUNTIME_OCR_REGION.store(region as u8, Ordering::Relaxed);
+}
+
+pub fn runtime_engine() -> OcrEngineMode {
+    match RUNTIME_OCR_ENGINE.load(Ordering::Relaxed) {
+        1 => OcrEngineMode::Windows,
+        2 => OcrEngineMode::Tesseract,
+        3 => OcrEngineMode::Off,
+        _ => OcrEngineMode::Auto,
+    }
+}
+
+pub fn runtime_region() -> OcrRegionMode {
+    match RUNTIME_OCR_REGION.load(Ordering::Relaxed) {
+        1 => OcrRegionMode::Center,
+        _ => OcrRegionMode::Full,
+    }
+}
+
+/// Compute the modal-only center crop rectangle `(x, y, w, h)` covering the
+/// middle 70% width × 60% height where Roblox draws disconnect/kick/ban modals,
+/// excluding corner chat boxes and side HUDs. Returns full bounds on tiny frames.
+pub fn center_crop_bounds(width: usize, height: usize) -> (usize, usize, usize, usize) {
+    if width < 320 || height < 240 {
+        return (0, 0, width, height);
+    }
+    let x = width * 15 / 100;
+    let y = height * 20 / 100;
+    let w = (width * 70 / 100).max(160).min(width.saturating_sub(x));
+    let h = (height * 60 / 100).max(120).min(height.saturating_sub(y));
+    (x, y, w, h)
+}
+
 #[cfg(windows)]
-fn windows_ocr_engine_available() -> bool {
-    use std::sync::OnceLock;
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WindowsOcrStatus {
+    Available { language: String },
+    TesseractFallback,
+    MissingLanguagePack,
+    RuntimeUnavailable { code: String, dll_present: bool },
+}
+
+#[cfg(windows)]
+fn classify_windows_ocr_probe(
+    available_languages: std::result::Result<Vec<String>, i32>,
+    active_language: Option<String>,
+    dll_present: bool,
+    tesseract_available: bool,
+) -> WindowsOcrStatus {
+    match available_languages {
+        Ok(_) => {
+            if let Some(language) = active_language {
+                WindowsOcrStatus::Available { language }
+            } else if tesseract_available {
+                WindowsOcrStatus::TesseractFallback
+            } else {
+                WindowsOcrStatus::MissingLanguagePack
+            }
+        }
+        Err(hresult) => {
+            if tesseract_available {
+                WindowsOcrStatus::TesseractFallback
+            } else {
+                WindowsOcrStatus::RuntimeUnavailable {
+                    code: format!("0x{:08X}", hresult as u32),
+                    dll_present,
+                }
+            }
+        }
+    }
+}
+
+/// Live probe of Windows OCR availability (uncached so Diagnostics Re-Run picks up
+/// newly installed language packs or Tesseract immediately).
+#[cfg(windows)]
+pub fn probe_windows_ocr_status() -> WindowsOcrStatus {
     use windows::Media::Ocr::OcrEngine;
 
-    static AVAILABLE: OnceLock<bool> = OnceLock::new();
-    *AVAILABLE.get_or_init(|| {
-        // Probe once: missing OCR language packs make TryCreate fail.
-        OcrEngine::TryCreateFromUserProfileLanguages().is_ok()
-    })
+    let dll_present = std::env::var_os("WINDIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\Windows"))
+        .join("System32")
+        .join("Windows.Media.Ocr.dll")
+        .is_file();
+    let tesseract_available = find_tesseract().is_some();
+
+    let available_languages = match OcrEngine::AvailableRecognizerLanguages() {
+        Ok(list) => {
+            let mut tags = Vec::new();
+            if let Ok(len) = list.Size() {
+                for idx in 0..len {
+                    if let Ok(lang) = list.GetAt(idx) {
+                        if let Ok(tag) = lang.LanguageTag() {
+                            tags.push(tag.to_string());
+                        }
+                    }
+                }
+            }
+            Ok(tags)
+        }
+        Err(err) => Err(err.code().0),
+    };
+
+    let active_language = if available_languages.is_ok() {
+        imp::create_engine().ok().map(|(_, lang)| lang)
+    } else {
+        None
+    };
+
+    classify_windows_ocr_probe(
+        available_languages,
+        active_language,
+        dll_present,
+        tesseract_available,
+    )
+}
+
+/// Returns true when local OCR is available under the currently configured engine.
+pub fn is_available() -> bool {
+    is_available_for(runtime_engine())
+}
+
+/// Returns true when local OCR is available for the requested engine mode.
+pub fn is_available_for(engine: OcrEngineMode) -> bool {
+    match engine {
+        OcrEngineMode::Off => false,
+        OcrEngineMode::Tesseract => {
+            #[cfg(windows)]
+            {
+                find_tesseract().is_some()
+            }
+            #[cfg(not(windows))]
+            {
+                find_tesseract().is_some() && has_english_traineddata()
+            }
+        }
+        OcrEngineMode::Windows => {
+            #[cfg(windows)]
+            {
+                matches!(
+                    probe_windows_ocr_status(),
+                    WindowsOcrStatus::Available { .. }
+                )
+            }
+            #[cfg(not(windows))]
+            {
+                false
+            }
+        }
+        OcrEngineMode::Auto => {
+            #[cfg(windows)]
+            {
+                matches!(
+                    probe_windows_ocr_status(),
+                    WindowsOcrStatus::Available { .. } | WindowsOcrStatus::TesseractFallback
+                )
+            }
+            #[cfg(not(windows))]
+            {
+                find_tesseract().is_some() && has_english_traineddata()
+            }
+        }
+    }
+}
+
+pub fn has_tesseract() -> bool {
+    find_tesseract().is_some()
+}
+
+fn sanitize_tesseract_langs(raw: Option<&str>) -> String {
+    match raw {
+        Some(value) => {
+            let trimmed = value.trim();
+            if !trimmed.is_empty()
+                && trimmed.len() <= 64
+                && !trimmed.starts_with('-')
+                && trimmed
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'_' | b'-'))
+            {
+                trimmed.to_string()
+            } else {
+                "eng".to_string()
+            }
+        }
+        None => "eng".to_string(),
+    }
+}
+
+fn tesseract_langs() -> String {
+    let raw = std::env::var("HOHO_TESSERACT_LANGS").ok();
+    sanitize_tesseract_langs(raw.as_deref())
+}
+
+fn find_tesseract() -> Option<PathBuf> {
+    if let Some(explicit) = std::env::var_os("HOHO_TESSERACT") {
+        let p = PathBuf::from(explicit);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    let exe_name = if cfg!(windows) {
+        "tesseract.exe"
+    } else {
+        "tesseract"
+    };
+    if let Some(path) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path) {
+            let candidate = dir.join(exe_name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    #[cfg(windows)]
+    {
+        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+            let local = PathBuf::from(local);
+            let bundled = local.join("HohoRejoiner").join("ocr").join("tesseract.exe");
+            if bundled.is_file() {
+                return Some(bundled);
+            }
+            let per_user = local
+                .join("Programs")
+                .join("Tesseract-OCR")
+                .join("tesseract.exe");
+            if per_user.is_file() {
+                return Some(per_user);
+            }
+        }
+        let default_install = PathBuf::from(r"C:\Program Files\Tesseract-OCR\tesseract.exe");
+        if default_install.is_file() {
+            return Some(default_install);
+        }
+    }
+    None
+}
+
+/// One-click local Tesseract OCR fallback installer for Windows N/KN, LTSC, or
+/// stripped gaming ISOs where `Windows.Media.Ocr.dll` is unavailable.
+#[cfg(windows)]
+pub fn install_windows_tesseract_fallback() -> Result<PathBuf> {
+    if let Some(existing) = find_tesseract() {
+        return Ok(existing);
+    }
+
+    let winget_check = crate::command::run("winget", &["--version"], Duration::from_secs(10));
+    let Ok(check_out) = winget_check else {
+        bail!(
+            "winget is not available on this Windows build. Install Tesseract manually from https://github.com/UB-Mannheim/tesseract/wiki or place tesseract.exe in %LOCALAPPDATA%\\HohoRejoiner\\ocr\\."
+        );
+    };
+    if !check_out.success() {
+        bail!(
+            "winget is not ready on this Windows build. Install Tesseract manually from https://github.com/UB-Mannheim/tesseract/wiki or place tesseract.exe in %LOCALAPPDATA%\\HohoRejoiner\\ocr\\."
+        );
+    }
+
+    let install = crate::command::run(
+        "winget",
+        &[
+            "install",
+            "--id",
+            "UB-Mannheim.TesseractOCR",
+            "-e",
+            "--silent",
+            "--accept-package-agreements",
+            "--accept-source-agreements",
+        ],
+        Duration::from_secs(180),
+    )
+    .context("Failed to launch winget for Tesseract OCR installation")?;
+
+    if let Some(path) = find_tesseract() {
+        return Ok(path);
+    }
+    if install.timed_out {
+        bail!("Tesseract OCR installation via winget timed out after 180s.");
+    }
+    bail!(
+        "winget finished (exit {:?}) but tesseract.exe was not found. Install UB-Mannheim.TesseractOCR manually or place tesseract.exe in %LOCALAPPDATA%\\HohoRejoiner\\ocr\\.",
+        install.status.code()
+    )
+}
+
+fn run_tesseract_pass(
+    tesseract: &Path,
+    path_str: &str,
+    langs: &str,
+    psm: &str,
+    deadline: Instant,
+) -> Result<Zeroizing<String>> {
+    let mut cmd = Command::new(tesseract);
+    cmd.args([path_str, "stdout", "--psm", psm, "-l", langs])
+        .env("OMP_THREAD_LIMIT", "1")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+
+    if std::env::var_os("TESSDATA_PREFIX").is_none() {
+        if let Some(prefix) = std::env::var_os("PREFIX") {
+            let tessdata = PathBuf::from(prefix).join("share/tessdata");
+            if tessdata.is_dir() {
+                cmd.env("TESSDATA_PREFIX", tessdata);
+            }
+        }
+    }
+
+    let mut child = cmd.spawn().context("Could not start tesseract OCR")?;
+    let mut stdout = child
+        .stdout
+        .take()
+        .context("Could not capture tesseract stdout")?;
+    let reader = thread::spawn(move || -> std::io::Result<(Vec<u8>, bool)> {
+        let mut buf = Vec::with_capacity(4096);
+        let mut chunk = [0u8; 4096];
+        let mut truncated = false;
+        loop {
+            match stdout.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(n) => {
+                    let rem = MAX_OCR_TEXT_BYTES.saturating_sub(buf.len());
+                    let keep = rem.min(n);
+                    buf.extend_from_slice(&chunk[..keep]);
+                    truncated |= keep < n;
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(e),
+            }
+        }
+        Ok((buf, truncated))
+    });
+
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = reader.join();
+            bail!("tesseract OCR timed out");
+        }
+        thread::sleep(Duration::from_millis(20));
+    };
+
+    let (bytes, truncated) = reader
+        .join()
+        .map_err(|_| anyhow::anyhow!("tesseract reader thread panicked"))??;
+    if !status.success() {
+        bail!(
+            "tesseract OCR exited with status {}",
+            status.code().unwrap_or(-1)
+        );
+    }
+    if truncated {
+        bail!("OCR output exceeds the safe text size limit");
+    }
+    let text = String::from_utf8_lossy(&bytes).into_owned();
+    Ok(Zeroizing::new(text))
+}
+
+fn recognize_image_with_tesseract(path: &Path) -> Result<Zeroizing<String>> {
+    let tesseract = find_tesseract()
+        .context("tesseract is not installed (run 'pkg install tesseract' in Termux)")?;
+    let path_str = path
+        .to_str()
+        .context("Screenshot path is not valid UTF-8")?;
+    let langs = tesseract_langs();
+    let deadline = Instant::now() + OCR_OPERATION_TIMEOUT;
+
+    let primary = run_tesseract_pass(&tesseract, path_str, &langs, "11", deadline)?;
+    // If sparse-text mode (--psm 11) found no digits and time remains, retry once
+    // with uniform-block mode (--psm 6), which often reads centered error footers cleanly.
+    let has_digits = primary.bytes().any(|b| b.is_ascii_digit());
+    if !has_digits && deadline.saturating_duration_since(Instant::now()) >= Duration::from_secs(2) {
+        if let Ok(fallback) = run_tesseract_pass(&tesseract, path_str, &langs, "6", deadline) {
+            if fallback.bytes().any(|b| b.is_ascii_digit())
+                || (primary.trim().is_empty() && !fallback.trim().is_empty())
+            {
+                return Ok(fallback);
+            }
+        }
+    }
+    Ok(primary)
 }
 
 #[cfg(windows)]
 mod imp {
     use super::*;
-    use std::{thread, time::Instant};
     use windows::{
         core::HSTRING,
         Foundation::AsyncStatus,
-        Graphics::Imaging::BitmapDecoder,
+        Graphics::Imaging::{
+            BitmapBounds, BitmapDecoder, BitmapPixelFormat, BitmapTransform, ColorManagementMode,
+            ExifOrientationMode,
+        },
         Media::Ocr::OcrEngine,
         Storage::{FileAccessMode, StorageFile},
     };
@@ -86,17 +509,109 @@ mod imp {
         }};
     }
 
+    /// Create a Windows OCR engine from user profile languages first, or fall back to
+    /// any installed recognizer language (preferring English if installed) so non-English
+    /// Windows hosts with an installed OCR pack still work seamlessly.
+    pub(super) fn create_engine() -> Result<(OcrEngine, String)> {
+        if let Ok(engine) = OcrEngine::TryCreateFromUserProfileLanguages() {
+            let tag = engine
+                .RecognizerLanguage()
+                .ok()
+                .and_then(|lang| lang.LanguageTag().ok())
+                .map(|tag| tag.to_string())
+                .unwrap_or_else(|| "user-profile".to_string());
+            return Ok((engine, tag));
+        }
+
+        let languages = OcrEngine::AvailableRecognizerLanguages()
+            .context("Windows OCR runtime is unavailable")?;
+        let count = languages.Size().unwrap_or(0);
+        let mut fallback_lang = None;
+        for idx in 0..count {
+            let Ok(lang) = languages.GetAt(idx) else {
+                continue;
+            };
+            let tag = lang
+                .LanguageTag()
+                .map(|t| t.to_string())
+                .unwrap_or_default();
+            if tag.eq_ignore_ascii_case("en-US") || tag.to_ascii_lowercase().starts_with("en-") {
+                if let Ok(engine) = OcrEngine::TryCreateFromLanguage(&lang) {
+                    return Ok((engine, tag));
+                }
+            }
+            if fallback_lang.is_none() {
+                fallback_lang = Some((lang, tag));
+            }
+        }
+        if let Some((lang, tag)) = fallback_lang {
+            if let Ok(engine) = OcrEngine::TryCreateFromLanguage(&lang) {
+                return Ok((engine, tag));
+            }
+        }
+        bail!("Windows OCR is unavailable; install a supported OCR language pack")
+    }
+
     pub fn recognize_png(path: &Path) -> Result<Zeroizing<String>> {
-        let path = path
+        let engine_mode = runtime_engine();
+        if engine_mode == OcrEngineMode::Off {
+            bail!("OCR is disabled in configuration");
+        }
+        if engine_mode == OcrEngineMode::Tesseract {
+            return recognize_image_with_tesseract(path);
+        }
+
+        let engine = match create_engine() {
+            Ok((engine, _)) => engine,
+            Err(err) => {
+                if engine_mode == OcrEngineMode::Auto && find_tesseract().is_some() {
+                    return recognize_image_with_tesseract(path);
+                }
+                return Err(err);
+            }
+        };
+        let path_str = path
             .to_str()
             .context("Screenshot path cannot be represented as a Windows string")?;
-        let path = HSTRING::from(path);
-        let file = wait_for_operation!(StorageFile::GetFileFromPathAsync(&path)?, "file open");
+        let path_hstring = HSTRING::from(path_str);
+        let file = wait_for_operation!(
+            StorageFile::GetFileFromPathAsync(&path_hstring)?,
+            "file open"
+        );
         let stream = wait_for_operation!(file.OpenAsync(FileAccessMode::Read)?, "stream open");
         let decoder = wait_for_operation!(BitmapDecoder::CreateAsync(&stream)?, "image decode");
-        let bitmap = wait_for_operation!(decoder.GetSoftwareBitmapAsync()?, "bitmap conversion");
-        let engine = OcrEngine::TryCreateFromUserProfileLanguages()
-            .context("Windows OCR is unavailable; install a supported OCR language pack")?;
+        let bitmap = if runtime_region() == OcrRegionMode::Center {
+            let width = decoder.PixelWidth().unwrap_or(0) as usize;
+            let height = decoder.PixelHeight().unwrap_or(0) as usize;
+            let (cx, cy, cw, ch) = center_crop_bounds(width, height);
+            if cw < width || ch < height {
+                let transform = BitmapTransform::new()?;
+                transform.SetBounds(BitmapBounds {
+                    X: cx as u32,
+                    Y: cy as u32,
+                    Width: cw as u32,
+                    Height: ch as u32,
+                })?;
+                let pixel_format = decoder
+                    .BitmapPixelFormat()
+                    .unwrap_or(BitmapPixelFormat::Bgra8);
+                let alpha_mode = decoder.BitmapAlphaMode()?;
+                wait_for_operation!(
+                    decoder.GetSoftwareBitmapTransformedAsync(
+                        pixel_format,
+                        alpha_mode,
+                        &transform,
+                        ExifOrientationMode::RespectExifOrientation,
+                        ColorManagementMode::ColorManageToSRgb,
+                    )?,
+                    "center-crop bitmap conversion"
+                )
+            } else {
+                wait_for_operation!(decoder.GetSoftwareBitmapAsync()?, "bitmap conversion")
+            }
+        } else {
+            wait_for_operation!(decoder.GetSoftwareBitmapAsync()?, "bitmap conversion")
+        };
         let result = wait_for_operation!(engine.RecognizeAsync(&bitmap)?, "text recognition");
         let text = result.Text()?.to_string();
         if text.len() > MAX_OCR_TEXT_BYTES {
@@ -109,14 +624,14 @@ mod imp {
 #[cfg(not(windows))]
 pub fn has_english_traineddata() -> bool {
     if let Some(dir) = std::env::var_os("TESSDATA_PREFIX") {
-        let base = std::path::PathBuf::from(dir);
+        let base = PathBuf::from(dir);
         if base.join("eng.traineddata").is_file() || base.join("tessdata/eng.traineddata").is_file()
         {
             return true;
         }
     }
     if let Some(prefix) = std::env::var_os("PREFIX") {
-        if std::path::PathBuf::from(prefix)
+        if PathBuf::from(prefix)
             .join("share/tessdata/eng.traineddata")
             .is_file()
         {
@@ -147,33 +662,11 @@ pub fn has_english_traineddata() -> bool {
 }
 
 #[cfg(not(windows))]
-fn find_tesseract() -> Option<std::path::PathBuf> {
-    if let Some(explicit) = std::env::var_os("HOHO_TESSERACT") {
-        let p = std::path::PathBuf::from(explicit);
-        if p.is_file() {
-            return Some(p);
-        }
-    }
-    if let Some(path) = std::env::var_os("PATH") {
-        for dir in std::env::split_paths(&path) {
-            let candidate = dir.join("tesseract");
-            if candidate.is_file() {
-                return Some(candidate);
-            }
-        }
-    }
-    None
-}
-
-#[cfg(not(windows))]
 mod imp {
     use super::*;
     use std::{
         fs::File,
-        io::{BufReader, BufWriter, Read, Write},
-        process::{Command, Stdio},
-        thread,
-        time::Instant,
+        io::{BufReader, BufWriter, Write},
     };
 
     const MAX_OCR_DIMENSION: usize = 1600;
@@ -226,14 +719,22 @@ mod imp {
             reader.read_exact(&mut cs)?;
         }
 
-        let longest = width.max(height);
+        let (crop_x, crop_y, crop_w, crop_h) = if runtime_region() == OcrRegionMode::Center {
+            center_crop_bounds(width, height)
+        } else {
+            (0, 0, width, height)
+        };
+        let crop_x_end = crop_x + crop_w;
+        let crop_y_end = crop_y + crop_h;
+
+        let longest = crop_w.max(crop_h);
         let step = if longest > MAX_OCR_DIMENSION {
             longest.div_ceil(MAX_OCR_DIMENSION)
         } else {
             1
         };
-        let out_w = width.div_ceil(step);
-        let out_h = height.div_ceil(step);
+        let out_w = crop_w.div_ceil(step);
+        let out_h = crop_h.div_ceil(step);
 
         let mut writer = BufWriter::with_capacity(64 * 1024, File::create(pgm_path)?);
         writeln!(writer, "P5\n{out_w} {out_h}\n255")?;
@@ -243,10 +744,14 @@ mod imp {
         let mut out_row = Vec::with_capacity(out_w);
 
         if step == 1 {
-            for _ in 0..height {
+            for y in 0..height {
                 reader.read_exact(&mut row_buf)?;
+                if y < crop_y || y >= crop_y_end {
+                    continue;
+                }
                 out_row.clear();
-                for px in row_buf.chunks_exact(bytes_per_pixel) {
+                let slice = &row_buf[crop_x * bytes_per_pixel..crop_x_end * bytes_per_pixel];
+                for px in slice.chunks_exact(bytes_per_pixel) {
                     let lum = pixel_luminance(px, format);
                     out_row.push(contrast_stretch_invert(lum));
                 }
@@ -259,14 +764,18 @@ mod imp {
 
             for y in 0..height {
                 reader.read_exact(&mut row_buf)?;
-                for (x, px) in row_buf.chunks_exact(bytes_per_pixel).enumerate() {
+                if y < crop_y || y >= crop_y_end {
+                    continue;
+                }
+                let slice = &row_buf[crop_x * bytes_per_pixel..crop_x_end * bytes_per_pixel];
+                for (x, px) in slice.chunks_exact(bytes_per_pixel).enumerate() {
                     let lum = u32::from(pixel_luminance(px, format));
                     let bx = x / step;
                     acc_sum[bx] += lum;
                     acc_cnt[bx] += 1;
                 }
                 rows_in_block += 1;
-                if rows_in_block == step || y + 1 == height {
+                if rows_in_block == step || y + 1 == crop_y_end {
                     out_row.clear();
                     for bx in 0..out_w {
                         let avg = (acc_sum[bx] / acc_cnt[bx].max(1)).min(255) as u8;
@@ -283,88 +792,14 @@ mod imp {
         Ok(())
     }
 
-    pub fn recognize_image(path: &Path) -> Result<Zeroizing<String>> {
-        let tesseract = find_tesseract()
-            .context("tesseract is not installed (run 'pkg install tesseract' in Termux)")?;
-        let path_str = path
-            .to_str()
-            .context("Screenshot path is not valid UTF-8")?;
-
-        let mut cmd = Command::new(&tesseract);
-        cmd.args([path_str, "stdout", "--psm", "11", "-l", "eng"])
-            .env("OMP_THREAD_LIMIT", "1")
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null());
-
-        if std::env::var_os("TESSDATA_PREFIX").is_none() {
-            if let Some(prefix) = std::env::var_os("PREFIX") {
-                let tessdata = std::path::PathBuf::from(prefix).join("share/tessdata");
-                if tessdata.is_dir() {
-                    cmd.env("TESSDATA_PREFIX", tessdata);
-                }
-            }
-        }
-
-        let mut child = cmd.spawn().context("Could not start tesseract OCR")?;
-        let mut stdout = child
-            .stdout
-            .take()
-            .context("Could not capture tesseract stdout")?;
-        let reader = thread::spawn(move || -> std::io::Result<(Vec<u8>, bool)> {
-            let mut buf = Vec::with_capacity(4096);
-            let mut chunk = [0u8; 4096];
-            let mut truncated = false;
-            loop {
-                match stdout.read(&mut chunk) {
-                    Ok(0) => break,
-                    Ok(n) => {
-                        let rem = MAX_OCR_TEXT_BYTES.saturating_sub(buf.len());
-                        let keep = rem.min(n);
-                        buf.extend_from_slice(&chunk[..keep]);
-                        truncated |= keep < n;
-                    }
-                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-                    Err(e) => return Err(e),
-                }
-            }
-            Ok((buf, truncated))
-        });
-
-        let deadline = Instant::now() + OCR_OPERATION_TIMEOUT;
-        let status = loop {
-            if let Some(status) = child.try_wait()? {
-                break status;
-            }
-            if Instant::now() >= deadline {
-                let _ = child.kill();
-                let _ = child.wait();
-                let _ = reader.join();
-                bail!("tesseract OCR timed out");
-            }
-            thread::sleep(Duration::from_millis(20));
-        };
-
-        let (bytes, truncated) = reader
-            .join()
-            .map_err(|_| anyhow::anyhow!("tesseract reader thread panicked"))??;
-        if !status.success() {
-            bail!(
-                "tesseract OCR exited with status {}",
-                status.code().unwrap_or(-1)
-            );
-        }
-        if truncated {
-            bail!("OCR output exceeds the safe text size limit");
-        }
-        let text = String::from_utf8_lossy(&bytes).into_owned();
-        Ok(Zeroizing::new(text))
-    }
-
     pub fn recognize_raw_screencap(raw_path: &Path) -> Result<Zeroizing<String>> {
+        if runtime_engine() == OcrEngineMode::Off {
+            bail!("OCR is disabled in configuration");
+        }
         let pgm_path = raw_path.with_extension("pgm");
         let result = (|| -> Result<Zeroizing<String>> {
             raw_screencap_to_inverted_pgm(raw_path, &pgm_path)?;
-            recognize_image(&pgm_path)
+            recognize_image_with_tesseract(&pgm_path)
         })();
         let _ = std::fs::remove_file(&pgm_path);
         result
@@ -455,7 +890,37 @@ pub fn recognize_raw_screencap(path: &Path) -> Result<Zeroizing<String>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{contrast_stretch_invert, pixel_luminance};
+    use super::{
+        center_crop_bounds, contrast_stretch_invert, is_available_for, pixel_luminance,
+        sanitize_tesseract_langs, OcrEngineMode, OcrRegionMode,
+    };
+    #[cfg(windows)]
+    use super::{classify_windows_ocr_probe, WindowsOcrStatus};
+
+    #[test]
+    fn parses_ocr_engine_and_region_modes_and_computes_center_crop() {
+        assert_eq!(OcrEngineMode::from_config("auto"), OcrEngineMode::Auto);
+        assert_eq!(
+            OcrEngineMode::from_config("WINDOWS"),
+            OcrEngineMode::Windows
+        );
+        assert_eq!(
+            OcrEngineMode::from_config("tesseract"),
+            OcrEngineMode::Tesseract
+        );
+        assert_eq!(OcrEngineMode::from_config("off"), OcrEngineMode::Off);
+        assert_eq!(OcrEngineMode::from_config("unknown"), OcrEngineMode::Auto);
+        assert!(!is_available_for(OcrEngineMode::Off));
+
+        assert_eq!(OcrRegionMode::from_config("full"), OcrRegionMode::Full);
+        assert_eq!(OcrRegionMode::from_config("center"), OcrRegionMode::Center);
+        assert_eq!(
+            OcrRegionMode::from_config("modal-only"),
+            OcrRegionMode::Center
+        );
+        assert_eq!(center_crop_bounds(1600, 900), (240, 180, 1120, 540));
+        assert_eq!(center_crop_bounds(200, 150), (0, 0, 200, 150));
+    }
 
     #[test]
     fn contrast_stretch_inverts_dark_modal_cards_and_white_text() {
@@ -480,5 +945,52 @@ mod tests {
         assert_eq!(pixel_luminance(&white_fp16, 22), 255);
         let black_fp16: [u8; 8] = [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x3C];
         assert_eq!(pixel_luminance(&black_fp16, 22), 0);
+    }
+
+    #[test]
+    fn sanitizes_optional_tesseract_lang_override() {
+        assert_eq!(sanitize_tesseract_langs(None), "eng");
+        assert_eq!(sanitize_tesseract_langs(Some("   ")), "eng");
+        assert_eq!(sanitize_tesseract_langs(Some("eng+rus")), "eng+rus");
+        assert_eq!(sanitize_tesseract_langs(Some("eng+chi_sim")), "eng+chi_sim");
+        assert_eq!(sanitize_tesseract_langs(Some("-l rus")), "eng");
+        assert_eq!(sanitize_tesseract_langs(Some("eng;rm -rf /")), "eng");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn classifies_windows_ocr_runtime_language_pack_and_tesseract_fallback() {
+        const REGDB_E_CLASSNOTREG: i32 = 0x8004_0154_u32 as i32;
+
+        assert_eq!(
+            classify_windows_ocr_probe(
+                Ok(vec!["ru-RU".to_string()]),
+                Some("ru-RU".to_string()),
+                true,
+                false,
+            ),
+            WindowsOcrStatus::Available {
+                language: "ru-RU".to_string(),
+            }
+        );
+        assert_eq!(
+            classify_windows_ocr_probe(Ok(Vec::new()), None, true, false),
+            WindowsOcrStatus::MissingLanguagePack
+        );
+        assert_eq!(
+            classify_windows_ocr_probe(Ok(Vec::new()), None, true, true),
+            WindowsOcrStatus::TesseractFallback
+        );
+        assert_eq!(
+            classify_windows_ocr_probe(Err(REGDB_E_CLASSNOTREG), None, false, false),
+            WindowsOcrStatus::RuntimeUnavailable {
+                code: "0x80040154".to_string(),
+                dll_present: false,
+            }
+        );
+        assert_eq!(
+            classify_windows_ocr_probe(Err(REGDB_E_CLASSNOTREG), None, false, true),
+            WindowsOcrStatus::TesseractFallback
+        );
     }
 }

@@ -24,6 +24,8 @@ See [config.example.json](../config.example.json) for a valid starter file.
 | `recovery_cooldown_seconds` | `12` | `1–86400` | Minimum wait between recovery launches |
 | `ocr_probe_interval_seconds` | `12` | `3–300` | Interval between local OCR disconnect-screen scans |
 | `disconnect_confirmations` | `2` | `1–5` | Consecutive OCR matches required before rejoining (`1` = fastest) |
+| `ocr_engine` | `"auto"` | `auto`, `windows`, `tesseract`, `off` | OCR backend (`auto` uses Windows OCR with Tesseract fallback; `off` is crash-only) |
+| `ocr_region` | `"full"` | `full`, `center` | `center` crops to the middle 70% × 60% modal area, ignoring corner chat and side HUDs |
 | `max_backoff_seconds` | `3600` | `30–86400` | Upper cap on exponential retry backoff |
 | `max_consecutive_failures` | `5` | `1–100` | Consecutive failures before recovery pauses |
 | `backoff_multiplier` | `1.6` | `1.0–10.0` | Multiplier applied after consecutive failures |
@@ -40,6 +42,16 @@ rejoiner config speed conservative  # 3.0s/1.0s poll, 20s OCR, 2 confirmations, 
 ```
 
 You can also override individual values with flags (for example `rejoiner config speed fast --ocr-interval 8`) or use **Settings → Speed** in the interactive `rejoiner` menu.
+
+### OCR Engine, Modal Center-Crop & Windows Fallback
+
+```sh
+rejoiner config ocr --engine auto --region center   # Recommended to ignore corner chat/HUD
+rejoiner config ocr --engine off                    # Crash-only mode (lowest CPU/RAM)
+rejoiner config ocr --install-fallback              # Windows only: installs Tesseract via winget
+```
+
+You can also change OCR engine, toggle **Full vs. Center modal-only** crop, or run the one-click Windows Tesseract fallback installer under **Settings → OCR engine & scan region** in the interactive `rejoiner` menu.
 
 ### `accounts` (targets) fields
 

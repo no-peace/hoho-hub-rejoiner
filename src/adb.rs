@@ -424,9 +424,17 @@ impl AdbBackend {
         }
 
         if let Ok(text) = self.capture_foreground_screenshot_text(package) {
-            // Screenshot OCR already succeeded on the Roblox display; return its
-            // classification directly instead of falling through to SurfaceView UIAutomator.
-            return Ok(crate::login_state::classify_ocr(&text));
+            let state = crate::login_state::classify_ocr(&text);
+            // Return OCR classification directly whenever it produced non-empty text
+            // or a concrete state. On Windows, only fall through to UIAutomator when
+            // OCR returned completely blank text (e.g. a native login/captcha dialog
+            // that OCR missed), avoiding slow SurfaceView UI dumps during gameplay.
+            #[cfg(windows)]
+            if state != crate::login_state::LoginState::Unknown || !text.trim().is_empty() {
+                return Ok(state);
+            }
+            #[cfg(not(windows))]
+            return Ok(state);
         }
 
         #[cfg(not(windows))]

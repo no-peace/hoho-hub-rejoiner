@@ -3,7 +3,7 @@
 The Android APK provides graphical setup, an on-screen floating status HUD, and automatic recovery based on Android Accessibility + on-device OCR. It supports any Roblox experience through a configurable Place ID or Roblox game / share / private-server link.
 
 **Platform:** Android 7.0+ (API 24; Android 11+ for non-root screen OCR)
-**APK version:** `0.6.8`
+**APK version:** `0.6.9`
 **Package:** `com.hohohub.rejoiner`
 
 ## What is required
@@ -33,8 +33,9 @@ You do not need Termux, a terminal emulator, Android Studio, or root access to u
 9. Tap **Step 3 · Allow Display Over Other Apps** so the floating HUD and Android 10–15 background relaunches work reliably.
 10. Tap **Start monitoring** — the app saves your settings, attaches the floating status HUD and active notification, and immediately opens Roblox into your target experience.
 
-## Key Features (`v0.6.8`)
+## Key Features (`v0.6.9`)
 
+- **Language-Agnostic OCR & Modal Center-Crop:** Recognizes Roblox error codes across locales (including sparse non-Latin `277)` footers) with word-boundary and timestamp guards, an **Enable disconnect-screen OCR** toggle (turn off for crash-only mode), and a **Scan center modal area only** option (enabled by default, cropping to the middle 70% × 60% to ignore corner chat and side HUDs).
 - **Rolling Safety Limits:** Automatically stops monitoring and alerts via Discord webhook + activity log on an explicit experience ban (Error 267/600), 3 kicks within 10 minutes, or more than 5 automatic recoveries within 15 minutes.
 - **Roblox Game Search & Place ID Verification:** Search Roblox experiences by name directly in the app (backed by Roblox's public API with an offline catalog fallback) and tap any result to auto-fill its Place ID, or verify a manually typed Place ID to confirm the experience name and live player count before saving.
 - **Loading-Screen Stall Guard:** Automatically detects when Roblox stays stuck on a loading/joining screen past 90 seconds across consecutive OCR scans and performs a clean force-stop + fresh relaunch.

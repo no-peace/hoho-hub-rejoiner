@@ -130,13 +130,13 @@ object AppResetHelper {
                 aborted = !isStillEnabled(),
             )
         }
-        delay(280L)
+        delay(220L)
 
         var forceStopped = false
-        val forceStopOutcome = clickMatchingControl(
+        val forceStopOutcome = waitAndClickForceStop(
             service = service,
-            allowedLabels = FORCE_STOP_LABELS,
-            exactOnly = false,
+            timeoutMs = 3_000L,
+            isStillEnabled = isStillEnabled,
         )
         when (forceStopOutcome) {
             ClickOutcome.CLICKED -> {
@@ -224,6 +224,26 @@ object AppResetHelper {
             delay(180L)
         }
         return false
+    }
+
+    private suspend fun waitAndClickForceStop(
+        service: AccessibilityService,
+        timeoutMs: Long,
+        isStillEnabled: () -> Boolean,
+    ): ClickOutcome {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline && isStillEnabled()) {
+            val outcome = clickMatchingControl(
+                service = service,
+                allowedLabels = FORCE_STOP_LABELS,
+                exactOnly = false,
+            )
+            if (outcome == ClickOutcome.CLICKED || outcome == ClickOutcome.FOUND_DISABLED) {
+                return outcome
+            }
+            delay(200L)
+        }
+        return ClickOutcome.NOT_FOUND
     }
 
     private suspend fun waitAndClickConfirm(

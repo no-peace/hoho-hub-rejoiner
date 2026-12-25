@@ -287,15 +287,36 @@ pub fn run(
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs();
-    let ocr_enabled = crate::ocr::is_available();
+    let ocr_engine = crate::ocr::OcrEngineMode::from_config(&config.global.ocr_engine);
+    let ocr_region = crate::ocr::OcrRegionMode::from_config(&config.global.ocr_region);
+    crate::ocr::set_runtime_options(ocr_engine, ocr_region);
+    let ocr_enabled = crate::ocr::is_available_for(ocr_engine);
     let mut activity: VecDeque<(ui::Tone, String)> = VecDeque::new();
     let enabled_count = targets.iter().filter(|item| item.target.enabled).count();
-    let detection_summary = if ocr_enabled {
-        "Process checks + periodic Roblox error-screen checks (local OCR)"
-    } else if cfg!(windows) {
-        "Process checks (install a Windows OCR language pack for disconnect-screen OCR)"
+    let detection_summary = if ocr_engine == crate::ocr::OcrEngineMode::Off {
+        "Process checks only (screen OCR disabled in settings)"
+    } else if ocr_enabled {
+        if ocr_region == crate::ocr::OcrRegionMode::Center {
+            "Process checks + modal-only center-crop OCR (ignores corner chat/HUD)"
+        } else {
+            "Process checks + periodic Roblox error-screen checks (local OCR)"
+        }
     } else {
-        "Process checks (install 'pkg install tesseract' for disconnect-screen OCR)"
+        #[cfg(windows)]
+        {
+            match crate::ocr::probe_windows_ocr_status() {
+                crate::ocr::WindowsOcrStatus::RuntimeUnavailable { .. } => {
+                    "Process checks (Windows OCR runtime unavailable; run 'rejoiner config ocr --install-fallback' for Tesseract)"
+                }
+                _ => {
+                    "Process checks (install a Windows OCR language pack or run 'rejoiner config ocr --install-fallback')"
+                }
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            "Process checks (install 'pkg install tesseract' for disconnect-screen OCR)"
+        }
     };
 
     if !in_hud {

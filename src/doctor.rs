@@ -231,7 +231,7 @@ fn collect_android(
             "INFO"
         },
         detail: if eng_ready {
-            "tesseract and eng.traineddata found; disconnect-screen OCR is enabled".into()
+            "tesseract and eng.traineddata found; error-code-first disconnect OCR is enabled (set HOHO_TESSERACT_LANGS to add languages)".into()
         } else if ocr_ready {
             "tesseract found, but eng.traineddata is missing; reinstall tesseract ('pkg reinstall -y tesseract') or set TESSDATA_PREFIX".into()
         } else {
@@ -489,27 +489,66 @@ fn collect_windows(
     );
     checks.push(host_check);
 
-    let ocr_ready = crate::ocr::is_available();
-    let ocr_check = Check {
-        name: "Windows OCR",
-        status: if ocr_ready { "PASS" } else { "WARN" },
-        detail: if ocr_ready {
-            "Windows.Media.Ocr engine is available".into()
-        } else {
-            "Windows OCR language pack is unavailable; disconnect-screen OCR is disabled".into()
+    let ocr_check = match crate::ocr::probe_windows_ocr_status() {
+        crate::ocr::WindowsOcrStatus::Available { language } => Check {
+            name: "Windows OCR",
+            status: "PASS",
+            detail: format!(
+                "Windows.Media.Ocr ready ({language}); error-code-first disconnect OCR is enabled"
+            ),
         },
+        crate::ocr::WindowsOcrStatus::TesseractFallback => Check {
+            name: "Windows OCR",
+            status: "PASS",
+            detail:
+                "Local tesseract.exe fallback ready; error-code-first disconnect OCR is enabled"
+                    .into(),
+        },
+        crate::ocr::WindowsOcrStatus::MissingLanguagePack => {
+            notes.push(
+                "Install a Windows OCR language pack (Settings -> Time & language -> Language & region, or Admin PowerShell: Add-WindowsCapability -Online -Name \"Language.OCR~~~en-US~0.0.1.0\"), or run 'rejoiner config ocr --install-fallback' to install Tesseract OCR automatically."
+                    .into(),
+            );
+            Check {
+                name: "Windows OCR",
+                status: "WARN",
+                detail:
+                    "Windows OCR language pack is unavailable; disconnect-screen OCR is disabled"
+                        .into(),
+            }
+        }
+        crate::ocr::WindowsOcrStatus::RuntimeUnavailable { code, dll_present } => {
+            if dll_present {
+                notes.push(
+                    "Windows.Media.Ocr is not registered on this PC. Run DISM /Online /Cleanup-Image /RestoreHealth and sfc /scannow (then restart), or run 'rejoiner config ocr --install-fallback' to install Tesseract OCR automatically. Crash/exit recovery still works without OCR."
+                        .into(),
+                );
+            } else {
+                notes.push(
+                    "Windows.Media.Ocr.dll is missing (common on Windows N/KN without Media Feature Pack or stripped/custom Windows ISOs). Run 'rejoiner config ocr --install-fallback' to install Tesseract OCR automatically (or install Media Feature Pack on N/KN). Crash/exit recovery still works without OCR."
+                        .into(),
+                );
+            }
+            Check {
+                name: "Windows OCR",
+                status: "WARN",
+                detail: if dll_present {
+                    format!(
+                        "Windows.Media.Ocr runtime is not registered ({code}); disconnect-screen OCR is disabled"
+                    )
+                } else {
+                    format!(
+                        "Windows.Media.Ocr.dll is missing ({code}); disconnect-screen OCR is disabled"
+                    )
+                },
+            }
+        }
     };
     progress.log(
         check_tone(ocr_check.status),
         format!("{} · {}", ocr_check.name, ocr_check.detail),
     );
     checks.push(ocr_check);
-    if !ocr_ready {
-        notes.push(
-            "Install an English (or supported) Windows language pack with OCR support in Settings -> Time & language -> Language & region."
-                .into(),
-        );
-    }
 
     progress.set_detail(30, "Scanning ADB devices...", "Running adb devices");
     let adb_devices = match AdbBackend::list_devices() {

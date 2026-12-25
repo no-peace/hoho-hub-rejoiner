@@ -13,6 +13,8 @@ data class RejoinConfig(
     val autoUpdate: Boolean = true,
     val showOverlay: Boolean = true,
     val keepFloatingWindow: Boolean = false,
+    val ocrEnabled: Boolean = true,
+    val ocrCenterCrop: Boolean = true,
     val ocrIntervalSeconds: Int = 12,
     val absenceCheckSeconds: Int = 6,
     val rejoinCooldownSeconds: Int = 10,
@@ -85,6 +87,8 @@ object ConfigStore {
             autoUpdate = p.getBoolean("auto_update", true),
             showOverlay = p.getBoolean("show_overlay", true),
             keepFloatingWindow = p.getBoolean("keep_floating_window", false),
+            ocrEnabled = p.getBoolean("ocr_enabled", true),
+            ocrCenterCrop = p.getBoolean("ocr_center_crop", true),
             ocrIntervalSeconds = p.getInt("ocr_interval_s", 12).coerceIn(3, 120),
             absenceCheckSeconds = p.getInt("absence_check_s", 6).coerceIn(2, 60),
             rejoinCooldownSeconds = p.getInt("rejoin_cooldown_s", 10).coerceIn(3, 120),
@@ -104,6 +108,8 @@ object ConfigStore {
             .putBoolean("auto_update", cfg.autoUpdate)
             .putBoolean("show_overlay", cfg.showOverlay)
             .putBoolean("keep_floating_window", cfg.keepFloatingWindow)
+            .putBoolean("ocr_enabled", cfg.ocrEnabled)
+            .putBoolean("ocr_center_crop", cfg.ocrCenterCrop)
             .putInt("ocr_interval_s", cfg.ocrIntervalSeconds)
             .putInt("absence_check_s", cfg.absenceCheckSeconds)
             .putInt("rejoin_cooldown_s", cfg.rejoinCooldownSeconds)

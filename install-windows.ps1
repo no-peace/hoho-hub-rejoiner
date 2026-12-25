@@ -143,6 +143,17 @@ try {
     Write-Host "Hoho Rejoiner $($manifest.version) installed successfully." -ForegroundColor Green
     Write-Host "Executable: $Executable"
     Write-Host "Configuration is preserved at: $env:APPDATA\hoho-rejoiner\config.json"
+
+    $ocrDll = Join-Path ($env:WINDIR) "System32\Windows.Media.Ocr.dll"
+    $hasTesseract = [bool](Get-Command tesseract.exe -ErrorAction SilentlyContinue) -or
+        (Test-Path (Join-Path $env:LOCALAPPDATA "HohoRejoiner\ocr\tesseract.exe")) -or
+        (Test-Path (Join-Path $env:LOCALAPPDATA "Programs\Tesseract-OCR\tesseract.exe")) -or
+        (Test-Path "C:\Program Files\Tesseract-OCR\tesseract.exe")
+    if (-not (Test-Path $ocrDll) -and -not $hasTesseract) {
+        Write-Host "Note: Windows.Media.Ocr.dll was not found on this Windows build (common on N/KN, LTSC, or stripped ISOs)." -ForegroundColor Yellow
+        Write-Host "      Run 'rejoiner config ocr --install-fallback' to install Tesseract OCR automatically for disconnect detection." -ForegroundColor Yellow
+    }
+
     Write-Host "Run: rejoiner"
 }
 finally {

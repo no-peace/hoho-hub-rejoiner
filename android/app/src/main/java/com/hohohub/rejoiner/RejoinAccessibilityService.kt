@@ -73,6 +73,43 @@ class RejoinAccessibilityService : AccessibilityService() {
         private const val RECOVERY_WINDOW_MS = 15 * 60_000L
         private const val MAX_KICKS_IN_WINDOW = 3
         private const val KICK_WINDOW_MS = 10 * 60_000L
+        private val BAN_CODES = setOf(267, 600)
+        private val KICK_CODES = setOf(268)
+        private val DISCONNECT_CODES = setOf(264, 266, 270, 272, 273, 275, 277, 278, 279, 517, 529, 610, 1026)
+        private val ALL_KNOWN_ERROR_CODES = BAN_CODES + KICK_CODES + DISCONNECT_CODES
+        private val ERROR_CODE_LABEL_PREFIXES = listOf(
+            "error code",
+            "errorcode",
+            "err0r code",
+            "error c0de",
+            "код ошибки",
+            "код помилки",
+            "código de error",
+            "codigo de error",
+            "código de erro",
+            "codigo de erro",
+            "code d'erreur",
+            "code d’erreur",
+            "code erreur",
+            "fehlercode",
+            "codice di errore",
+            "codice errore",
+            "hata kodu",
+            "kode kesalahan",
+            "kod ralat",
+            "mã lỗi",
+            "ma loi",
+            "kod błędu",
+            "kod bledu",
+            "错误代码",
+            "錯誤代碼",
+            "エラーコード",
+            "오류 코드",
+            "รหัสข้อผิดพลาด",
+            "رمز الخطأ",
+            "code",
+            "error",
+        )
         private val KICK_MARKERS = listOf(
             "error code: 268",
             "error code 268",
@@ -161,6 +198,7 @@ class RejoinAccessibilityService : AccessibilityService() {
     private var consecutiveBad = 0
     private var consecutiveOcrBad = 0
     private var consecutiveAbsent = 0
+    private var consecutiveUnreadable = 0
     private var loadingScreenSinceMs = 0L
     private var consecutiveLoadingScans = 0
     private val recentRecoveryTimestamps = ArrayDeque<Long>()
@@ -241,6 +279,7 @@ class RejoinAccessibilityService : AccessibilityService() {
                 consecutiveBad = 0
                 consecutiveOcrBad = 0
                 consecutiveAbsent = 0
+                consecutiveUnreadable = 0
                 loadingScreenSinceMs = 0L
                 consecutiveLoadingScans = 0
                 recentRecoveryTimestamps.clear()
@@ -297,17 +336,195 @@ class RejoinAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun parseOcrErrorCodeToken(token: String): Int? {
+        if (token.length !in 3..4) return null
+        val digits = CharArray(token.length)
+        var realDigits = 0
+        for (i in token.indices) {
+            val ch = token[i]
+            digits[i] = when (ch) {
+                in '0'..'9' -> {
+                    realDigits++
+                    ch
+                }
+                'o', 'O' -> '0'
+                'l', 'I', '|' -> '1'
+                else -> return null
+            }
+        }
+        if (realDigits == 0) return null
+        val parsed = String(digits).toIntOrNull() ?: return null
+        return if (parsed in ALL_KNOWN_ERROR_CODES) parsed else null
+    }
+
+    private fun readCodeAfterSeparator(text: String, startIndex: Int, requireClosingBracket: Boolean): Int? {
+        var idx = startIndex
+        while (idx < text.length) {
+            val ch = text[idx]
+            if (ch.isWhitespace() || ch == ':' || ch == '：' || ch == ';' || ch == '.' || ch == '-' || ch == '#' || ch == '=') {
+                idx++
+            } else {
+                break
+            }
+        }
+        val tokenStart = idx
+        while (idx < text.length) {
+            val ch = text[idx]
+            if (ch in '0'..'9' || ch in 'a'..'z' || ch in 'A'..'Z' || ch == '|') {
+                idx++
+            } else {
+                break
+            }
+        }
+        if (idx <= tokenStart) return null
+        val token = text.substring(tokenStart, idx)
+        if (requireClosingBracket) {
+            while (idx < text.length && text[idx].isWhitespace()) {
+                idx++
+            }
+            if (idx >= text.length) return null
+            val closeCh = text[idx]
+            if (closeCh != ')' && closeCh != '）' && closeCh != ']') return null
+        }
+        return parseOcrErrorCodeToken(token)
+    }
+
+    /**
+     * Language-agnostic Roblox error code extractor matching the Rust CLI.
+     * Detects localized error-code labels and universal parenthetical modal footers
+     * (`: 277)`, `：268）`) even when Latin ML Kit OCR garbles non-Latin text.
+     */
+    private fun extractErrorCodes(normalizedText: String): List<Int> {
+        if (normalizedText.isBlank()) return emptyList()
+        val codes = ArrayList<Int>(4)
+        fun addUnique(code: Int) {
+            if (!codes.contains(code)) codes.add(code)
+        }
+
+        for (prefix in ERROR_CODE_LABEL_PREFIXES) {
+            var searchStart = 0
+            while (searchStart < normalizedText.length) {
+                val found = normalizedText.indexOf(prefix, searchStart)
+                if (found < 0) break
+                val afterIdx = found + prefix.length
+                searchStart = afterIdx
+
+                if (prefix[0].isLetter() && found > 0 && normalizedText[found - 1].isLetterOrDigit()) {
+                    continue
+                }
+                if ((prefix == "code" || prefix == "error") &&
+                    afterIdx < normalizedText.length &&
+                    normalizedText[afterIdx].isLetter()
+                ) {
+                    continue
+                }
+                val code = readCodeAfterSeparator(normalizedText, afterIdx, requireClosingBracket = false)
+                if (code != null) addUnique(code)
+            }
+        }
+
+        for (idx in normalizedText.indices) {
+            val ch = normalizedText[idx]
+            if (ch != ':' && ch != '：' && ch != ';') continue
+            // Ignore pure-digit tokens before colons (like timestamps `1:277` or `12:277`),
+            // while still accepting mixed alphanumeric OCR garble like `OUJV16KV1: 267)`.
+            var tokStart = idx
+            while (tokStart > 0 && normalizedText[tokStart - 1].isLetterOrDigit()) {
+                tokStart--
+            }
+            if (tokStart < idx) {
+                var allDigits = true
+                for (k in tokStart until idx) {
+                    if (normalizedText[k] !in '0'..'9') {
+                        allDigits = false
+                        break
+                    }
+                }
+                if (allDigits) continue
+            }
+            val code = readCodeAfterSeparator(normalizedText, idx + 1, requireClosingBracket = true)
+            if (code != null) addUnique(code)
+        }
+
+        // Sparse non-Latin OCR fallback: when Latin ML Kit OCR reads a CJK/Thai/Arabic
+        // modal like `(错误代码: 277)`, it often drops the non-Latin prefix & colon,
+        // leaving only `277)` or `(277)`. Accept known Roblox codes right before `)` / `）` / `]`
+        // when < 3 ASCII words appear, skipping colon timestamps (`1:277`) and word-prefixed
+        // HUD values like `HP (277)`.
+        if (codes.isEmpty()) {
+            var asciiWordCount = 0
+            var i = 0
+            while (i < normalizedText.length) {
+                while (i < normalizedText.length && !normalizedText[i].isAsciiAlnum()) i++
+                val start = i
+                var hasAlpha = false
+                while (i < normalizedText.length && normalizedText[i].isAsciiAlnum()) {
+                    if (normalizedText[i] in 'a'..'z' || normalizedText[i] in 'A'..'Z') hasAlpha = true
+                    i++
+                }
+                if (i - start >= 2 && hasAlpha) asciiWordCount++
+            }
+            if (asciiWordCount < 3) {
+                for (closeIdx in normalizedText.indices) {
+                    val closeCh = normalizedText[closeIdx]
+                    if (closeCh != ')' && closeCh != '）' && closeCh != ']') continue
+                    var end = closeIdx
+                    while (end > 0 && normalizedText[end - 1].isWhitespace()) end--
+                    var start = end
+                    while (start > 0) {
+                        val c = normalizedText[start - 1]
+                        if (c.isAsciiAlnum() || c == '|') start-- else break
+                    }
+                    if (start >= end) continue
+                    var prevIdx = start - 1
+                    while (prevIdx >= 0 && normalizedText[prevIdx].isWhitespace()) prevIdx--
+                    if (prevIdx >= 0) {
+                        val prevCh = normalizedText[prevIdx]
+                        if (prevCh == ':') continue
+                        if (prevCh == '(' || prevCh == '（' || prevCh == '[') {
+                            var beforeOpen = prevIdx - 1
+                            while (beforeOpen >= 0 && normalizedText[beforeOpen].isWhitespace()) beforeOpen--
+                            if (beforeOpen >= 0 && normalizedText[beforeOpen].isAsciiAlnum()) continue
+                        }
+                    }
+                    val code = parseOcrErrorCodeToken(normalizedText.substring(start, end))
+                    if (code != null) addUnique(code)
+                }
+            }
+        }
+
+        return codes
+    }
+
+    private fun Char.isAsciiAlnum(): Boolean =
+        this in '0'..'9' || this in 'a'..'z' || this in 'A'..'Z'
+
+    private fun containsRuleWithBoundary(text: String, rule: String): Boolean {
+        if (rule.isEmpty() || rule.length > text.length) return false
+        var searchStart = 0
+        while (searchStart <= text.length - rule.length) {
+            val found = text.indexOf(rule, searchStart)
+            if (found < 0) return false
+            val afterIdx = found + rule.length
+            val startOk = !rule[0].isLetterOrDigit() ||
+                found == 0 ||
+                !text[found - 1].isLetterOrDigit()
+            val endOk = !rule[rule.length - 1].isLetterOrDigit() ||
+                afterIdx >= text.length ||
+                !text[afterIdx].isLetterOrDigit()
+            if (startOk && endOk) return true
+            searchStart = found + 1
+        }
+        return false
+    }
+
     private fun detectExplicitBan(normalizedText: String): String? {
         if (normalizedText.isBlank()) return null
-        val phrase = BAN_PHRASES.firstOrNull { normalizedText.contains(it) }
+        val banCode = extractErrorCodes(normalizedText).firstOrNull { it in BAN_CODES }
+        if (banCode != null) return "error code: $banCode"
+        val phrase = BAN_PHRASES.firstOrNull { containsRuleWithBoundary(normalizedText, it) }
         if (phrase != null) return phrase
-        val code = BAN_CODE_MARKERS.firstOrNull { normalizedText.contains(it) }
-        if (code != null &&
-            (normalizedText.contains("banned") || normalizedText.contains("disconnected"))
-        ) {
-            return code
-        }
-        return null
+        return BAN_CODE_MARKERS.firstOrNull { containsRuleWithBoundary(normalizedText, it) }
     }
 
     private fun handleExperienceBanDetected(cfg: RejoinConfig, matched: String, sourceLabel: String) {
@@ -328,7 +545,15 @@ class RejoinAccessibilityService : AccessibilityService() {
 
     private fun detectExplicitKick(normalizedText: String): String? {
         if (normalizedText.isBlank()) return null
-        return KICK_MARKERS.firstOrNull { normalizedText.contains(it) }
+        val kickCode = extractErrorCodes(normalizedText).firstOrNull { it in KICK_CODES }
+        if (kickCode != null) return "error code: $kickCode"
+        return KICK_MARKERS.firstOrNull { containsRuleWithBoundary(normalizedText, it) }
+    }
+
+    private fun detectDisconnectCode(normalizedText: String): String? {
+        if (normalizedText.isBlank()) return null
+        val code = extractErrorCodes(normalizedText).firstOrNull { it in DISCONNECT_CODES }
+        return code?.let { "error code: $it" }
     }
 
     private fun pruneWindow(queue: ArrayDeque<Long>, nowMs: Long, windowMs: Long) {
@@ -488,11 +713,13 @@ class RejoinAccessibilityService : AccessibilityService() {
                     return@launch
                 }
                 val kickMatch = detectExplicitKick(screenText)
-                val matchedRule = kickMatch ?: if (screenText.isNotEmpty()) {
-                    rules.badText.firstOrNull { screenText.contains(it) }
-                } else {
-                    null
-                }
+                val matchedRule = kickMatch
+                    ?: detectDisconnectCode(screenText)
+                    ?: if (screenText.isNotEmpty()) {
+                        rules.badText.firstOrNull { containsRuleWithBoundary(screenText, it) }
+                    } else {
+                        null
+                    }
                 val shouldRecover = withContext(Dispatchers.Main.immediate) {
                     if (matchedRule == null) {
                         consecutiveBad = 0
@@ -595,12 +822,15 @@ class RejoinAccessibilityService : AccessibilityService() {
                 val lookup = findTargetWindow(cfg.packageName)
                 val targetWin = lookup.window
                 if (targetWin == null) {
-                    if (lookup.sawUnreadableAppWindow && wasTargetVisible) {
-                        // Transient activity/surface transition where win.root is briefly null;
-                        // do not misclassify Roblox as closed.
+                    if (lookup.sawUnreadableAppWindow && wasTargetVisible && consecutiveUnreadable < 2) {
+                        // Brief transient surface/rotation transition where win.root is null;
+                        // cap deferral to 2 ticks so permanently unreadable multi-display windows
+                        // on Android 15 never suppress crash recovery indefinitely.
+                        consecutiveUnreadable++
                         waitOrWake(absenceDelayMs.coerceAtMost(2_500L))
                         continue
                     }
+                    consecutiveUnreadable = 0
                     val justDisappeared = wasTargetVisible
                     wasTargetVisible = false
                     consecutiveOcrBad = 0
@@ -738,6 +968,7 @@ class RejoinAccessibilityService : AccessibilityService() {
                 // Target Roblox window is visible (fullscreen OR floating window!).
                 wasTargetVisible = true
                 consecutiveAbsent = 0
+                consecutiveUnreadable = 0
                 if (targetWin.isFloating) {
                     lastFloatingBounds = Rect(targetWin.bounds)
                 } else {
@@ -749,6 +980,20 @@ class RejoinAccessibilityService : AccessibilityService() {
                     continue
                 }
 
+                if (!cfg.ocrEnabled) {
+                    consecutiveOcrBad = 0
+                    loadingScreenSinceMs = 0L
+                    consecutiveLoadingScans = 0
+                    ScreenOcrHelper.release()
+                    if (targetWin.isFloating) {
+                        updateStatusBadge(StatusOverlayManager.State.FLOATING, "Roblox floating · OK (OCR off)")
+                    } else {
+                        updateStatusBadge(StatusOverlayManager.State.RUNNING, "Roblox running · OK (OCR off)")
+                    }
+                    waitOrWake(healthyDelayMs)
+                    continue
+                }
+
                 val rules = ConfigStore.loadRules(this@RejoinAccessibilityService)
                 val ocr = ScreenOcrHelper.scanScreen(
                     service = this@RejoinAccessibilityService,
@@ -757,6 +1002,7 @@ class RejoinAccessibilityService : AccessibilityService() {
                     windowId = targetWin.windowId,
                     windowBounds = targetWin.bounds,
                     isFloating = targetWin.isFloating,
+                    centerCrop = cfg.ocrCenterCrop,
                 )
 
                 val banMatch = ocr?.fullText?.let { detectExplicitBan(it) }
@@ -768,9 +1014,11 @@ class RejoinAccessibilityService : AccessibilityService() {
                 }
 
                 val kickMatch = ocr?.fullText?.let { detectExplicitKick(it) }
-                val matchedRule = kickMatch ?: ocr?.fullText?.let { text ->
-                    rules.badText.firstOrNull { text.contains(it) }
-                }
+                val matchedRule = kickMatch
+                    ?: ocr?.fullText?.let { detectDisconnectCode(it) }
+                    ?: ocr?.fullText?.let { text ->
+                        rules.badText.firstOrNull { containsRuleWithBoundary(text, it) }
+                    }
 
                 if (matchedRule == null) {
                     consecutiveOcrBad = 0
@@ -935,26 +1183,33 @@ class RejoinAccessibilityService : AccessibilityService() {
         if (!forceStopped) {
             automatedResetInProgress = true
             try {
-                val res = AppResetHelper.forceStopViaAppInfo(
-                    service = this,
-                    targetPackage = cfg.packageName,
-                    isStillEnabled = { ConfigStore.load(this).enabled },
-                )
-                if (res.aborted) {
+                val res = withTimeoutOrNull(12_000L) {
+                    AppResetHelper.forceStopViaAppInfo(
+                        service = this@RejoinAccessibilityService,
+                        targetPackage = cfg.packageName,
+                        isStillEnabled = { ConfigStore.load(this@RejoinAccessibilityService).enabled },
+                    )
+                }
+                if (res == null) {
+                    Log.w(TAG, "App Info force-stop hit 12s safety timeout — falling back to fresh launch")
+                } else if (res.aborted) {
                     Log.i(TAG, "Force-stop aborted because monitoring was stopped")
                     return
+                } else {
+                    forceStopped = res.forceStopped
                 }
-                forceStopped = res.forceStopped
             } finally {
                 automatedResetInProgress = false
             }
 
             if (forceStopped) {
+                Log.i(TAG, "App Info force-stop succeeded for ${cfg.packageName}")
                 EventLogStore.record(
                     fullMessage = "Force-stopped Roblox",
                     hudMessage = "Force-stopped Roblox",
                 )
             } else {
+                Log.w(TAG, "App Info force-stop skipped/unconfirmed for ${cfg.packageName} — falling back to Home + fresh task relaunch")
                 // Fallback: move Roblox out of foreground before fresh CLEAR_TASK launch.
                 try {
                     performGlobalAction(GLOBAL_ACTION_HOME)
@@ -988,6 +1243,7 @@ class RejoinAccessibilityService : AccessibilityService() {
         )
         if (launched) {
             wasTargetVisible = false
+            Log.i(TAG, "Relaunched ${latestCfg.packageName} ($resetDetail, $modeTag)")
             EventLogStore.record(
                 fullMessage = "Relaunched ${latestCfg.packageName} ($resetDetail, $modeTag)",
                 hudMessage = "Relaunched Roblox (OK)",
@@ -1135,7 +1391,9 @@ class RejoinAccessibilityService : AccessibilityService() {
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 val perDisplay = windowsOnAllDisplays
+                val latestActivePkg = activePackage
                 for (i in 0 until perDisplay.size()) {
+                    val displayId = perDisplay.keyAt(i)
                     val winList = perDisplay.valueAt(i) ?: continue
                     for (win in winList) {
                         if (!win.isFocused || win.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
@@ -1143,7 +1401,16 @@ class RejoinAccessibilityService : AccessibilityService() {
                         val root = try { win.root } catch (_: Exception) { null }
                         val pkg = try { root?.packageName?.toString() } catch (_: Exception) { null }
                         root.recycleCompat()
-                        if (pkg != null && (pkg in SETUP_PACKAGES || (pkg == packageName && recentlyEditedOurUi))) {
+                        if (pkg == null) continue
+                        if (pkg == packageName && recentlyEditedOurUi) {
+                            return true
+                        }
+                        // On Android 15 multi-display, each display can report a focused window;
+                        // only treat Settings as pausing recovery if it is on the active display
+                        // or matches the most recent accessibility event package.
+                        if (pkg in SETUP_PACKAGES &&
+                            (latestActivePkg == null || latestActivePkg in SETUP_PACKAGES || displayId == activeDisplayId)
+                        ) {
                             return true
                         }
                     }

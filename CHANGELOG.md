@@ -1,4 +1,18 @@
 # Changelog
+
+## Hoho Rejoiner v0.1.6 / Android APK v0.6.9 — 2026-12-25
+
+- **Language-Agnostic, Error-Code-First OCR (`src/login_state.rs`, `src/ocr.rs`, `RejoinAccessibilityService.kt`):**
+  - Recognizes official Roblox error codes across locales (`267`/`600` → Ban, `268` → Kick, `264`/`266`/`270`/`272`/`273`/`275`/`277`/`278`/`279`/`517`/`529`/`1026` → Disconnect, `610` → Network Error) with localized label prefixes, universal `: <code>)` modal-footer matching, and a sparse non-Latin `<code>)` fallback (`< 3` ASCII words) for CJK/Thai/Arabic modals even with English-only OCR.
+  - Hardened false-positive guards: pure-digit colon timestamp filter (ignores `1:277)` while accepting mixed alphanumeric OCR garble like `OUJV16KV1: 267)`) and strict word-boundary checks so HUD strings like `Barcode: 277`, `HP (277)`, and `Score: 268` never trigger recovery.
+- **OCR Engine, Center-Crop & Windows Fallback Options (`src/ocr.rs`, `src/cli.rs`, `src/commands.rs`, `src/config/wizard.rs`, `src/doctor.rs`, `install-windows.ps1`):**
+  - Added `rejoiner config ocr --engine <auto|windows|tesseract|off> --region <full|center>` and an interactive **Settings → OCR engine & scan region** submenu.
+  - Added **modal-only center-crop** (`--region center`, middle 70% × 60%) via native WinRT `BitmapTransform` on Windows and pure-Rust raw-screencap slicing on Android/Termux to ignore corner chat and side HUDs.
+  - Added automatic `tesseract.exe` fallback on Windows N/KN, LTSC, or stripped ISOs plus one-click `rejoiner config ocr --install-fallback` (`winget install --id UB-Mannheim.TesseractOCR`), live WinRT runtime vs. language-pack diagnostics in `rejoiner doctor`, and `--psm 11` → `--psm 6` retry + `HOHO_TESSERACT_LANGS` override on Android/Termux.
+- **Android APK (`v0.6.9`, `versionCode = 15`) Multi-Display, Non-Root Reset & OCR Controls (`RejoinAccessibilityService.kt`, `AppResetHelper.kt`, `ScreenOcrHelper.kt`, `ConfigStore.kt`, `MainActivity.kt`):**
+  - Added **Enable disconnect-screen OCR** (turn off for crash-only mode) and **Scan center modal area only** (70% × 60% crop, enabled by default) checkboxes in `MainActivity`.
+  - Fixed Android 15 multi-display crash recovery deferral (capped unreadable-window deferral and display-scoped Settings focus checks) and non-root Error 277 App Info force-stop reliability (polling `waitAndClickForceStop` loop + 12s safety timeout + explicit logcat traces).
+
 ## Hoho Rejoiner v0.1.5 / Android APK v0.6.8 - 2026-12-23
 
 - **CLI 0.1.5:** recovery-limit terminal stop, Windows control.json PID liveness, Zeroizing tokens, OnceLock root shell, multi-display and RGBA screencap OCR, HTTPS-only updater, Place ID validation, and installer script hardening.

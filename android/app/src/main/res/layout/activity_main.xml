@@ -345,6 +345,20 @@
             android:paddingBottom="6dp" />
 
         <CheckBox
+            android:id="@+id/checkOcrEnabled"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Enable disconnect-screen OCR (turn off for crash-only mode)"
+            android:checked="true" />
+
+        <CheckBox
+            android:id="@+id/checkOcrCenterCrop"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Scan center modal area only (ignores corner chat &amp; HUD)"
+            android:checked="true" />
+
+        <CheckBox
             android:id="@+id/checkShowOverlay"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"

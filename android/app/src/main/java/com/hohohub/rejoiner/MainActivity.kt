@@ -330,6 +330,8 @@ class MainActivity : AppCompatActivity() {
             autoUpdate = binding.checkAutoUpdate.isChecked,
             showOverlay = binding.checkShowOverlay.isChecked,
             keepFloatingWindow = binding.checkKeepFloating.isChecked,
+            ocrEnabled = binding.checkOcrEnabled.isChecked,
+            ocrCenterCrop = binding.checkOcrCenterCrop.isChecked,
             ocrIntervalSeconds = ocrS,
             absenceCheckSeconds = absenceS,
             rejoinCooldownSeconds = cooldownS,
@@ -371,6 +373,8 @@ class MainActivity : AppCompatActivity() {
         binding.checkAutoUpdate.isChecked = cfg.autoUpdate
         binding.checkShowOverlay.isChecked = cfg.showOverlay
         binding.checkKeepFloating.isChecked = cfg.keepFloatingWindow
+        binding.checkOcrEnabled.isChecked = cfg.ocrEnabled
+        binding.checkOcrCenterCrop.isChecked = cfg.ocrCenterCrop
         binding.btnToggleMonitoring.text =
             if (cfg.enabled) "Stop monitoring" else "Start monitoring"
     }
@@ -651,7 +655,14 @@ class MainActivity : AppCompatActivity() {
             append("\nNotifications: ")
             append(if (notificationsAllowed) "Allowed" else "Disabled (recommended for Stop notification)")
             append("\nSpeed: ")
-            append("OCR ${cfg.ocrIntervalSeconds}s · Crash ${cfg.absenceCheckSeconds}s · Cooldown ${cfg.rejoinCooldownSeconds}s · Checks ${cfg.confirmChecks}")
+            val ocrSummary = if (!cfg.ocrEnabled) {
+                "OCR off"
+            } else if (cfg.ocrCenterCrop) {
+                "OCR ${cfg.ocrIntervalSeconds}s (center)"
+            } else {
+                "OCR ${cfg.ocrIntervalSeconds}s (full)"
+            }
+            append("$ocrSummary · Crash ${cfg.absenceCheckSeconds}s · Cooldown ${cfg.rejoinCooldownSeconds}s · Checks ${cfg.confirmChecks}")
             append("\n\nNext step: ")
             append(nextStep)
         }

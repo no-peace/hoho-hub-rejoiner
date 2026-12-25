@@ -41,6 +41,12 @@ impl AppConfig {
         if !(1..=5).contains(&self.global.disconnect_confirmations) {
             bail!("disconnect_confirmations must be between 1 and 5");
         }
+        if !["auto", "windows", "tesseract", "off"].contains(&self.global.ocr_engine.as_str()) {
+            bail!("global.ocr_engine must be auto, windows, tesseract, or off");
+        }
+        if !["full", "center"].contains(&self.global.ocr_region.as_str()) {
+            bail!("global.ocr_region must be full or center");
+        }
         if !(30..=86400).contains(&self.global.max_backoff_seconds) {
             bail!("max_backoff_seconds must be between 30 and 86400");
         }

@@ -3715,11 +3715,12 @@ fn manage_settings_menu(paths: &AppPaths) -> Result<bool> {
                 config.global.suspect_poll_seconds
             ))
             .summary(format!(
-                "OCR: every {}s ({} confirm) · Cooldown: {}s · Timeout: {}s",
+                "OCR: {} · region: {} · every {}s ({} confirm) · Cooldown: {}s",
+                config.global.ocr_engine,
+                config.global.ocr_region,
                 config.global.ocr_probe_interval_seconds,
                 config.global.disconnect_confirmations,
                 config.global.recovery_cooldown_seconds,
-                config.global.loading_timeout_seconds
             ))
             .item(
                 MenuItem::new("Speed preset")
@@ -3733,14 +3734,31 @@ fn manage_settings_menu(paths: &AppPaths) -> Result<bool> {
                     .detail("Fine-tune process poll, OCR interval, disconnect confirmations, and cooldown"),
             )
             .item(
-                MenuItem::new("Detection strictness")
+                MenuItem::new("OCR engine & scan region")
                     .hotkey('3')
+                    .badge(
+                        format!(
+                            "{} · {}",
+                            config.global.ocr_engine.to_uppercase(),
+                            config.global.ocr_region.to_uppercase()
+                        ),
+                        if config.global.ocr_engine == "off" {
+                            Tone::Amber
+                        } else {
+                            Tone::Green
+                        },
+                    )
+                    .detail("Choose OCR engine (Auto / Windows / Tesseract / Off), modal center-crop, or install fallback"),
+            )
+            .item(
+                MenuItem::new("Detection strictness")
+                    .hotkey('4')
                     .badge(config.global.strictness.to_uppercase(), Tone::Violet)
                     .detail("Choose how many consecutive missing-process checks trigger a relaunch"),
             )
             .item(
                 MenuItem::new("Configure Discord webhook")
-                    .hotkey('4')
+                    .hotkey('5')
                     .badge(
                         if webhook_configured { "SET" } else { "NONE" },
                         if webhook_configured {
@@ -3753,13 +3771,13 @@ fn manage_settings_menu(paths: &AppPaths) -> Result<bool> {
             )
             .item(
                 MenuItem::new("Clear Discord webhook")
-                    .hotkey('5')
+                    .hotkey('6')
                     .disabled(!webhook_configured)
                     .detail("Remove the stored Discord webhook URL from config.json"),
             )
             .item(
                 MenuItem::new("Uninstall Hoho Rejoiner")
-                    .hotkey('6')
+                    .hotkey('7')
                     .badge("DANGER", Tone::Red)
                     .detail("Remove binary, saved configuration, logs, and PATH / alias entries"),
             )
@@ -3768,7 +3786,7 @@ fn manage_settings_menu(paths: &AppPaths) -> Result<bool> {
                     .hotkey('b')
                     .detail("Return to Main Menu"),
             )
-            .footer("↑↓ Select · Enter Confirm · 1-6 Hotkeys · Esc Back");
+            .footer("↑↓ Select · Enter Confirm · 1-7 Hotkeys · Esc Back");
 
         let Some(choice) = tui::select(&spec)? else {
             return Ok(false);
@@ -3883,6 +3901,125 @@ fn manage_settings_menu(paths: &AppPaths) -> Result<bool> {
                 banner = Some((Tone::Green, "Custom speed & timing settings saved.".into()));
             }
             2 => {
+                let mut ocr_spec = MenuSpec::new("OCR ENGINE & SCAN REGION", env!("CARGO_PKG_VERSION"))
+                    .subtitle("Choose how disconnect/kick/ban modals are read from screen")
+                    .summary(format!(
+                        "Engine: {} · Region: {} · Tesseract found: {}",
+                        config.global.ocr_engine,
+                        config.global.ocr_region,
+                        if crate::ocr::has_tesseract() { "yes" } else { "no" }
+                    ))
+                    .item(
+                        MenuItem::new("Engine: Auto (Recommended)")
+                            .hotkey('1')
+                            .badge(
+                                if config.global.ocr_engine == "auto" { "ACTIVE" } else { "AUTO" },
+                                if config.global.ocr_engine == "auto" { Tone::Green } else { Tone::Cyan },
+                            )
+                            .detail("Uses Windows OCR first (with automatic Tesseract fallback on Windows N/LTSC/custom ISOs)"),
+                    )
+                    .item(
+                        MenuItem::new("Engine: Windows OCR only")
+                            .hotkey('2')
+                            .badge(
+                                if config.global.ocr_engine == "windows" { "ACTIVE" } else { "WINRT" },
+                                if config.global.ocr_engine == "windows" { Tone::Green } else { Tone::Muted },
+                            )
+                            .disabled(!cfg!(windows))
+                            .detail("Use built-in Windows.Media.Ocr without falling back to Tesseract"),
+                    )
+                    .item(
+                        MenuItem::new("Engine: Tesseract only")
+                            .hotkey('3')
+                            .badge(
+                                if config.global.ocr_engine == "tesseract" { "ACTIVE" } else { "TESS" },
+                                if config.global.ocr_engine == "tesseract" { Tone::Green } else { Tone::Muted },
+                            )
+                            .detail("Use local tesseract OCR directly"),
+                    )
+                    .item(
+                        MenuItem::new("Engine: Off (Crash-only mode)")
+                            .hotkey('4')
+                            .badge(
+                                if config.global.ocr_engine == "off" { "ACTIVE" } else { "OFF" },
+                                if config.global.ocr_engine == "off" { Tone::Amber } else { Tone::Muted },
+                            )
+                            .detail("Disable screen OCR completely; monitor process crashes/exits only (lowest RAM/CPU)"),
+                    )
+                    .item(
+                        MenuItem::new("Toggle scan region (Full vs. Center modal-only)")
+                            .hotkey('5')
+                            .badge(config.global.ocr_region.to_uppercase(), Tone::Violet)
+                            .detail("Center mode crops to the middle 70%x60% modal area, ignoring corner chat and side HUDs"),
+                    );
+                #[cfg(windows)]
+                {
+                    ocr_spec = ocr_spec.item(
+                        MenuItem::new("Install Windows Tesseract OCR fallback (winget)")
+                            .hotkey('6')
+                            .badge(
+                                if crate::ocr::has_tesseract() { "READY" } else { "INSTALL" },
+                                if crate::ocr::has_tesseract() { Tone::Green } else { Tone::Amber },
+                            )
+                            .detail("One-click UB-Mannheim.TesseractOCR install for stripped Windows ISOs / Windows N / LTSC"),
+                    );
+                }
+                ocr_spec = ocr_spec
+                    .item(MenuItem::new("Back").hotkey('b'))
+                    .footer("↑↓ Select · Enter Apply · Esc Back");
+                match tui::select(&ocr_spec)? {
+                    Some(0) => {
+                        config.global.ocr_engine = "auto".into();
+                        config.save(&paths.config_file)?;
+                        banner = Some((Tone::Green, "OCR engine set to 'auto'.".into()));
+                    }
+                    Some(1) => {
+                        config.global.ocr_engine = "windows".into();
+                        config.save(&paths.config_file)?;
+                        banner = Some((Tone::Green, "OCR engine set to 'windows'.".into()));
+                    }
+                    Some(2) => {
+                        config.global.ocr_engine = "tesseract".into();
+                        config.save(&paths.config_file)?;
+                        banner = Some((Tone::Green, "OCR engine set to 'tesseract'.".into()));
+                    }
+                    Some(3) => {
+                        config.global.ocr_engine = "off".into();
+                        config.save(&paths.config_file)?;
+                        banner = Some((
+                            Tone::Amber,
+                            "Screen OCR disabled (crash-only monitoring).".into(),
+                        ));
+                    }
+                    Some(4) => {
+                        let next_region = if config.global.ocr_region == "center" {
+                            "full"
+                        } else {
+                            "center"
+                        };
+                        config.global.ocr_region = next_region.into();
+                        config.save(&paths.config_file)?;
+                        banner = Some((
+                            Tone::Green,
+                            format!("OCR scan region set to '{next_region}'."),
+                        ));
+                    }
+                    #[cfg(windows)]
+                    Some(5) => match crate::ocr::install_windows_tesseract_fallback() {
+                        Ok(path) => {
+                            banner = Some((
+                                Tone::Green,
+                                format!("Tesseract OCR fallback ready ({}).", path.display()),
+                            ));
+                        }
+                        Err(err) => {
+                            banner = Some((Tone::Amber, format!("{err:#}")));
+                        }
+                    },
+                    _ => {}
+                }
+            }
+            3 => {
                 let strict_spec = MenuSpec::new("DETECTION STRICTNESS", env!("CARGO_PKG_VERSION"))
                     .subtitle("Consecutive missing-process checks required before relaunch")
                     .item(
@@ -3925,7 +4062,7 @@ fn manage_settings_menu(paths: &AppPaths) -> Result<bool> {
                     format!("Detection strictness set to '{strictness}'."),
                 ));
             }
-            3 => {
+            4 => {
                 let wh_spec =
                     InputSpec::new("CONFIGURE DISCORD WEBHOOK", env!("CARGO_PKG_VERSION"))
                         .subtitle("Async alerts for crashes, disconnects, kicks, and bans")
@@ -3947,12 +4084,12 @@ fn manage_settings_menu(paths: &AppPaths) -> Result<bool> {
                 config.save(&paths.config_file)?;
                 banner = Some((Tone::Green, "Discord webhook saved.".into()));
             }
-            4 => {
+            5 => {
                 config.global.webhook_url.clear();
                 config.save(&paths.config_file)?;
                 banner = Some((Tone::Green, "Discord webhook cleared.".into()));
             }
-            5 => {
+            6 => {
                 if crate::uninstall::run(paths, false)? {
                     return Ok(true);
                 }

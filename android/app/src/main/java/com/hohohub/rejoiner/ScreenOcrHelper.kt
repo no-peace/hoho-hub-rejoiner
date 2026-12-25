@@ -83,6 +83,7 @@ object ScreenOcrHelper {
         windowId: Int = -1,
         windowBounds: Rect? = null,
         isFloating: Boolean = false,
+        centerCrop: Boolean = false,
     ): OcrScanResult? = withContext(Dispatchers.Default) {
         // 1. On Android 14+ when Roblox is in a floating window, try window-only capture first.
         if (isFloating &&
@@ -91,7 +92,7 @@ object ScreenOcrHelper {
             !windowBounds.isEmpty &&
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
         ) {
-            val winBitmap = captureWindowViaAccessibility(service, windowId)
+            val winBitmap = captureWindowViaAccessibility(service, windowId, centerCrop)
             if (winBitmap != null) {
                 val res = recognizeBitmapAndRecycle(winBitmap)
                 if (res != null && res.fullText.isNotBlank()) {
@@ -100,7 +101,8 @@ object ScreenOcrHelper {
             }
         }
 
-        // 2. Display capture (cropped strictly to windowBounds when Roblox is floating).
+        // 2. Display capture (cropped strictly to windowBounds when Roblox is floating,
+        //    then optionally center-cropped to the modal area to ignore corner chat/HUD).
         val cropRect = if (isFloating && windowBounds != null && !windowBounds.isEmpty) {
             windowBounds
         } else {
@@ -110,11 +112,11 @@ object ScreenOcrHelper {
 
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                capturedBitmap = captureViaAccessibility(service, displayId, cropRect)
+                capturedBitmap = captureViaAccessibility(service, displayId, cropRect, centerCrop)
             }
 
             if (capturedBitmap == null && allowRootFallback) {
-                capturedBitmap = captureViaRoot(service.applicationContext, cropRect, displayId)
+                capturedBitmap = captureViaRoot(service.applicationContext, cropRect, displayId, centerCrop)
             }
 
             val bitmap = capturedBitmap ?: return@withContext null
@@ -137,6 +139,7 @@ object ScreenOcrHelper {
     private suspend fun captureWindowViaAccessibility(
         service: AccessibilityService,
         windowId: Int,
+        centerCrop: Boolean,
     ): Bitmap? = withTimeoutOrNull(SCREENSHOT_TIMEOUT_MS) {
         suspendCancellableCoroutine { cont ->
             try {
@@ -161,8 +164,13 @@ object ScreenOcrHelper {
                                     if (cont.isActive) cont.resume(null)
                                     return
                                 }
-                                val scaled = downscaleAndRecycle(swBitmap)
+                                val processed = if (centerCrop) {
+                                    centerCropAndRecycle(swBitmap)
+                                } else {
+                                    swBitmap
+                                }
                                 swBitmap = null
+                                val scaled = downscaleAndRecycle(processed)
                                 if (cont.isActive) {
                                     cont.resume(scaled)
                                 } else {
@@ -196,6 +204,7 @@ object ScreenOcrHelper {
         service: AccessibilityService,
         displayId: Int,
         cropBounds: Rect?,
+        centerCrop: Boolean,
     ): Bitmap? = withTimeoutOrNull(SCREENSHOT_TIMEOUT_MS) {
         suspendCancellableCoroutine { cont ->
             try {
@@ -222,7 +231,7 @@ object ScreenOcrHelper {
                                     if (cont.isActive) cont.resume(null)
                                     return
                                 }
-                                val scaled = cropAndDownscaleAndRecycle(swBitmap, origW, origH, cropBounds)
+                                val scaled = cropAndDownscaleAndRecycle(swBitmap, origW, origH, cropBounds, centerCrop)
                                 swBitmap = null
                                 if (cont.isActive) {
                                     cont.resume(scaled)
@@ -256,6 +265,7 @@ object ScreenOcrHelper {
         context: Context,
         cropBounds: Rect?,
         displayId: Int,
+        centerCrop: Boolean,
     ): Bitmap? =
         withContext(Dispatchers.IO) {
             val file = File(context.cacheDir, "hoho-ocr-cap.png")
@@ -278,7 +288,7 @@ object ScreenOcrHelper {
                 }
                 val decoded = BitmapFactory.decodeFile(file.absolutePath, opts)
                     ?: return@withContext null
-                cropAndDownscaleAndRecycle(decoded, origW, origH, cropBounds)
+                cropAndDownscaleAndRecycle(decoded, origW, origH, cropBounds, centerCrop)
             } catch (_: Exception) {
                 null
             } finally {
@@ -286,30 +296,51 @@ object ScreenOcrHelper {
             }
         }
 
+    private fun centerCropAndRecycle(source: Bitmap): Bitmap {
+        val w = source.width
+        val h = source.height
+        if (w < 320 || h < 240) return source
+        val left = (w * 15) / 100
+        val top = (h * 20) / 100
+        val cropW = ((w * 70) / 100).coerceAtLeast(160).coerceAtMost(w - left)
+        val cropH = ((h * 60) / 100).coerceAtLeast(120).coerceAtMost(h - top)
+        if (cropW >= w && cropH >= h) return source
+        val cropped = Bitmap.createBitmap(source, left, top, cropW, cropH)
+        if (cropped !== source) {
+            source.recycle()
+        }
+        return cropped
+    }
+
     private fun cropAndDownscaleAndRecycle(
         source: Bitmap,
         origW: Int,
         origH: Int,
         cropBounds: Rect?,
+        centerCrop: Boolean,
     ): Bitmap {
+        var working = source
         if (cropBounds != null && !cropBounds.isEmpty) {
-            val sx = source.width.toFloat() / origW.toFloat()
-            val sy = source.height.toFloat() / origH.toFloat()
-            val cLeft = (cropBounds.left * sx).toInt().coerceIn(0, source.width - 1)
-            val cTop = (cropBounds.top * sy).toInt().coerceIn(0, source.height - 1)
-            val cRight = (cropBounds.right * sx).toInt().coerceIn(cLeft + 1, source.width)
-            val cBottom = (cropBounds.bottom * sy).toInt().coerceIn(cTop + 1, source.height)
+            val sx = working.width.toFloat() / origW.toFloat()
+            val sy = working.height.toFloat() / origH.toFloat()
+            val cLeft = (cropBounds.left * sx).toInt().coerceIn(0, working.width - 1)
+            val cTop = (cropBounds.top * sy).toInt().coerceIn(0, working.height - 1)
+            val cRight = (cropBounds.right * sx).toInt().coerceIn(cLeft + 1, working.width)
+            val cBottom = (cropBounds.bottom * sy).toInt().coerceIn(cTop + 1, working.height)
             val cW = cRight - cLeft
             val cH = cBottom - cTop
-            if (cW >= 64 && cH >= 64 && (cW < source.width || cH < source.height)) {
-                val cropped = Bitmap.createBitmap(source, cLeft, cTop, cW, cH)
-                if (cropped !== source) {
-                    source.recycle()
+            if (cW >= 64 && cH >= 64 && (cW < working.width || cH < working.height)) {
+                val cropped = Bitmap.createBitmap(working, cLeft, cTop, cW, cH)
+                if (cropped !== working) {
+                    working.recycle()
                 }
-                return downscaleAndRecycle(cropped)
+                working = cropped
             }
         }
-        return downscaleAndRecycle(source)
+        if (centerCrop) {
+            working = centerCropAndRecycle(working)
+        }
+        return downscaleAndRecycle(working)
     }
 
     private fun downscaleAndRecycle(source: Bitmap): Bitmap {

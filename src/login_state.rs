@@ -70,8 +70,8 @@ impl UiNode {
                 self.package_present = true;
                 self.package_is_roblox = value == expected_package;
             }
-            b"text" => self.text.push_str(&value.to_ascii_lowercase()),
-            b"content-desc" => self.content_desc.push_str(&value.to_ascii_lowercase()),
+            b"text" => self.text.push_str(&value.to_lowercase()),
+            b"content-desc" => self.content_desc.push_str(&value.to_lowercase()),
             b"resource-id" => self.resource_id.push_str(&value.to_ascii_lowercase()),
             b"class" => self.class.push_str(&value.to_ascii_lowercase()),
             b"password" => self.password |= value.eq_ignore_ascii_case("true"),
@@ -101,34 +101,273 @@ fn contains_any(value: &str, markers: &[&str]) -> bool {
     markers.iter().any(|marker| value.contains(marker))
 }
 
-/// Shared disconnect-screen markers for UI hierarchy and OCR classification.
-/// Keep UIAutomator and OCR paths aligned so Windows UI dumps do not miss
-/// error codes that OCR already understands.
+const BAN_CODES: &[u32] = &[267, 600];
+const KICK_CODES: &[u32] = &[268];
+const DISCONNECT_CODES: &[u32] = &[264, 266, 270, 272, 273, 275, 277, 278, 279, 517, 529, 1026];
+const NETWORK_CODES: &[u32] = &[610];
+
+fn is_known_roblox_error_code(code: u32) -> bool {
+    BAN_CODES.contains(&code)
+        || KICK_CODES.contains(&code)
+        || DISCONNECT_CODES.contains(&code)
+        || NETWORK_CODES.contains(&code)
+}
+
+fn classify_error_codes(codes: &[u32]) -> Option<LoginState> {
+    if codes.iter().any(|code| BAN_CODES.contains(code)) {
+        return Some(LoginState::ExperienceBanned);
+    }
+    if codes.iter().any(|code| KICK_CODES.contains(code)) {
+        return Some(LoginState::ExperienceKicked);
+    }
+    if codes.iter().any(|code| DISCONNECT_CODES.contains(code)) {
+        return Some(LoginState::ExperienceDisconnected);
+    }
+    if codes.iter().any(|code| NETWORK_CODES.contains(code)) {
+        return Some(LoginState::NetworkError);
+    }
+    None
+}
+
+fn normalize_text_for_classification(text: &str) -> Zeroizing<String> {
+    let mut normalized = Zeroizing::new(String::with_capacity(text.len()));
+    let mut pending_space = false;
+    for character in text.chars() {
+        if character.is_whitespace() {
+            pending_space = !normalized.is_empty();
+        } else {
+            if pending_space {
+                normalized.push(' ');
+                pending_space = false;
+            }
+            for lower in character.to_lowercase() {
+                normalized.push(lower);
+            }
+        }
+    }
+    normalized
+}
+
+fn parse_ocr_error_code_token(token: &str) -> Option<u32> {
+    if !(3..=4).contains(&token.len()) {
+        return None;
+    }
+    let mut digits = [0u8; 4];
+    let mut real_digits = 0usize;
+    for (idx, ch) in token.chars().enumerate() {
+        if idx >= 4 {
+            return None;
+        }
+        let mapped = match ch {
+            '0'..='9' => {
+                real_digits += 1;
+                ch as u8
+            }
+            'o' | 'O' => b'0',
+            'l' | 'I' | '|' => b'1',
+            _ => return None,
+        };
+        digits[idx] = mapped;
+    }
+    if real_digits == 0 {
+        return None;
+    }
+    let parsed = std::str::from_utf8(&digits[..token.len()])
+        .ok()?
+        .parse::<u32>()
+        .ok()?;
+    is_known_roblox_error_code(parsed).then_some(parsed)
+}
+
+fn push_unique_code(codes: &mut Vec<u32>, code: u32) {
+    if !codes.contains(&code) {
+        codes.push(code);
+    }
+}
+
+fn read_code_after_separator(rest: &str, require_closing_bracket: bool) -> Option<u32> {
+    let mut chars = rest.char_indices().peekable();
+    while let Some(&(_, ch)) = chars.peek() {
+        if ch.is_whitespace() || matches!(ch, ':' | '：' | ';' | '.' | '-' | '#' | '=') {
+            chars.next();
+        } else {
+            break;
+        }
+    }
+    let start = chars.peek()?.0;
+    let mut end = start;
+    while let Some(&(idx, ch)) = chars.peek() {
+        if ch.is_ascii_alphanumeric() || ch == '|' {
+            end = idx + ch.len_utf8();
+            chars.next();
+        } else {
+            break;
+        }
+    }
+    let token = &rest[start..end];
+    if require_closing_bracket {
+        while let Some(&(_, ch)) = chars.peek() {
+            if ch.is_whitespace() {
+                chars.next();
+            } else {
+                break;
+            }
+        }
+        let next_ch = chars.peek().map(|&(_, ch)| ch)?;
+        if !matches!(next_ch, ')' | '）' | ']') {
+            return None;
+        }
+    }
+    parse_ocr_error_code_token(token)
+}
+
+/// Extract known Roblox error codes from normalized (lowercased) OCR or UI text.
+///
+/// Language-agnostic strategy:
+/// 1. Matches English, OCR-noisy English, and localized error-code labels
+///    (e.g., `Error Code: 277`, `Código de error: 277`, `Код ошибки: 268`,
+///    `Mã lỗi: 278`, `错误代码: 277`).
+/// 2. Matches universal Roblox parenthetical modal footers (`: 277)`, `：268）`)
+///    so non-Latin modals still classify even when an English OCR engine garbles
+///    the localized label text before the colon.
+fn extract_error_codes(normalized: &str) -> Vec<u32> {
+    const LABEL_PREFIXES: &[&str] = &[
+        "error code",
+        "errorcode",
+        "err0r code",
+        "error c0de",
+        "код ошибки",
+        "код помилки",
+        "código de error",
+        "codigo de error",
+        "código de erro",
+        "codigo de erro",
+        "code d'erreur",
+        "code d’erreur",
+        "code erreur",
+        "fehlercode",
+        "codice di errore",
+        "codice errore",
+        "hata kodu",
+        "kode kesalahan",
+        "kod ralat",
+        "mã lỗi",
+        "ma loi",
+        "kod błędu",
+        "kod bledu",
+        "错误代码",
+        "錯誤代碼",
+        "エラーコード",
+        "오류 코드",
+        "รหัสข้อผิดพลาด",
+        "رمز الخطأ",
+        "code",
+        "error",
+    ];
+
+    let mut codes = Vec::new();
+
+    for &prefix in LABEL_PREFIXES {
+        let mut search_start = 0;
+        while let Some(rel_idx) = normalized[search_start..].find(prefix) {
+            let abs_idx = search_start + rel_idx;
+            let after_idx = abs_idx + prefix.len();
+            search_start = after_idx;
+
+            // Prevent partial word matches like "barcode: 277" or "encode 277".
+            if prefix.chars().next().is_some_and(char::is_alphabetic) {
+                if let Some(prev) = normalized[..abs_idx].chars().next_back() {
+                    if prev.is_alphanumeric() {
+                        continue;
+                    }
+                }
+            }
+
+            let rest = &normalized[after_idx..];
+            // For standalone "code" or "error", require a word boundary right after the label.
+            if matches!(prefix, "code" | "error") {
+                if let Some(next_ch) = rest.chars().next() {
+                    if next_ch.is_alphabetic() {
+                        continue;
+                    }
+                }
+            }
+            if let Some(code) = read_code_after_separator(rest, false) {
+                push_unique_code(&mut codes, code);
+            }
+        }
+    }
+
+    // Universal Roblox modal footer fallback: `(... : 277)` or `(... ：277）`
+    // Ignore pure-digit tokens before colons (like timestamps `1:277` or `12:277`),
+    // while still accepting mixed alphanumeric OCR garble like `OUJV16KV1: 267)`.
+    for (idx, ch) in normalized.char_indices() {
+        if !matches!(ch, ':' | '：' | ';') {
+            continue;
+        }
+        let before = &normalized[..idx];
+        let token_start = before
+            .rfind(|c: char| !c.is_alphanumeric())
+            .map(|pos| pos + before[pos..].chars().next().map_or(1, char::len_utf8))
+            .unwrap_or(0);
+        let prev_token = &before[token_start..];
+        if !prev_token.is_empty() && prev_token.chars().all(|c| c.is_ascii_digit()) {
+            continue;
+        }
+        let rest = &normalized[idx + ch.len_utf8()..];
+        if let Some(code) = read_code_after_separator(rest, true) {
+            push_unique_code(&mut codes, code);
+        }
+    }
+
+    // Sparse non-Latin OCR fallback: when English-only OCR (WinRT en-US or
+    // Tesseract eng) reads a CJK/Thai/Arabic Roblox modal like `(错误代码: 277)`,
+    // it often drops the non-Latin label and colon completely, leaving only
+    // `277)`. Accept a known error code immediately before `)` / `）` / `]`
+    // ONLY when the screen has very few ASCII words (< 3) and the token is not
+    // preceded by `(` (`HP (277)`) or `digit:` (`1:277`).
+    if codes.is_empty() {
+        let ascii_word_count = normalized
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .filter(|w| w.len() >= 2 && w.bytes().any(|b| b.is_ascii_alphabetic()))
+            .count();
+        if ascii_word_count < 3 {
+            for (close_idx, close_ch) in normalized.char_indices() {
+                if !matches!(close_ch, ')' | '）' | ']') {
+                    continue;
+                }
+                let before = normalized[..close_idx].trim_end();
+                let token_start = before
+                    .rfind(|c: char| !(c.is_ascii_alphanumeric() || c == '|'))
+                    .map(|idx| idx + before[idx..].chars().next().map_or(1, char::len_utf8))
+                    .unwrap_or(0);
+                let token = &before[token_start..];
+                let prefix = before[..token_start].trim_end();
+                if prefix
+                    .chars()
+                    .next_back()
+                    .is_some_and(|prev| matches!(prev, '(' | '（' | '[' | ':'))
+                {
+                    continue;
+                }
+                if let Some(code) = parse_ocr_error_code_token(token) {
+                    push_unique_code(&mut codes, code);
+                }
+            }
+        }
+    }
+
+    codes
+}
+
+/// Shared disconnect-screen phrase markers for UI hierarchy and OCR classification.
+/// Numeric Roblox error codes (264, 266, 267, 268, 270, 272, 273, 275, 277, 278,
+/// 279, 517, 529, 600, 610, 1026) are handled first by `extract_error_codes()`
+/// with word-boundary guards so words like "barcode: 277" cannot false-positive.
 const DISCONNECT_MARKERS: &[&str] = &[
     "lost connection to the game server",
     "lost connection to game server",
     "disconnected for being idle",
-    "error code: 266",
-    "error code 266",
-    "error code: 272",
-    "error code 272",
-    "error code: 277",
-    "error code 277",
-    "error 277",
-    "code:277",
-    "code: 277",
-    "error code: 278",
-    "error code 278",
-    "error 278",
-    "error code: 279",
-    "error code 279",
-    "error 279",
-    "code:279",
-    "code: 279",
-    "error code: 529",
-    "error code 529",
-    "error code: 1026",
-    "error code 1026",
     "disconnected from the game",
     "disconnected from this experience",
     "you were disconnected from this experience",
@@ -284,9 +523,30 @@ pub fn classify(xml: &str, expected_package: &str) -> Result<LoginState> {
         return Ok(LoginState::ChallengeRequired);
     }
 
-    // Roblox documents Error 267 and 600 as experience bans. Error 268 is
-    // a kick. Keep these separate so recovery can stop a banned/repeatedly
-    // kicked MuMu VM instead of retrying indefinitely.
+    // Language-agnostic error-code-first classification across visible text/webview
+    // nodes. Numeric Roblox error codes survive localized modals without requiring
+    // English phrases ("banned", "kicked", "lost connection").
+    let mut hierarchy_codes = Vec::new();
+    for node in &nodes {
+        if !(node.class.contains("textview") || node.class.contains("webview")) {
+            continue;
+        }
+        if !node.text.is_empty() {
+            for code in extract_error_codes(&node.text) {
+                push_unique_code(&mut hierarchy_codes, code);
+            }
+        }
+        if !node.content_desc.is_empty() {
+            for code in extract_error_codes(&node.content_desc) {
+                push_unique_code(&mut hierarchy_codes, code);
+            }
+        }
+    }
+    if let Some(state) = classify_error_codes(&hierarchy_codes) {
+        return Ok(state);
+    }
+
+    // Secondary English phrase classification when no numeric error code is present.
     let ban_phrases = [
         "banned from this experience",
         "you have been banned",
@@ -294,28 +554,10 @@ pub fn classify(xml: &str, expected_package: &str) -> Result<LoginState> {
         "permanently banned",
         "temporarily banned",
     ];
-    let ban_code_markers = [
-        "error code: 267",
-        "error code 267",
-        "code:267",
-        "code: 267",
-        "error code: 600",
-        "error code 600",
-        "code:600",
-        "code: 600",
-    ];
-    let has_ban_phrase = nodes.iter().any(|node| {
+    let experience_banned = nodes.iter().any(|node| {
         (node.class.contains("textview") || node.class.contains("webview"))
             && node.has_label(&ban_phrases)
     });
-    let has_ban_code_with_context = nodes.iter().any(|node| {
-        (node.class.contains("textview") || node.class.contains("webview"))
-            && node.has_label(&ban_code_markers)
-    }) && nodes.iter().any(|node| {
-        (node.class.contains("textview") || node.class.contains("webview"))
-            && node.has_label(&["banned", "disconnected from this experience"])
-    });
-    let experience_banned = has_ban_phrase || has_ban_code_with_context;
     if experience_banned {
         return Ok(LoginState::ExperienceBanned);
     }
@@ -329,19 +571,10 @@ pub fn classify(xml: &str, expected_package: &str) -> Result<LoginState> {
         "kicked from the game",
         "unexpected client behavior",
     ];
-    let kick_code_markers = ["error code: 268", "error code 268"];
-    let has_kick_phrase = nodes.iter().any(|node| {
+    let experience_kicked = nodes.iter().any(|node| {
         (node.class.contains("textview") || node.class.contains("webview"))
             && node.has_label(&kick_phrases)
     });
-    let has_kick_code_with_context = nodes.iter().any(|node| {
-        (node.class.contains("textview") || node.class.contains("webview"))
-            && node.has_label(&kick_code_markers)
-    }) && nodes.iter().any(|node| {
-        (node.class.contains("textview") || node.class.contains("webview"))
-            && node.has_label(&["kicked", "unexpected client behavior"])
-    });
-    let experience_kicked = has_kick_phrase || has_kick_code_with_context;
     if experience_kicked {
         return Ok(LoginState::ExperienceKicked);
     }
@@ -434,30 +667,23 @@ pub fn classify(xml: &str, expected_package: &str) -> Result<LoginState> {
 
 /// Classify OCR text from the foreground Roblox display. This is deliberately
 /// conservative: active-session evidence requires gameplay-like content, while
-/// recovery-grade disconnect evidence requires an explicit Roblox message.
+/// recovery-grade disconnect evidence prefers language-agnostic Roblox error codes
+/// first and falls back to explicit English modal phrases.
 pub fn classify_ocr(text: &str) -> LoginState {
     if text.is_empty() || text.len() > 32 * 1024 {
         return LoginState::Unknown;
     }
 
-    // Normalize whitespace directly into the zeroizing buffer. Collecting
-    // split tokens into a temporary Vec before joining added an allocation
-    // proportional to the number of OCR words on every visual probe.
-    let mut normalized = Zeroizing::new(String::with_capacity(text.len()));
-    let mut pending_space = false;
-    for character in text.chars() {
-        if character.is_whitespace() {
-            pending_space = !normalized.is_empty();
-        } else {
-            if pending_space {
-                normalized.push(' ');
-                pending_space = false;
-            }
-            normalized.push(character.to_ascii_lowercase());
-        }
-    }
+    let normalized = normalize_text_for_classification(text);
     if normalized.is_empty() {
         return LoginState::Unknown;
+    }
+
+    // Error-code-first classification works across localized Roblox UIs without
+    // requiring English sentences.
+    let codes = extract_error_codes(&normalized);
+    if let Some(state) = classify_error_codes(&codes) {
+        return state;
     }
 
     let challenge_markers = [
@@ -481,20 +707,7 @@ pub fn classify_ocr(text: &str) -> LoginState {
         "permanently banned",
         "temporarily banned",
     ];
-    let ban_code_markers = [
-        "error code: 267",
-        "error code 267",
-        "code:267",
-        "code: 267",
-        "error code: 600",
-        "error code 600",
-        "code:600",
-        "code: 600",
-    ];
-    let has_ban_code = contains_any(&normalized, &ban_code_markers);
-    if contains_any(&normalized, &ban_markers)
-        || (has_ban_code && (normalized.contains("banned") || normalized.contains("disconnected")))
-    {
+    if contains_any(&normalized, &ban_markers) {
         return LoginState::ExperienceBanned;
     }
 
@@ -507,11 +720,7 @@ pub fn classify_ocr(text: &str) -> LoginState {
         "kicked from the game",
         "unexpected client behavior",
     ];
-    let kick_code_markers = ["error code: 268", "error code 268"];
-    if contains_any(&normalized, &kick_markers)
-        || (contains_any(&normalized, &kick_code_markers)
-            && (normalized.contains("kicked") || normalized.contains("unexpected client behavior")))
-    {
+    if contains_any(&normalized, &kick_markers) {
         return LoginState::ExperienceKicked;
     }
 
@@ -851,7 +1060,20 @@ mod tests {
             assert_eq!(classify(&xml).unwrap(), LoginState::ExperienceBanned);
             let code_only =
                 hierarchy(r#"<node class="android.widget.TextView" text="Error Code: 267"/>"#);
-            assert_eq!(classify(&code_only).unwrap(), LoginState::Unknown);
+            assert_eq!(classify(&code_only).unwrap(), LoginState::ExperienceBanned);
+            let localized_kick =
+                hierarchy(r#"<node class="android.widget.TextView" text="(Код ошибки: 268)"/>"#);
+            assert_eq!(
+                classify(&localized_kick).unwrap(),
+                LoginState::ExperienceKicked
+            );
+            let localized_disconnect = hierarchy(
+                r#"<node class="android.widget.TextView" text="Desconectado (Código de error: 277)"/>"#,
+            );
+            assert_eq!(
+                classify(&localized_disconnect).unwrap(),
+                LoginState::ExperienceDisconnected
+            );
         }
     }
 
@@ -867,8 +1089,120 @@ mod tests {
                 "kick fixture: {text}"
             );
         }
-        assert_eq!(classify_ocr("Error Code: 267"), LoginState::Unknown);
-        assert_eq!(classify_ocr("Error Code: 268"), LoginState::Unknown);
+        assert_eq!(
+            classify_ocr("Error Code: 267"),
+            LoginState::ExperienceBanned
+        );
+        assert_eq!(
+            classify_ocr("Error Code: 600"),
+            LoginState::ExperienceBanned
+        );
+        assert_eq!(
+            classify_ocr("Error Code: 268"),
+            LoginState::ExperienceKicked
+        );
+        assert_eq!(classify_ocr("Error Code: 610"), LoginState::NetworkError);
+    }
+
+    #[test]
+    fn classifies_localized_and_noisy_ocr_error_codes_without_english_phrases() {
+        let fixtures = [
+            // Russian
+            (
+                "Отключено Пожалуйста проверьте подключение (Код ошибки: 277)",
+                LoginState::ExperienceDisconnected,
+            ),
+            ("(Код ошибки: 267)", LoginState::ExperienceBanned),
+            ("(Код ошибки: 268)", LoginState::ExperienceKicked),
+            // Spanish & Portuguese
+            (
+                "Desconectado (Código de error: 277)",
+                LoginState::ExperienceDisconnected,
+            ),
+            (
+                "Desconectado (Código de erro: 279)",
+                LoginState::ExperienceDisconnected,
+            ),
+            // Vietnamese, Indonesian, Turkish, French, German
+            (
+                "Ngắt kết nối (Mã lỗi: 278)",
+                LoginState::ExperienceDisconnected,
+            ),
+            (
+                "Terputus (Kode Kesalahan: 268)",
+                LoginState::ExperienceKicked,
+            ),
+            (
+                "Bağlantı kesildi (Hata Kodu: 275)",
+                LoginState::ExperienceDisconnected,
+            ),
+            (
+                "Déconnecté (Code d'erreur: 517)",
+                LoginState::ExperienceDisconnected,
+            ),
+            ("Fehlercode: 264", LoginState::ExperienceDisconnected),
+            // CJK & Arabic
+            (
+                "已断开连接 (错误代码: 277)",
+                LoginState::ExperienceDisconnected,
+            ),
+            (
+                "切断されました (エラーコード：277）",
+                LoginState::ExperienceDisconnected,
+            ),
+            (
+                "연결이 끊어졌습니다 (오류 코드: 273)",
+                LoginState::ExperienceDisconnected,
+            ),
+            // Garbled non-Latin prefix from English-only Tesseract/WinRT OCR
+            ("Kog owu6ku: 277)", LoginState::ExperienceDisconnected),
+            (
+                "OTKmoqeHO Bbl 6blJlV1 VICK,moqeHbl 3Toro nneVlca. (KOA OUJV16KV1: 267)",
+                LoginState::ExperienceBanned,
+            ),
+            ("OUJV16KV1: 267)", LoginState::ExperienceBanned),
+            ("??????? : 268)", LoginState::ExperienceKicked),
+            ("????? ; 600)", LoginState::ExperienceBanned),
+            // CJK/Thai/Arabic modals where English OCR drops every non-Latin glyph and the colon
+            ("277)", LoginState::ExperienceDisconnected),
+            ("267)", LoginState::ExperienceBanned),
+            ("268)", LoginState::ExperienceKicked),
+            ("600）", LoginState::ExperienceBanned),
+            // OCR punctuation / spacing / digit confusion noise
+            ("Err0r Code; 277", LoginState::ExperienceDisconnected),
+            ("ERRORCODE:279", LoginState::ExperienceDisconnected),
+            ("Error Code: 27O", LoginState::ExperienceDisconnected),
+            ("Error Code: 6OO", LoginState::ExperienceBanned),
+            ("Error Code: 610", LoginState::NetworkError),
+            ("Error Code: 529", LoginState::ExperienceDisconnected),
+        ];
+
+        for (text, expected) in fixtures {
+            assert_eq!(classify_ocr(text), expected, "i18n/noise fixture: {text}");
+        }
+    }
+
+    #[test]
+    fn rejects_non_modal_numbers_and_false_positive_code_contexts() {
+        for text in [
+            "Level 277",
+            "HP (277)",
+            "Players: 267 / 600",
+            "Score: 268",
+            "Timer (1:277)",
+            "1:277)",
+            "12:277)",
+            "Barcode: 277",
+            "Encode 268",
+            "The ban list was updated",
+            "A player kicked the ball",
+        ] {
+            assert_eq!(
+                classify_ocr(text),
+                LoginState::Unknown,
+                "false-positive guard: {text}"
+            );
+        }
     }
 
     #[test]

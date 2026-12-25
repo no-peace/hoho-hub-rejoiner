@@ -738,6 +738,8 @@ pub(super) fn show_config(paths: &AppPaths) -> Result<()> {
         "Disconnect confirmations   {}",
         config.global.disconnect_confirmations
     );
+    println!("OCR engine                 {}", config.global.ocr_engine);
+    println!("OCR scan region            {}", config.global.ocr_region);
     println!(
         "Maximum backoff            {}s",
         config.global.max_backoff_seconds
@@ -874,6 +876,75 @@ pub(super) fn configure_speed(
         config.global.disconnect_confirmations,
         config.global.recovery_cooldown_seconds,
         config.global.loading_timeout_seconds,
+    ));
+    Ok(())
+}
+
+pub(super) fn configure_ocr(
+    paths: &AppPaths,
+    engine: Option<&str>,
+    region: Option<&str>,
+    #[cfg(windows)] install_fallback: bool,
+) -> Result<()> {
+    #[cfg(windows)]
+    if install_fallback {
+        ui::info(
+            "Installing local Tesseract OCR fallback via winget (UB-Mannheim.TesseractOCR)...",
+        );
+        let installed = crate::ocr::install_windows_tesseract_fallback()?;
+        ui::success(&format!(
+            "Tesseract OCR fallback ready at {}",
+            installed.display()
+        ));
+    }
+
+    let mut config = AppConfig::load(&paths.config_file)?;
+    let mut changed = false;
+
+    if let Some(value) = engine {
+        config.global.ocr_engine = value.trim().to_ascii_lowercase();
+        changed = true;
+    }
+    if let Some(value) = region {
+        let normalized = value.trim().to_ascii_lowercase();
+        config.global.ocr_region = if normalized == "modal" || normalized == "modal-only" {
+            "center".into()
+        } else {
+            normalized
+        };
+        changed = true;
+    }
+
+    if !changed {
+        let active_engine = crate::ocr::OcrEngineMode::from_config(&config.global.ocr_engine);
+        let ready = crate::ocr::is_available_for(active_engine);
+        ui::info("Current disconnect-screen OCR settings:");
+        println!("  OCR engine      {}", config.global.ocr_engine);
+        println!("  OCR region      {}", config.global.ocr_region);
+        println!(
+            "  Status          {}",
+            if active_engine == crate::ocr::OcrEngineMode::Off {
+                "disabled (crash-only mode)"
+            } else if ready {
+                "ready"
+            } else {
+                "unavailable"
+            }
+        );
+        println!();
+        println!("Examples:");
+        println!("  rejoiner config ocr --engine auto --region center");
+        println!("  rejoiner config ocr --engine off");
+        #[cfg(windows)]
+        println!("  rejoiner config ocr --install-fallback");
+        return Ok(());
+    }
+
+    config.validate()?;
+    config.save(&paths.config_file)?;
+    ui::success(&format!(
+        "OCR settings saved · engine={} · region={}",
+        config.global.ocr_engine, config.global.ocr_region
     ));
     Ok(())
 }
