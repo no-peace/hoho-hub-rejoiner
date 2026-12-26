@@ -36,7 +36,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  * Watches configured Roblox packages for disconnect / error screens and crashes:
  *  1. Fast, throttled Accessibility tree checks (for native Android dialogs).
  *  2. Low-memory periodic on-device OCR (with optional modal center-crop).
- *  3. Full recovery on disconnect: force-stops Roblox cleanly via root or automated
+ *  3. Full recovery on disconnect: force-stops Roblox cleanly via automated
  *     App Info (never touching app storage or login data), then relaunches fresh.
  *     (Flaky in-game "Reconnect" button tapping has been removed.)
  *  4. Event-driven wake-up when Roblox leaves the screen for fast crash relaunch.
@@ -70,8 +70,29 @@ class RejoinAccessibilityService : AccessibilityService() {
         private const val KICK_WINDOW_MS = 10 * 60_000L
         private val BAN_CODES = setOf(267, 600)
         private val KICK_CODES = setOf(268)
-        private val DISCONNECT_CODES = setOf(264, 266, 270, 272, 273, 275, 277, 278, 279, 517, 529, 610, 1026)
+        private val DISCONNECT_CODES = setOf(
+            256, 257, 260, 261, 262, 264, 266, 269, 270, 271, 272, 273, 274, 275, 276,
+            277, 278, 279, 291, 292, 517, 529, 610, 769, 772, 1026,
+        )
         private val ALL_KNOWN_ERROR_CODES = BAN_CODES + KICK_CODES + DISCONNECT_CODES
+        private val HOME_PHRASE_MARKERS = listOf(
+            "search games",
+            "recommended for you",
+            "continue playing",
+            "roblox is now roblox-vng",
+            "go to roblox-vng app",
+        )
+        private val HOME_WORD_MARKERS = setOf(
+            "discover",
+            "home",
+            "charts",
+            "avatar",
+            "robux",
+            "friends",
+            "marketplace",
+            "messages",
+            "profile",
+        )
         private val ERROR_CODE_LABEL_PREFIXES = listOf(
             "error code",
             "errorcode",
@@ -197,6 +218,7 @@ class RejoinAccessibilityService : AccessibilityService() {
     private var consecutiveUnreadable = 0
     private var loadingScreenSinceMs = 0L
     private var consecutiveLoadingScans = 0
+    private var consecutiveHomeScans = 0
     private val recentRecoveryTimestamps = ArrayDeque<Long>()
     private val recentKickTimestamps = ArrayDeque<Long>()
     private var recoveryInProgress = false
@@ -560,7 +582,46 @@ class RejoinAccessibilityService : AccessibilityService() {
     ): String? {
         if (normalizedText.isBlank()) return null
         val code = extractedCodes.firstOrNull { it in DISCONNECT_CODES }
-        return code?.let { "error code: $it" }
+        if (code != null) return "error code: $code"
+        if (containsRuleWithBoundary(normalizedText, "disconnected") &&
+            (normalizedText.contains("check your internet") ||
+                normalizedText.contains("reconnect") ||
+                normalizedText.contains("try again") ||
+                normalizedText.contains("unknown error") ||
+                normalizedText.contains("error code") ||
+                normalizedText.contains("code:") ||
+                containsRuleWithBoundary(normalizedText, "leave"))
+        ) {
+            return "disconnected modal"
+        }
+        return null
+    }
+
+    private fun detectHomeScreen(normalizedText: String): Boolean {
+        if (normalizedText.isBlank()) return false
+        if (normalizedText.contains("roblox is now roblox-vng") ||
+            normalizedText.contains("go to roblox-vng app")
+        ) {
+            return true
+        }
+        var markers = HOME_PHRASE_MARKERS.count { normalizedText.contains(it) }
+        val seenWords = HashSet<String>(4)
+        var wordStart = -1
+        for (i in 0..normalizedText.length) {
+            val isWordChar = i < normalizedText.length &&
+                (normalizedText[i].isLetterOrDigit())
+            if (isWordChar) {
+                if (wordStart < 0) wordStart = i
+            } else if (wordStart >= 0) {
+                val token = normalizedText.substring(wordStart, i)
+                if (token in HOME_WORD_MARKERS && seenWords.add(token)) {
+                    markers++
+                    if (markers >= 2) return true
+                }
+                wordStart = -1
+            }
+        }
+        return markers >= 2
     }
 
     private fun pruneWindow(queue: ArrayDeque<Long>, nowMs: Long, windowMs: Long) {
@@ -791,6 +852,7 @@ class RejoinAccessibilityService : AccessibilityService() {
                     wasTargetVisible = false
                     consecutiveOcrBad = 0
                     consecutiveAbsent = 0
+                    consecutiveHomeScans = 0
                     ScreenOcrHelper.release()
                     statusOverlay?.hide()
                     stopForegroundNotification()
@@ -811,6 +873,7 @@ class RejoinAccessibilityService : AccessibilityService() {
                 if (!isScreenInteractive()) {
                     consecutiveOcrBad = 0
                     consecutiveAbsent = 0
+                    consecutiveHomeScans = 0
                     loadingScreenSinceMs = 0L
                     consecutiveLoadingScans = 0
                     ScreenOcrHelper.release()
@@ -980,7 +1043,6 @@ class RejoinAccessibilityService : AccessibilityService() {
                 val ocr = ScreenOcrHelper.scanScreen(
                     service = this@RejoinAccessibilityService,
                     displayId = targetWin.displayId,
-                    allowRootFallback = cfg.useRoot,
                     centerCrop = cfg.ocrCenterCrop,
                 )
 
@@ -989,6 +1051,7 @@ class RejoinAccessibilityService : AccessibilityService() {
                 val banMatch = if (ocrText.isNotBlank()) detectExplicitBan(ocrText, ocrCodes) else null
                 if (banMatch != null) {
                     consecutiveOcrBad = 0
+                    consecutiveHomeScans = 0
                     handleExperienceBanDetected(cfg, banMatch, "OCR")
                     waitOrWake(OCR_INTERVAL_IDLE_MS)
                     continue
@@ -1008,6 +1071,7 @@ class RejoinAccessibilityService : AccessibilityService() {
                     val isLoadingScreen = ocrText.isNotBlank() &&
                         LOADING_STALL_MARKERS.any { ocrText.contains(it) }
                     if (isLoadingScreen) {
+                        consecutiveHomeScans = 0
                         val nowMs = System.currentTimeMillis()
                         if (loadingScreenSinceMs == 0L) {
                             loadingScreenSinceMs = nowMs
@@ -1054,6 +1118,48 @@ class RejoinAccessibilityService : AccessibilityService() {
                         consecutiveLoadingScans = 0
                     }
 
+                    if (RejoinEngine.millisSinceLastLaunch() >= COLD_LAUNCH_GRACE_MS &&
+                        detectHomeScreen(ocrText)
+                    ) {
+                        consecutiveHomeScans++
+                        val homeChecksNeeded = requiredChecks.coerceAtLeast(2)
+                        if (consecutiveHomeScans >= homeChecksNeeded &&
+                            !recoveryInProgress &&
+                            RejoinEngine.canRejoinNow(cfg.rejoinCooldownSeconds)
+                        ) {
+                            consecutiveHomeScans = 0
+                            recoveryInProgress = true
+                            try {
+                                val latestCfg = ConfigStore.load(this@RejoinAccessibilityService)
+                                if (latestCfg.enabled) {
+                                    performDisconnectRecovery(
+                                        cfg = latestCfg,
+                                        matchedRule = "Roblox Home screen",
+                                        sourceLabel = "OCR",
+                                    )
+                                }
+                            } catch (e: Exception) {
+                                Log.w(TAG, "Home screen recovery error", e)
+                                EventLogStore.record(
+                                    fullMessage = "Home screen recovery error: ${e.message ?: "unknown"}",
+                                    hudMessage = "Recovery error",
+                                )
+                            } finally {
+                                recoveryInProgress = false
+                            }
+                            waitOrWake((cfg.rejoinCooldownSeconds * 1_000L).coerceAtLeast(COLD_LAUNCH_GRACE_MS))
+                            continue
+                        }
+                        updateStatusBadge(
+                            StatusOverlayManager.State.RECOVERING,
+                            "On Home screen ($consecutiveHomeScans/$homeChecksNeeded)…",
+                        )
+                        waitOrWake(suspectDelayMs)
+                        continue
+                    } else {
+                        consecutiveHomeScans = 0
+                    }
+
                     updateStatusBadge(StatusOverlayManager.State.RUNNING, "Roblox running · OK")
                     waitOrWake(healthyDelayMs)
                     continue
@@ -1061,6 +1167,7 @@ class RejoinAccessibilityService : AccessibilityService() {
 
                 loadingScreenSinceMs = 0L
                 consecutiveLoadingScans = 0
+                consecutiveHomeScans = 0
 
                 consecutiveOcrBad++
                 Log.i(
@@ -1111,7 +1218,7 @@ class RejoinAccessibilityService : AccessibilityService() {
 
     /**
      * Full disconnect recovery pipeline (no flaky Reconnect button taps, never clears storage/cache):
-     *  1. Force-stops Roblox cleanly via root shell (if enabled & available) or automated Android App Info.
+     *  1. Force-stops Roblox cleanly via automated Android App Info.
      *  2. Relaunches the saved experience fresh with FLAG_ACTIVITY_CLEAR_TASK.
      *  3. Logs every real step accurately into [EventLogStore].
      */
@@ -1144,58 +1251,45 @@ class RejoinAccessibilityService : AccessibilityService() {
         )
 
         var forceStopped = false
-
-        if (cfg.useRoot) {
-            forceStopped = RootHelper.forceStop(cfg.packageName)
-            if (forceStopped) {
-                EventLogStore.record(
-                    fullMessage = "Force-stopped Roblox (root)",
-                    hudMessage = "Force-stopped (root)",
+        automatedResetInProgress = true
+        try {
+            val res = withTimeoutOrNull(12_000L) {
+                AppResetHelper.forceStopViaAppInfo(
+                    service = this@RejoinAccessibilityService,
+                    targetPackage = cfg.packageName,
+                    isStillEnabled = { ConfigStore.load(this@RejoinAccessibilityService).enabled },
                 )
             }
+            if (res == null) {
+                Log.w(TAG, "App Info force-stop hit 12s safety timeout — falling back to fresh launch")
+            } else if (res.aborted) {
+                Log.i(TAG, "Force-stop aborted because monitoring was stopped")
+                return
+            } else {
+                forceStopped = res.forceStopped
+            }
+        } finally {
+            automatedResetInProgress = false
         }
 
-        if (!forceStopped) {
-            automatedResetInProgress = true
+        if (forceStopped) {
+            Log.i(TAG, "App Info force-stop succeeded for ${cfg.packageName}")
+            EventLogStore.record(
+                fullMessage = "Force-stopped Roblox",
+                hudMessage = "Force-stopped Roblox",
+            )
+        } else {
+            Log.w(TAG, "App Info force-stop skipped/unconfirmed for ${cfg.packageName} — falling back to Home + fresh task relaunch")
+            // Fallback: move Roblox out of foreground before fresh CLEAR_TASK launch.
             try {
-                val res = withTimeoutOrNull(12_000L) {
-                    AppResetHelper.forceStopViaAppInfo(
-                        service = this@RejoinAccessibilityService,
-                        targetPackage = cfg.packageName,
-                        isStillEnabled = { ConfigStore.load(this@RejoinAccessibilityService).enabled },
-                    )
-                }
-                if (res == null) {
-                    Log.w(TAG, "App Info force-stop hit 12s safety timeout — falling back to fresh launch")
-                } else if (res.aborted) {
-                    Log.i(TAG, "Force-stop aborted because monitoring was stopped")
-                    return
-                } else {
-                    forceStopped = res.forceStopped
-                }
-            } finally {
-                automatedResetInProgress = false
+                performGlobalAction(GLOBAL_ACTION_HOME)
+            } catch (_: Exception) {
             }
-
-            if (forceStopped) {
-                Log.i(TAG, "App Info force-stop succeeded for ${cfg.packageName}")
-                EventLogStore.record(
-                    fullMessage = "Force-stopped Roblox",
-                    hudMessage = "Force-stopped Roblox",
-                )
-            } else {
-                Log.w(TAG, "App Info force-stop skipped/unconfirmed for ${cfg.packageName} — falling back to Home + fresh task relaunch")
-                // Fallback: move Roblox out of foreground before fresh CLEAR_TASK launch.
-                try {
-                    performGlobalAction(GLOBAL_ACTION_HOME)
-                } catch (_: Exception) {
-                }
-                delay(450L)
-                EventLogStore.record(
-                    fullMessage = "App Info force-stop skipped — fresh task relaunch",
-                    hudMessage = "Fresh relaunch fallback",
-                )
-            }
+            delay(450L)
+            EventLogStore.record(
+                fullMessage = "App Info force-stop skipped — fresh task relaunch",
+                hudMessage = "Fresh relaunch fallback",
+            )
         }
 
         val latestCfg = ConfigStore.load(this)
@@ -1206,7 +1300,6 @@ class RejoinAccessibilityService : AccessibilityService() {
         val launched = RejoinEngine.launchDeeplink(
             ctx = this,
             cfg = latestCfg,
-            skipRootForceStop = true,
             clearTask = true,
             webhookMessage = "Detected '$matchedRule' ($sourceLabel) -> $resetDetail -> relaunched ${latestCfg.packageName}",
         )

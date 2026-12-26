@@ -178,13 +178,16 @@ struct Runtime {
     loading_screen_since: Option<Instant>,
     loading_stall_detected: bool,
     session_disconnect_checks: u32,
+    home_screen_checks: u32,
     session_recovery_until: Option<Instant>,
     session_kick_count: u32,
     last_kick_at: Option<Instant>,
     session_kick_pending: bool,
     session_kick_latched: bool,
-    /// Timestamps of automatic recoveries (disconnect, loading stall, kick rejoin, process-absence relaunch) in the rolling window.
+    /// Timestamps of automatic recoveries (disconnect, loading stall, Home screen, kick rejoin, process-absence relaunch) in the rolling window.
     recent_recovery_timestamps: Vec<Instant>,
+    consecutive_launch_failures: u32,
+    last_vm_restart_at: Option<Instant>,
     terminal_failure_pending: bool,
     terminal_failure_reason: String,
     terminal_stopped: bool,
@@ -263,12 +266,15 @@ pub fn run(
                 loading_screen_since: None,
                 loading_stall_detected: false,
                 session_disconnect_checks: 0,
+                home_screen_checks: 0,
                 session_recovery_until: None,
                 session_kick_count: 0,
                 last_kick_at: None,
                 session_kick_pending: false,
                 session_kick_latched: false,
                 recent_recovery_timestamps: Vec::new(),
+                consecutive_launch_failures: 0,
+                last_vm_restart_at: None,
                 terminal_failure_pending: false,
                 terminal_failure_reason: String::new(),
                 terminal_stopped: false,
@@ -387,20 +393,31 @@ pub fn run(
                 );
             }
             Err(error) => {
-                let detail = record_device_error(runtime, &config.global, &error);
-                push_activity(
-                    &mut activity,
-                    started_at,
-                    in_hud,
-                    ui::Tone::Amber,
-                    format!("{} · {detail}", runtime.state.name),
-                );
-                let _ = webhook.notify(
-                    "Device temporarily unavailable",
-                    &format!("{}\n{detail}", runtime.state.name),
-                    &format!("device-unavailable:{}", runtime.state.name),
-                );
-                let _ = append_event(paths, &format!("{}: {detail}", runtime.state.name));
+                if is_background_vm_transition(&error) {
+                    record_background_vm_transition(runtime, Instant::now(), &error);
+                    push_activity(
+                        &mut activity,
+                        started_at,
+                        in_hud,
+                        ui::Tone::Cyan,
+                        format!("{} · {}", runtime.state.name, runtime.state.last_error),
+                    );
+                } else {
+                    let detail = record_device_error(runtime, &config.global, &error);
+                    push_activity(
+                        &mut activity,
+                        started_at,
+                        in_hud,
+                        ui::Tone::Amber,
+                        format!("{} · {detail}", runtime.state.name),
+                    );
+                    let _ = webhook.notify(
+                        "Device temporarily unavailable",
+                        &format!("{}\n{detail}", runtime.state.name),
+                        &format!("device-unavailable:{}", runtime.state.name),
+                    );
+                    let _ = append_event(paths, &format!("{}: {detail}", runtime.state.name));
+                }
             }
         }
     }
@@ -486,10 +503,12 @@ pub fn run(
             if runtime.terminal_stopped {
                 continue;
             }
-            if runtime.state.state == "device unavailable"
-                && runtime
-                    .cooldown_until
-                    .is_some_and(|deadline| now < deadline)
+            if matches!(
+                runtime.state.state.as_str(),
+                "device unavailable" | "restarting VM" | "starting"
+            ) && runtime
+                .cooldown_until
+                .is_some_and(|deadline| now < deadline)
             {
                 continue;
             }
@@ -510,6 +529,7 @@ pub fn run(
                             runtime.last_session_observation = None;
                             runtime.last_session_observation_at = None;
                             runtime.session_disconnect_checks = 0;
+                            runtime.home_screen_checks = 0;
                         } else {
                             let (new_kick_observation, kick_latched) =
                                 kick_screen_transition(runtime.session_kick_latched, observation);
@@ -527,6 +547,7 @@ pub fn run(
                                     // Manual recovery confirmed: clear non-terminal failure pause.
                                     runtime.state.state = "running".into();
                                     runtime.state.consecutive_failures = 0;
+                                    runtime.consecutive_launch_failures = 0;
                                     runtime.state.last_error.clear();
                                     runtime.session_recovery_until = None;
                                 }
@@ -534,6 +555,7 @@ pub fn run(
                                 && matches!(
                                     observation,
                                     crate::login_state::LoginState::ExperienceDisconnected
+                                        | crate::login_state::LoginState::HomeScreen
                                         | crate::login_state::LoginState::NetworkError
                                         | crate::login_state::LoginState::LoggedOut
                                         | crate::login_state::LoginState::ChallengeRequired
@@ -546,11 +568,13 @@ pub fn run(
                             match observation {
                                 crate::login_state::LoginState::ExperienceActive => {
                                     runtime.session_disconnect_checks = 0;
+                                    runtime.home_screen_checks = 0;
                                     runtime.loading_screen_since = None;
                                     runtime.loading_stall_detected = false;
                                 }
                                 crate::login_state::LoginState::Loading => {
                                     runtime.session_disconnect_checks = 0;
+                                    runtime.home_screen_checks = 0;
                                     let since = *runtime.loading_screen_since.get_or_insert(now);
                                     let stall_limit = loading_stall_timeout(&config.global);
                                     if now.duration_since(since) >= stall_limit {
@@ -561,11 +585,28 @@ pub fn run(
                                 | crate::login_state::LoginState::NetworkError => {
                                     runtime.loading_screen_since = None;
                                     runtime.loading_stall_detected = false;
+                                    runtime.home_screen_checks = 0;
                                     runtime.session_disconnect_checks =
                                         runtime.session_disconnect_checks.saturating_add(1);
                                 }
+                                crate::login_state::LoginState::HomeScreen => {
+                                    runtime.session_disconnect_checks = 0;
+                                    runtime.loading_screen_since = None;
+                                    runtime.loading_stall_detected = false;
+                                    if home_screen_past_startup_grace(
+                                        runtime.running_since,
+                                        runtime.session_recovery_until,
+                                        now,
+                                    ) {
+                                        runtime.home_screen_checks =
+                                            runtime.home_screen_checks.saturating_add(1);
+                                    } else {
+                                        runtime.home_screen_checks = 0;
+                                    }
+                                }
                                 crate::login_state::LoginState::LoggedOut => {
                                     runtime.session_disconnect_checks = 0;
+                                    runtime.home_screen_checks = 0;
                                     runtime.loading_screen_since = None;
                                     runtime.loading_stall_detected = false;
                                     let msg =
@@ -583,6 +624,7 @@ pub fn run(
                                 }
                                 crate::login_state::LoginState::ChallengeRequired => {
                                     runtime.session_disconnect_checks = 0;
+                                    runtime.home_screen_checks = 0;
                                     runtime.loading_screen_since = None;
                                     runtime.loading_stall_detected = false;
                                     let msg = "Roblox requires manual verification/CAPTCHA.";
@@ -599,6 +641,7 @@ pub fn run(
                                 }
                                 crate::login_state::LoginState::ExperienceKicked => {
                                     runtime.session_disconnect_checks = 0;
+                                    runtime.home_screen_checks = 0;
                                     runtime.loading_screen_since = None;
                                     runtime.loading_stall_detected = false;
                                     if new_kick_observation {
@@ -618,6 +661,7 @@ pub fn run(
                                 }
                                 crate::login_state::LoginState::ExperienceBanned => {
                                     runtime.session_disconnect_checks = 0;
+                                    runtime.home_screen_checks = 0;
                                     runtime.loading_screen_since = None;
                                     runtime.loading_stall_detected = false;
                                     runtime.terminal_failure_pending = true;
@@ -626,6 +670,7 @@ pub fn run(
                                 }
                                 _ => {
                                     runtime.session_disconnect_checks = 0;
+                                    runtime.home_screen_checks = 0;
                                     runtime.loading_screen_since = None;
                                     runtime.loading_stall_detected = false;
                                 }
@@ -647,6 +692,7 @@ pub fn run(
                         runtime.last_session_observation = None;
                         runtime.last_session_observation_at = None;
                         runtime.session_disconnect_checks = 0;
+                        runtime.home_screen_checks = 0;
                     }
                     Err(TryRecvError::Empty) => {
                         if session_probe_timed_out(runtime.session_probe_started_at, now) {
@@ -654,6 +700,7 @@ pub fn run(
                             runtime.last_session_observation = None;
                             runtime.last_session_observation_at = None;
                             runtime.session_disconnect_checks = 0;
+                            runtime.home_screen_checks = 0;
                         }
                         // Keep the receiver while the worker is still running. This
                         // bounds each target to one probe thread, even if ADB hangs.
@@ -671,6 +718,7 @@ pub fn run(
                         runtime.last_session_observation = None;
                         runtime.last_session_observation_at = None;
                         runtime.session_disconnect_checks = 0;
+                        runtime.home_screen_checks = 0;
                     }
                 }
             }
@@ -851,6 +899,8 @@ pub fn run(
                             let _ = append_event(paths, &detail);
                         }
                         Err(error) => {
+                            runtime.consecutive_launch_failures =
+                                runtime.consecutive_launch_failures.saturating_add(1);
                             runtime.session_recovery_until = Some(
                                 now + retry_delay(
                                     &config.global,
@@ -864,6 +914,15 @@ pub fn run(
                                 paths,
                                 &format!("{}: {}", runtime.target.name, runtime.state.last_error),
                             );
+                            let _ = maybe_trigger_vm_auto_restart(
+                                runtime,
+                                now,
+                                started_at,
+                                in_hud,
+                                &mut activity,
+                                &mut webhook,
+                                paths,
+                            );
                         }
                     }
                     // Do not run the process-absence recovery path in the same
@@ -871,7 +930,10 @@ pub fn run(
                     continue;
                 }
             }
-            let recovering_from_device_error = runtime.state.state == "device unavailable";
+            let recovering_from_device_error = matches!(
+                runtime.state.state.as_str(),
+                "device unavailable" | "restarting VM" | "starting"
+            );
             let alive = match runtime.backend.is_process_running(&runtime.target.package) {
                 Ok(alive) => {
                     if recovering_from_device_error {
@@ -882,20 +944,24 @@ pub fn run(
                 }
                 Err(error) => {
                     runtime.running_since = None;
-                    let detail = record_device_error(runtime, &config.global, &error);
-                    push_activity(
-                        &mut activity,
-                        started_at,
-                        in_hud,
-                        ui::Tone::Amber,
-                        format!("{} · {detail}", runtime.target.name),
-                    );
-                    let _ = webhook.notify(
-                        "Device temporarily unavailable",
-                        &format!("{}\n{detail}", runtime.target.name),
-                        &format!("device-unavailable:{}", runtime.target.name),
-                    );
-                    let _ = append_event(paths, &format!("{}: {detail}", runtime.target.name));
+                    if is_background_vm_transition(&error) {
+                        record_background_vm_transition(runtime, now, &error);
+                    } else {
+                        let detail = record_device_error(runtime, &config.global, &error);
+                        push_activity(
+                            &mut activity,
+                            started_at,
+                            in_hud,
+                            ui::Tone::Amber,
+                            format!("{} · {detail}", runtime.target.name),
+                        );
+                        let _ = webhook.notify(
+                            "Device temporarily unavailable",
+                            &format!("{}\n{detail}", runtime.target.name),
+                            &format!("device-unavailable:{}", runtime.target.name),
+                        );
+                        let _ = append_event(paths, &format!("{}: {detail}", runtime.target.name));
+                    }
                     continue;
                 }
             };
@@ -906,6 +972,7 @@ pub fn run(
                         || healthy_session_can_reset_failures(runtime.last_session_observation));
                 let sustained_no_error_reset = ocr_enabled
                     && runtime.session_disconnect_checks == 0
+                    && runtime.home_screen_checks == 0
                     && !runtime.loading_stall_detected
                     && runtime.loading_screen_since.is_none()
                     && healthy_session_can_reset_without_active_hud(
@@ -915,6 +982,7 @@ pub fn run(
                     );
                 if active_session_reset || sustained_no_error_reset {
                     runtime.state.consecutive_failures = 0;
+                    runtime.consecutive_launch_failures = 0;
                     if !runtime.state.state.starts_with("paused (") {
                         runtime.state.last_error.clear();
                         if matches!(
@@ -927,6 +995,7 @@ pub fn run(
                 }
                 runtime.launch_on_start = false;
                 if runtime.pending_launch_accepted {
+                    runtime.consecutive_launch_failures = 0;
                     let previous_total = runtime.state.launches_started;
                     runtime.state.launches_started = counted_launch_total(
                         runtime.state.launches_started,
@@ -971,8 +1040,12 @@ pub fn run(
                         config.global.disconnect_confirmations,
                     );
                     let trigger_loading_stall = runtime.loading_stall_detected;
+                    let trigger_home_screen = home_screen_confirmed(
+                        runtime.home_screen_checks,
+                        config.global.disconnect_confirmations,
+                    );
                     if !session_recovery_paused
-                        && (trigger_disconnect || trigger_loading_stall)
+                        && (trigger_disconnect || trigger_loading_stall || trigger_home_screen)
                         && runtime
                             .session_recovery_until
                             .is_none_or(|deadline| now >= deadline)
@@ -1010,12 +1083,14 @@ pub fn run(
                             }
                         } else if !try_record_recovery(&mut runtime.recent_recovery_timestamps, now)
                         {
-                            stop_target_on_recovery_limit(
-                                runtime,
-                                "disconnect/loading stall",
-                                &mut webhook,
-                                paths,
-                            );
+                            let cause = if trigger_disconnect {
+                                "disconnect"
+                            } else if trigger_loading_stall {
+                                "loading stall"
+                            } else {
+                                "Home screen"
+                            };
+                            stop_target_on_recovery_limit(runtime, cause, &mut webhook, paths);
                         } else {
                             runtime.state.consecutive_failures =
                                 runtime.state.consecutive_failures.saturating_add(1);
@@ -1034,6 +1109,7 @@ pub fn run(
                                     runtime.last_session_observation = None;
                                     runtime.last_session_observation_at = None;
                                     runtime.session_disconnect_checks = 0;
+                                    runtime.home_screen_checks = 0;
                                     runtime.loading_screen_since = None;
                                     runtime.loading_stall_detected = false;
                                     runtime.session_recovery_until =
@@ -1049,7 +1125,38 @@ pub fn run(
                                     );
                                     runtime.last_session_probe = Some(now);
                                     runtime.state.state = "rejoining".into();
-                                    if trigger_loading_stall && !trigger_disconnect {
+                                    if trigger_home_screen
+                                        && !trigger_disconnect
+                                        && !trigger_loading_stall
+                                    {
+                                        runtime.state.last_error = "Roblox stayed on the Home screen. Restarted; verifying experience reconnect...".into();
+                                        push_activity(
+                                            &mut activity,
+                                            started_at,
+                                            in_hud,
+                                            ui::Tone::Amber,
+                                            format!(
+                                                "{} · Roblox on Home screen — relaunching experience",
+                                                runtime.target.name
+                                            ),
+                                        );
+                                        let detail = format!(
+                                            "{} ({}) stayed on the Roblox Home screen across consecutive scans and was restarted to rejoin the experience.",
+                                            runtime.target.name, runtime.target.package
+                                        );
+                                        let _ = webhook.notify(
+                                            "Roblox Home screen — restarted",
+                                            &detail,
+                                            &format!("home-rejoin:{}", runtime.target.name),
+                                        );
+                                        let _ = append_event(
+                                            paths,
+                                            &format!(
+                                                "{}: Roblox restarted after sitting on Home screen; awaiting verification",
+                                                runtime.target.name
+                                            ),
+                                        );
+                                    } else if trigger_loading_stall && !trigger_disconnect {
                                         runtime.state.last_error = "Loading screen stalled. Roblox restarted; verifying experience reconnect...".into();
                                         let detail = format!("{} ({}) stayed stuck on a Roblox loading screen and was restarted.", runtime.target.name, runtime.target.package);
                                         let _ = webhook.notify(
@@ -1070,6 +1177,8 @@ pub fn run(
                                     }
                                 }
                                 Err(error) => {
+                                    runtime.consecutive_launch_failures =
+                                        runtime.consecutive_launch_failures.saturating_add(1);
                                     runtime.session_recovery_until = Some(
                                         now + retry_delay(
                                             &config.global,
@@ -1085,6 +1194,15 @@ pub fn run(
                                             "{}: session rejoin request failed: {}",
                                             runtime.target.name, runtime.state.last_error
                                         ),
+                                    );
+                                    let _ = maybe_trigger_vm_auto_restart(
+                                        runtime,
+                                        now,
+                                        started_at,
+                                        in_hud,
+                                        &mut activity,
+                                        &mut webhook,
+                                        paths,
                                     );
                                 }
                             }
@@ -1126,6 +1244,7 @@ pub fn run(
                         runtime.last_session_observation = None;
                         runtime.last_session_observation_at = None;
                         runtime.session_disconnect_checks = 0;
+                        runtime.home_screen_checks = 0;
                     }
                     if ocr_enabled
                         && session_probe_can_start(
@@ -1172,6 +1291,7 @@ pub fn run(
                 runtime.last_session_observation = None;
                 runtime.last_session_observation_at = None;
                 runtime.session_disconnect_checks = 0;
+                runtime.home_screen_checks = 0;
                 if !should_preserve_session_recovery_while_absent(runtime.loading_until, now) {
                     runtime.session_recovery_until = None;
                 }
@@ -1188,6 +1308,8 @@ pub fn run(
                 runtime.pending_launch_was_cold = false;
                 runtime.state.consecutive_failures =
                     runtime.state.consecutive_failures.saturating_add(1);
+                runtime.consecutive_launch_failures =
+                    runtime.consecutive_launch_failures.saturating_add(1);
                 runtime.state.last_error =
                     "Roblox process was not detected before the launch timeout".into();
                 runtime.state.state = "cooldown".into();
@@ -1205,6 +1327,15 @@ pub fn run(
                 let _ = append_event(
                     paths,
                     &format!("{}: launch verification timed out", runtime.target.name),
+                );
+                let _ = maybe_trigger_vm_auto_restart(
+                    runtime,
+                    now,
+                    started_at,
+                    in_hud,
+                    &mut activity,
+                    &mut webhook,
+                    paths,
                 );
                 continue;
             }
@@ -1255,20 +1386,24 @@ pub fn run(
             let was_running = match runtime.backend.is_process_running(&runtime.target.package) {
                 Ok(was_running) => was_running,
                 Err(error) => {
-                    let detail = record_device_error(runtime, &config.global, &error);
-                    push_activity(
-                        &mut activity,
-                        started_at,
-                        in_hud,
-                        ui::Tone::Amber,
-                        format!("{} · {detail}", runtime.target.name),
-                    );
-                    let _ = webhook.notify(
-                        "Device temporarily unavailable",
-                        &format!("{}\n{detail}", runtime.target.name),
-                        &format!("device-unavailable:{}", runtime.target.name),
-                    );
-                    let _ = append_event(paths, &format!("{}: {detail}", runtime.target.name));
+                    if is_background_vm_transition(&error) {
+                        record_background_vm_transition(runtime, now, &error);
+                    } else {
+                        let detail = record_device_error(runtime, &config.global, &error);
+                        push_activity(
+                            &mut activity,
+                            started_at,
+                            in_hud,
+                            ui::Tone::Amber,
+                            format!("{} · {detail}", runtime.target.name),
+                        );
+                        let _ = webhook.notify(
+                            "Device temporarily unavailable",
+                            &format!("{}\n{detail}", runtime.target.name),
+                            &format!("device-unavailable:{}", runtime.target.name),
+                        );
+                        let _ = append_event(paths, &format!("{}: {detail}", runtime.target.name));
+                    }
                     continue;
                 }
             };
@@ -1339,38 +1474,53 @@ pub fn run(
                     );
                 }
                 Err(error) => {
-                    runtime.state.consecutive_failures =
-                        runtime.state.consecutive_failures.saturating_add(1);
-                    runtime.missed_checks = 0;
-                    runtime.state.last_error = format!("{error:#}");
-                    runtime.state.state = "cooldown".into();
-                    runtime.cooldown_until = Some(
-                        Instant::now()
-                            + retry_delay(&config.global, runtime.state.consecutive_failures),
-                    );
-                    push_activity(
-                        &mut activity,
-                        started_at,
-                        in_hud,
-                        ui::Tone::Amber,
-                        format!("{} · {}", runtime.target.name, runtime.state.last_error),
-                    );
-                    let detail = format!(
-                        "{} ({})\n{}",
-                        runtime.target.name, runtime.target.package, runtime.state.last_error
-                    );
-                    let _ = webhook.notify(
-                        "Launch request failed",
-                        &detail,
-                        &format!("launch-failed:{}", runtime.target.name),
-                    );
-                    let _ = append_event(
-                        paths,
-                        &format!(
-                            "{}: launch request failed: {}",
-                            runtime.target.name, runtime.state.last_error
-                        ),
-                    );
+                    if is_background_vm_transition(&error) {
+                        record_background_vm_transition(runtime, now, &error);
+                    } else {
+                        runtime.state.consecutive_failures =
+                            runtime.state.consecutive_failures.saturating_add(1);
+                        runtime.consecutive_launch_failures =
+                            runtime.consecutive_launch_failures.saturating_add(1);
+                        runtime.missed_checks = 0;
+                        runtime.state.last_error = format!("{error:#}");
+                        runtime.state.state = "cooldown".into();
+                        runtime.cooldown_until = Some(
+                            Instant::now()
+                                + retry_delay(&config.global, runtime.state.consecutive_failures),
+                        );
+                        push_activity(
+                            &mut activity,
+                            started_at,
+                            in_hud,
+                            ui::Tone::Amber,
+                            format!("{} · {}", runtime.target.name, runtime.state.last_error),
+                        );
+                        let detail = format!(
+                            "{} ({})\n{}",
+                            runtime.target.name, runtime.target.package, runtime.state.last_error
+                        );
+                        let _ = webhook.notify(
+                            "Launch request failed",
+                            &detail,
+                            &format!("launch-failed:{}", runtime.target.name),
+                        );
+                        let _ = append_event(
+                            paths,
+                            &format!(
+                                "{}: launch request failed: {}",
+                                runtime.target.name, runtime.state.last_error
+                            ),
+                        );
+                        let _ = maybe_trigger_vm_auto_restart(
+                            runtime,
+                            now,
+                            started_at,
+                            in_hud,
+                            &mut activity,
+                            &mut webhook,
+                            paths,
+                        );
+                    }
                 }
             }
         }
@@ -1672,6 +1822,10 @@ const SESSION_KICK_RESET_WINDOW: Duration = Duration::from_secs(600);
 /// Match Android APK: stop after more than 5 automatic recoveries in 15 minutes.
 const MAX_RECOVERIES_IN_WINDOW: usize = 5;
 const RECOVERY_WINDOW: Duration = Duration::from_secs(15 * 60);
+const HOME_SCREEN_CONFIRMATIONS: u32 = 2;
+const HOME_SCREEN_STARTUP_GRACE: Duration = Duration::from_secs(20);
+const VM_AUTO_RESTART_FAILURE_THRESHOLD: u32 = 3;
+const VM_AUTO_RESTART_COOLDOWN: Duration = Duration::from_secs(30 * 60);
 
 fn session_probe_timed_out(started: Option<Instant>, now: Instant) -> bool {
     started.is_some_and(|started| now.saturating_duration_since(started) >= SESSION_PROBE_TIMEOUT)
@@ -1697,6 +1851,121 @@ fn loading_stall_timeout(config: &GlobalConfig) -> Duration {
 
 fn session_disconnect_confirmed(checks: u32, required: u32) -> bool {
     checks >= required.max(1)
+}
+
+fn home_screen_confirmed(checks: u32, required: u32) -> bool {
+    checks >= required.max(HOME_SCREEN_CONFIRMATIONS)
+}
+
+fn home_screen_past_startup_grace(
+    running_since: Option<Instant>,
+    session_recovery_until: Option<Instant>,
+    now: Instant,
+) -> bool {
+    running_since
+        .is_some_and(|since| now.saturating_duration_since(since) >= HOME_SCREEN_STARTUP_GRACE)
+        && session_recovery_until.is_none_or(|deadline| now >= deadline)
+}
+
+fn should_trigger_vm_auto_restart(
+    consecutive_launch_failures: u32,
+    last_vm_restart_at: Option<Instant>,
+    now: Instant,
+) -> bool {
+    consecutive_launch_failures >= VM_AUTO_RESTART_FAILURE_THRESHOLD
+        && last_vm_restart_at
+            .is_none_or(|last| now.saturating_duration_since(last) >= VM_AUTO_RESTART_COOLDOWN)
+}
+
+fn is_background_vm_transition(error: &anyhow::Error) -> bool {
+    let text = format!("{error:#}").to_ascii_lowercase();
+    text.contains("is restarting in the background")
+        || text.contains("is starting/connecting in the background")
+}
+
+fn record_background_vm_transition(runtime: &mut Runtime, now: Instant, error: &anyhow::Error) {
+    let detail = format!("{error:#}");
+    let restarting = detail
+        .to_ascii_lowercase()
+        .contains("is restarting in the background");
+    runtime.missed_checks = 0;
+    runtime.state.state = if restarting {
+        "restarting VM"
+    } else {
+        "starting"
+    }
+    .into();
+    runtime.state.last_error = detail;
+    runtime.session_probe_invalidated |= runtime.session_probe.is_some();
+    runtime.last_session_observation = None;
+    runtime.last_session_observation_at = None;
+    runtime.session_disconnect_checks = 0;
+    runtime.home_screen_checks = 0;
+    runtime.cooldown_until = Some(now + Duration::from_secs(3));
+}
+
+fn maybe_trigger_vm_auto_restart(
+    runtime: &mut Runtime,
+    now: Instant,
+    started_at: Instant,
+    in_hud: bool,
+    activity: &mut VecDeque<(ui::Tone, String)>,
+    webhook: &mut WebhookClient,
+    paths: &AppPaths,
+) -> bool {
+    if !should_trigger_vm_auto_restart(
+        runtime.consecutive_launch_failures,
+        runtime.last_vm_restart_at,
+        now,
+    ) {
+        return false;
+    }
+    match runtime.backend.request_vm_restart() {
+        Ok(true) => {
+            runtime.last_vm_restart_at = Some(now);
+            runtime.consecutive_launch_failures = 0;
+            runtime.missed_checks = 0;
+            runtime.loading_until = None;
+            runtime.session_recovery_until = None;
+            runtime.session_probe_invalidated |= runtime.session_probe.is_some();
+            runtime.last_session_observation = None;
+            runtime.last_session_observation_at = None;
+            runtime.session_disconnect_checks = 0;
+            runtime.home_screen_checks = 0;
+            runtime.state.state = "restarting VM".into();
+            runtime.state.last_error = format!(
+                "Restarting MuMu VM in background after {VM_AUTO_RESTART_FAILURE_THRESHOLD} failed launches..."
+            );
+            runtime.cooldown_until = Some(now + Duration::from_secs(5));
+            push_activity(
+                activity,
+                started_at,
+                in_hud,
+                ui::Tone::Amber,
+                format!("{} · {}", runtime.target.name, runtime.state.last_error),
+            );
+            let detail = format!(
+                "{} ({}) failed to launch {} times in a row. Initiated a non-blocking MuMu VM restart (max 1 per 30m).",
+                runtime.target.name, runtime.target.package, VM_AUTO_RESTART_FAILURE_THRESHOLD
+            );
+            let _ = webhook.notify(
+                "MuMu VM auto-restart started",
+                &detail,
+                &format!("vm-restart:{}", runtime.target.name),
+            );
+            let _ = append_event(paths, &detail);
+            true
+        }
+        Ok(false) => false,
+        Err(error) => {
+            let detail = format!(
+                "{}: automatic MuMu VM restart could not be started: {error:#}",
+                runtime.target.name
+            );
+            let _ = append_event(paths, &detail);
+            false
+        }
+    }
 }
 
 fn kick_screen_transition(
@@ -1766,6 +2035,7 @@ fn record_device_error(
         runtime.last_session_observation = None;
         runtime.last_session_observation_at = None;
         runtime.session_disconnect_checks = 0;
+        runtime.home_screen_checks = 0;
     }
     runtime.cooldown_until =
         Some(Instant::now() + retry_delay(config, runtime.state.consecutive_failures));
@@ -1900,6 +2170,7 @@ fn status_text(targets: &[Runtime]) -> String {
             "fixed" => "FIXED",
             "recovery unconfirmed" => "NOT FIXED",
             "rejoining" => "RECOVERING",
+            "restarting VM" => "RESTARTING",
             "cooldown" => "RETRY WAIT",
             "unavailable" => "OFFLINE",
             other => other,
@@ -2003,7 +2274,12 @@ fn status_dashboard_hud_for_size(
         .count();
     let recovering = targets
         .iter()
-        .filter(|s| matches!(s.state.as_str(), "rejoining" | "launching" | "suspect"))
+        .filter(|s| {
+            matches!(
+                s.state.as_str(),
+                "rejoining" | "launching" | "suspect" | "restarting VM"
+            )
+        })
         .count();
     let failed = targets.iter().filter(|s| needs_attention(&s.state)).count();
 
@@ -2115,6 +2391,7 @@ fn status_dashboard_hud_for_size(
             "running" => ("● RUNNING", ui::Tone::Green),
             "fixed" => ("✓ FIXED", ui::Tone::Green),
             "rejoining" => ("◌ RECOVERING", ui::Tone::Amber),
+            "restarting VM" => ("◌ RESTARTING", ui::Tone::Amber),
             "launching" => ("◌ LAUNCHING", ui::Tone::Cyan),
             "suspect" => ("◌ CHECKING", ui::Tone::Amber),
             "cooldown" => ("! RETRY WAIT", ui::Tone::Amber),
@@ -2528,6 +2805,64 @@ mod tests {
     }
 
     #[test]
+    fn home_screen_auto_rejoin_requires_two_scans_past_startup_grace() {
+        assert!(!super::home_screen_confirmed(0, 1));
+        assert!(!super::home_screen_confirmed(1, 1));
+        assert!(super::home_screen_confirmed(2, 1));
+        assert!(!super::home_screen_confirmed(2, 3));
+        assert!(super::home_screen_confirmed(3, 3));
+
+        let start = Instant::now();
+        assert!(!super::home_screen_past_startup_grace(None, None, start));
+        assert!(!super::home_screen_past_startup_grace(
+            Some(start),
+            None,
+            start + Duration::from_secs(19),
+        ));
+        assert!(super::home_screen_past_startup_grace(
+            Some(start),
+            None,
+            start + Duration::from_secs(20),
+        ));
+        // Still blocked while an active session recovery deadline has not elapsed.
+        assert!(!super::home_screen_past_startup_grace(
+            Some(start),
+            Some(start + Duration::from_secs(45)),
+            start + Duration::from_secs(30),
+        ));
+    }
+
+    #[test]
+    fn vm_auto_restart_triggers_after_three_launch_failures_and_respects_30m_cooldown() {
+        let now = Instant::now();
+        assert!(!super::should_trigger_vm_auto_restart(0, None, now));
+        assert!(!super::should_trigger_vm_auto_restart(2, None, now));
+        assert!(super::should_trigger_vm_auto_restart(3, None, now));
+
+        // After restarting, further restarts are blocked for 30 minutes.
+        assert!(!super::should_trigger_vm_auto_restart(
+            3,
+            Some(now),
+            now + Duration::from_secs(29 * 60 + 59),
+        ));
+        assert!(super::should_trigger_vm_auto_restart(
+            3,
+            Some(now),
+            now + Duration::from_secs(30 * 60),
+        ));
+
+        assert!(super::is_background_vm_transition(&anyhow::anyhow!(
+            "MuMu VM 0 is restarting in the background..."
+        )));
+        assert!(super::is_background_vm_transition(&anyhow::anyhow!(
+            "MuMu VM 0 is starting/connecting in the background..."
+        )));
+        assert!(!super::is_background_vm_transition(&anyhow::anyhow!(
+            "ADB device offline"
+        )));
+    }
+
+    #[test]
     fn one_or_two_kicks_do_not_stop_the_vm_but_the_third_does() {
         assert!(!super::kick_limit_reached(0));
         assert!(!super::kick_limit_reached(1));
@@ -2714,7 +3049,9 @@ mod tests {
 
     #[test]
     fn sustained_non_error_unknown_ocr_resets_failures_after_two_minutes() {
-        use crate::login_state::LoginState::{ExperienceDisconnected, Loading, LoggedOut, Unknown};
+        use crate::login_state::LoginState::{
+            ExperienceDisconnected, HomeScreen, Loading, LoggedOut, Unknown,
+        };
 
         let start = Instant::now();
         assert!(!super::healthy_session_can_reset_without_active_hud(
@@ -2731,6 +3068,11 @@ mod tests {
             start,
             start + Duration::from_secs(180),
             Some(Loading),
+        ));
+        assert!(!super::healthy_session_can_reset_without_active_hud(
+            start,
+            start + Duration::from_secs(180),
+            Some(HomeScreen),
         ));
         assert!(!super::healthy_session_can_reset_without_active_hud(
             start,

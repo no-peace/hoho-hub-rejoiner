@@ -19,7 +19,7 @@ Best choice for most Android users. Works on Android 7.0+ (on-device disconnect-
 
 ### Install & First-Time Setup
 
-1. Download the latest **`rejoiner-android-apk-v*.apk`** (`v0.6.11`) from the [Releases page](https://github.com/no-peace/hoho-hub-rejoiner/releases) and install it on your phone.
+1. Download the latest **`rejoiner-android-apk-v*.apk`** (`v0.6.12`) from the [Releases page](https://github.com/no-peace/hoho-hub-rejoiner/releases) and install it on your phone.
 2. Open **Hoho Rejoiner**.
 3. Under **YOUR ROBLOX TARGET**:
    - Keep **Android package** as `com.roblox.client` (or enter your cloned Roblox package name).
@@ -27,14 +27,13 @@ Best choice for most Android users. Works on Android 7.0+ (on-device disconnect-
 4. Under **SPEED & TIMING** and **RECOVERY & FLOATING HUD**:
    - Tap a preset (**Fast**, **Balanced**, or **Low RAM**) or edit the 4 labeled number boxes directly.
    - Keep **Show on-screen status HUD** checked for live status logs, Minimize, and one-tap Stop.
-   - Leave **Use root to force-stop Roblox** unchecked unless your phone is rooted and you want optional root force-stop.
 5. Tap **Save settings**.
 6. Tap **Step 1 · Enable Accessibility** and turn on **Hoho Rejoiner**.
    - **Android 13–15 "Restricted setting" fix:** If the Hoho Rejoiner toggle is greyed out, open **Settings → Apps → Hoho Rejoiner → 3-dot menu (⋮) in the top right → Allow restricted settings**, authenticate, then return to Accessibility and turn it on.
 7. Tap **Step 2 · Allow Unrestricted Battery** so Android does not pause monitoring in the background.
 8. Tap **Step 3 · Allow Display Over Other Apps** so the draggable status HUD works and Android 10–15 allows reliable background Roblox relaunches.
 9. Confirm the top readiness card shows `Accessibility: Enabled`, `Monitoring service: Connected`, and `Display over other apps: Allowed`.
-10. Tap **Start monitoring** — the app immediately opens Roblox into your saved experience, shows the floating status HUD + active notification (with a built-in **Stop monitoring** action), and watches for disconnects (Error Codes 266, 268, 272, 277, 278, 279, 529, 1026) and crashes automatically. Stopping monitoring clears both the notification and HUD immediately.
+10. Tap **Start monitoring** — the app immediately opens Roblox into your saved experience, shows the floating status HUD + active notification (with a built-in **Stop monitoring** action), and watches for disconnects (Error Codes 256, 257, 260–262, 264, 266, 268–279, 291–292, 517, 529, 610, 769, 772, 1026), Home-screen/Roblox-VNG drops, and crashes automatically. Stopping monitoring clears both the notification and HUD immediately.
 
 ### Updating & Uninstalling the APK
 
@@ -51,7 +50,7 @@ Open **PowerShell** and run:
 irm https://raw.githubusercontent.com/no-peace/hoho-hub-rejoiner/main/install-windows.ps1 | iex
 ```
 
-*(Alternatively, download **`rejoiner-windows-x86_64-v0.1.7.exe`** directly from the [Releases page](https://github.com/no-peace/hoho-hub-rejoiner/releases).)*
+*(Alternatively, download **`rejoiner-windows-x86_64-v0.1.8.exe`** directly from the [Releases page](https://github.com/no-peace/hoho-hub-rejoiner/releases).)*
 
 The installer reads `updates/stable.json`, verifies the Windows x64 binary's SHA-256 checksum against `SHA256SUMS.txt`, checks `--version`, installs it under `%LOCALAPPDATA%\Programs\HohoRejoiner`, and adds that folder to your user `PATH`. **Close and reopen PowerShell** after installation so `rejoiner` is recognized.
 
@@ -86,16 +85,16 @@ curl -fsSL https://raw.githubusercontent.com/no-peace/hoho-hub-rejoiner/main/ins
 ```
 
 - `android-tools` (`adb`) is required on non-root Android 10–15 so Rejoiner can inspect Roblox safely over Wireless Debugging.
-- `tesseract` is optional — it enables low-memory on-device OCR for in-game disconnect modals (Error Codes 266, 268, 272, 277, 278, 279, 529, 1026). Without it, crash/exit recovery still works.
+- `tesseract` is optional — it enables low-memory on-device OCR for in-game disconnect modals (Error Codes 256, 257, 260–262, 264, 266, 268–279, 291–292, 517, 529, 610, 769, 772, 1026) and Home/Charts drops. Without it, crash/exit recovery still works.
 
 The installer detects your Android CPU architecture, verifies SHA-256 against `SHA256SUMS.txt`, checks `--version`, and installs `rejoiner` into `$PREFIX/bin/rejoiner` without touching your saved configuration.
 
 Supported Android ABIs (versioned as `rejoiner-android-<abi>-v<version>`):
 
-- ARM64 (most modern phones): `rejoiner-android-aarch64-v0.1.7`
-- ARMv7 (older 32-bit phones): `rejoiner-android-armv7-v0.1.7`
-- x86: `rejoiner-android-i686-v0.1.7`
-- x86_64: `rejoiner-android-x86_64-v0.1.7`
+- ARM64 (most modern phones): `rejoiner-android-aarch64-v0.1.8`
+- ARMv7 (older 32-bit phones): `rejoiner-android-armv7-v0.1.8`
+- x86: `rejoiner-android-i686-v0.1.8`
+- x86_64: `rejoiner-android-x86_64-v0.1.8`
 
 ### First-Time Non-Root Setup (Android 11–15)
 

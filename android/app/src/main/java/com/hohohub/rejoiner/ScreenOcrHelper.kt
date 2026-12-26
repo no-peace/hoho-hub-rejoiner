@@ -1,9 +1,7 @@
 package com.hohohub.rejoiner
 
 import android.accessibilityservice.AccessibilityService
-import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Rect
@@ -19,7 +17,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import java.io.File
 import java.util.concurrent.Executors
 import kotlin.coroutines.resume
 import kotlin.math.max
@@ -79,7 +76,6 @@ object ScreenOcrHelper {
     suspend fun scanScreen(
         service: AccessibilityService,
         displayId: Int,
-        allowRootFallback: Boolean,
         centerCrop: Boolean = false,
     ): OcrScanResult? = withContext(Dispatchers.Default) {
         var capturedBitmap: Bitmap? = null
@@ -87,10 +83,6 @@ object ScreenOcrHelper {
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 capturedBitmap = captureViaAccessibility(service, displayId, centerCrop)
-            }
-
-            if (capturedBitmap == null && allowRootFallback) {
-                capturedBitmap = captureViaRoot(service.applicationContext, displayId, centerCrop)
             }
 
             val bitmap = capturedBitmap ?: return@withContext null
@@ -167,40 +159,6 @@ object ScreenOcrHelper {
             }
         }
     }
-
-    private suspend fun captureViaRoot(
-        context: Context,
-        displayId: Int,
-        centerCrop: Boolean,
-    ): Bitmap? =
-        withContext(Dispatchers.IO) {
-            val file = File(context.cacheDir, "hoho-ocr-cap.png")
-            try {
-                if (!RootHelper.captureScreenToCache(context, file, displayId)) return@withContext null
-
-                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeFile(file.absolutePath, bounds)
-                val origW = bounds.outWidth
-                val origH = bounds.outHeight
-                if (origW <= 0 || origH <= 0) return@withContext null
-
-                var sample = 1
-                while (max(origW / sample, origH / sample) > MAX_OCR_DIMENSION * 2) {
-                    sample *= 2
-                }
-                val opts = BitmapFactory.Options().apply {
-                    inSampleSize = sample
-                    inPreferredConfig = Bitmap.Config.ARGB_8888
-                }
-                val decoded = BitmapFactory.decodeFile(file.absolutePath, opts)
-                    ?: return@withContext null
-                cropAndDownscaleAndRecycle(decoded, centerCrop)
-            } catch (_: Exception) {
-                null
-            } finally {
-                try { file.delete() } catch (_: Exception) { }
-            }
-        }
 
     /**
      * Performs optional 70% x 60% center-crop and downscaling to <= MAX_OCR_DIMENSION

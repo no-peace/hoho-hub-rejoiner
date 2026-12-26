@@ -25,6 +25,7 @@ pub enum LoginState {
     ExperienceKicked,
     ExperienceBanned,
     ExperienceActive,
+    HomeScreen,
     NetworkError,
     Loading,
     Unknown,
@@ -40,6 +41,7 @@ impl LoginState {
             Self::ExperienceKicked => "Kicked from Roblox experience",
             Self::ExperienceBanned => "Banned from Roblox experience",
             Self::ExperienceActive => "Likely inside a Roblox experience (visual text evidence)",
+            Self::HomeScreen => "Roblox Home screen (not in experience)",
             Self::NetworkError => "Network or connection error",
             Self::Loading => "Loading",
             Self::Unknown => "Unknown",
@@ -101,9 +103,18 @@ fn contains_any(value: &str, markers: &[&str]) -> bool {
     markers.iter().any(|marker| value.contains(marker))
 }
 
+fn contains_word(value: &str, word: &str) -> bool {
+    value
+        .split(|ch: char| !ch.is_ascii_alphanumeric())
+        .any(|token| token == word)
+}
+
 const BAN_CODES: &[u32] = &[267, 600];
 const KICK_CODES: &[u32] = &[268];
-const DISCONNECT_CODES: &[u32] = &[264, 266, 270, 272, 273, 275, 277, 278, 279, 517, 529, 1026];
+const DISCONNECT_CODES: &[u32] = &[
+    256, 257, 260, 261, 262, 264, 266, 269, 270, 271, 272, 273, 274, 275, 276, 277, 278, 279, 291,
+    292, 517, 529, 769, 772, 1026,
+];
 const NETWORK_CODES: &[u32] = &[610];
 
 fn is_known_roblox_error_code(code: u32) -> bool {
@@ -367,6 +378,7 @@ fn extract_error_codes(normalized: &str) -> Vec<u32> {
 const DISCONNECT_MARKERS: &[&str] = &[
     "lost connection to the game server",
     "lost connection to game server",
+    "lost connection due to",
     "disconnected for being idle",
     "disconnected from the game",
     "disconnected from this experience",
@@ -589,12 +601,14 @@ pub fn classify(xml: &str, expected_package: &str) -> Result<LoginState> {
             && node.has_label(disconnect_phrases)
     }) || nodes.iter().any(|node| {
         let blob = format!("{} {}", node.text.as_str(), node.content_desc.as_str());
-        blob.contains("disconnected")
+        contains_word(&blob, "disconnected")
             && (blob.contains("check your internet")
                 || blob.contains("reconnect")
                 || blob.contains("try again")
+                || blob.contains("unknown error")
                 || blob.contains("error code")
-                || blob.contains("code:"))
+                || blob.contains("code:")
+                || contains_word(&blob, "leave"))
     });
     if experience_disconnected {
         return Ok(LoginState::ExperienceDisconnected);
@@ -726,12 +740,14 @@ pub fn classify_ocr(text: &str) -> LoginState {
 
     let disconnect_markers = DISCONNECT_MARKERS;
     if contains_any(&normalized, disconnect_markers)
-        || (normalized.contains("disconnected")
+        || (contains_word(&normalized, "disconnected")
             && (normalized.contains("check your internet")
                 || normalized.contains("reconnect")
                 || normalized.contains("try again")
+                || normalized.contains("unknown error")
                 || normalized.contains("error code")
-                || normalized.contains("code:")))
+                || normalized.contains("code:")
+                || contains_word(&normalized, "leave")))
     {
         return LoginState::ExperienceDisconnected;
     }
@@ -776,15 +792,22 @@ pub fn classify_ocr(text: &str) -> LoginState {
         return LoginState::LoggedOut;
     }
 
-    // Roblox's Home/Discover navigation is not evidence of an experience
-    // session. Two independent navigation markers are enough to keep the
-    // result Unknown, even when game cards contribute lots of other words.
+    // Roblox's Home/Charts/Discover navigation (and Roblox-VNG migration prompts)
+    // mean Roblox is sitting outside any experience. Two independent navigation
+    // markers (or an explicit Roblox-VNG popup) classify as HomeScreen so the
+    // monitor can auto-rejoin after consecutive confirmations past startup grace.
     // Match single-word navigation labels on token boundaries so words like
-    // "homework" or "homestead" do not collide with "home".
+    // "homework", "homestead", or "flowcharts" do not collide with "home"/"charts".
+    if normalized.contains("roblox is now roblox-vng")
+        || normalized.contains("go to roblox-vng app")
+    {
+        return LoginState::HomeScreen;
+    }
     let home_phrase_markers = ["search games", "recommended for you", "continue playing"];
     let home_word_markers = [
         "discover",
         "home",
+        "charts",
         "avatar",
         "robux",
         "friends",
@@ -796,7 +819,7 @@ pub fn classify_ocr(text: &str) -> LoginState {
         .iter()
         .filter(|marker| normalized.contains(**marker))
         .count();
-    let mut seen_home_words = [false; 8];
+    let mut seen_home_words = [false; 9];
     for word in normalized.split(|character: char| !character.is_ascii_alphanumeric()) {
         if let Some(index) = home_word_markers.iter().position(|marker| *marker == word) {
             if !seen_home_words[index] {
@@ -806,7 +829,7 @@ pub fn classify_ocr(text: &str) -> LoginState {
         }
     }
     if home_marker_count >= 2 {
-        return LoginState::Unknown;
+        return LoginState::HomeScreen;
     }
 
     let gameplay_markers = [
@@ -860,6 +883,7 @@ pub fn classify_ocr(text: &str) -> LoginState {
         "finished",
         "cancel",
         "home",
+        "charts",
         "friends",
         "avatar",
         "robux",
@@ -1283,7 +1307,49 @@ mod tests {
     fn ocr_does_not_treat_roblox_home_navigation_as_an_active_experience() {
         let text =
             "Home Discover Avatar Friends Robux Search games Continue playing Recommended for you";
-        assert_eq!(classify_ocr(text), LoginState::Unknown);
+        assert_eq!(classify_ocr(text), LoginState::HomeScreen);
+    }
+
+    #[test]
+    fn ocr_detects_home_charts_and_roblox_vng_prompts_with_word_boundaries() {
+        assert_eq!(classify_ocr("Home Charts"), LoginState::HomeScreen);
+        assert_eq!(
+            classify_ocr("Roblox is now Roblox-VNG. Please update your app."),
+            LoginState::HomeScreen
+        );
+        assert_eq!(classify_ocr("Go to Roblox-VNG App"), LoginState::HomeScreen);
+        // Word boundaries prevent "homework" / "flowcharts" from matching HomeScreen
+        assert_eq!(
+            classify_ocr("Homework flowcharts level 12 health 100 coins 500 battle arena"),
+            LoginState::ExperienceActive
+        );
+    }
+
+    #[test]
+    fn ocr_detects_error_256_expanded_codes_and_short_disconnect_modals() {
+        for text in [
+            "Disconnected Lost connection due to an error (Error Code: 256)",
+            "Error Code: 256",
+            "Error Code: 257",
+            "Error Code: 260",
+            "Error Code: 269",
+            "Error Code: 274",
+            "Error Code: 291",
+            "Error Code: 292",
+            "Error Code: 769",
+            "Error Code: 772",
+            "Lost connection due to an unknown error",
+            "Disconnected Unknown error Leave",
+            "Disconnected Leave",
+        ] {
+            assert_eq!(
+                classify_ocr(text),
+                LoginState::ExperienceDisconnected,
+                "disconnect fixture: {text}"
+            );
+        }
+        // Single-word "disconnected" without Roblox modal context still stays Unknown
+        assert_eq!(classify_ocr("Headphones disconnected"), LoginState::Unknown);
     }
 
     #[test]
@@ -1349,7 +1415,17 @@ mod tests {
             (
                 "home",
                 "Home Discover Search games Recommended for you Continue playing",
-                LoginState::Unknown,
+                LoginState::HomeScreen,
+            ),
+            (
+                "home_charts",
+                "Home Charts Avatar Profile",
+                LoginState::HomeScreen,
+            ),
+            (
+                "roblox_vng",
+                "Roblox is now Roblox-VNG Go to Roblox-VNG App",
+                LoginState::HomeScreen,
             ),
             (
                 "login",
@@ -1393,7 +1469,7 @@ mod tests {
     #[test]
     fn ocr_home_with_game_card_metadata_is_not_active_gameplay() {
         let text = "Home Discover Level 42 Health 100 Team Blue Score 120";
-        assert_eq!(classify_ocr(text), LoginState::Unknown);
+        assert_eq!(classify_ocr(text), LoginState::HomeScreen);
     }
 
     #[cfg(windows)]

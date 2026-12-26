@@ -471,11 +471,11 @@ mod imp {
         core::HSTRING,
         Foundation::AsyncStatus,
         Graphics::Imaging::{
-            BitmapBounds, BitmapDecoder, BitmapPixelFormat, BitmapTransform, ColorManagementMode,
-            ExifOrientationMode,
+            BitmapAlphaMode, BitmapBounds, BitmapDecoder, BitmapPixelFormat, BitmapTransform,
+            ColorManagementMode, ExifOrientationMode, SoftwareBitmap,
         },
         Media::Ocr::OcrEngine,
-        Storage::{FileAccessMode, StorageFile},
+        Storage::{FileAccessMode, StorageFile, Streams::DataWriter},
     };
 
     macro_rules! wait_for_operation {
@@ -617,7 +617,81 @@ mod imp {
         if text.len() > MAX_OCR_TEXT_BYTES {
             bail!("OCR output exceeds the safe text size limit");
         }
+
+        // If raw WinRT OCR produced an unclassified screen (often white-on-dark
+        // Roblox disconnect/kick modals like Error Code 256/277 on low-res or
+        // dim MuMu windows), run one center-cropped, 2x upscaled, contrast-inverted
+        // retry pass directly from the already-opened decoder.
+        if crate::login_state::classify_ocr(&text) == crate::login_state::LoginState::Unknown {
+            if let Ok(Some(retry_text)) = recognize_dark_modal_retry(&engine, &decoder) {
+                if retry_text.len() <= MAX_OCR_TEXT_BYTES
+                    && (crate::login_state::classify_ocr(&retry_text)
+                        != crate::login_state::LoginState::Unknown
+                        || (text.trim().is_empty() && !retry_text.trim().is_empty()))
+                {
+                    return Ok(Zeroizing::new(retry_text));
+                }
+            }
+        }
+
         Ok(Zeroizing::new(text))
+    }
+
+    fn recognize_dark_modal_retry(
+        engine: &OcrEngine,
+        decoder: &BitmapDecoder,
+    ) -> Result<Option<String>> {
+        let width = decoder.PixelWidth().unwrap_or(0) as usize;
+        let height = decoder.PixelHeight().unwrap_or(0) as usize;
+        if width == 0 || height == 0 {
+            return Ok(None);
+        }
+
+        let (cx, cy, cw, ch) = center_crop_bounds(width, height);
+        let transform = BitmapTransform::new()?;
+        if cw < width || ch < height {
+            transform.SetBounds(BitmapBounds {
+                X: cx as u32,
+                Y: cy as u32,
+                Width: cw as u32,
+                Height: ch as u32,
+            })?;
+        }
+        let provider = wait_for_operation!(
+            decoder.GetPixelDataTransformedAsync(
+                BitmapPixelFormat::Bgra8,
+                BitmapAlphaMode::Ignore,
+                &transform,
+                ExifOrientationMode::RespectExifOrientation,
+                ColorManagementMode::ColorManageToSRgb,
+            )?,
+            "dark-modal pixel read"
+        );
+        let raw_bgra = provider.DetachPixelData()?;
+        let max_dim = OcrEngine::MaxImageDimension()
+            .unwrap_or(2600)
+            .clamp(320, 2600) as usize;
+        let Some((inverted_bgra, out_w, out_h)) =
+            prepare_dark_modal_bgra(&raw_bgra, cw, ch, max_dim)
+        else {
+            return Ok(None);
+        };
+
+        let writer = DataWriter::new()?;
+        writer.WriteBytes(&inverted_bgra)?;
+        let buffer = writer.DetachBuffer()?;
+        let retry_bitmap = SoftwareBitmap::CreateCopyWithAlphaFromBuffer(
+            &buffer,
+            BitmapPixelFormat::Bgra8,
+            i32::try_from(out_w).context("dark-modal bitmap width overflow")?,
+            i32::try_from(out_h).context("dark-modal bitmap height overflow")?,
+            BitmapAlphaMode::Ignore,
+        )?;
+        let retry_result = wait_for_operation!(
+            engine.RecognizeAsync(&retry_bitmap)?,
+            "dark-modal text recognition"
+        );
+        Ok(Some(retry_result.Text()?.to_string()))
     }
 }
 
@@ -856,8 +930,7 @@ fn pixel_luminance(px: &[u8], format: u32) -> u8 {
 /// error modals: dark backgrounds (`lum <= 90`, e.g. `#393B3D`) map to pure
 /// white (`255`), bright white text (`lum >= 180`) maps to pure black (`0`),
 /// and midtones map linearly. This prevents bright gameplay scenes behind the
-/// modal from skewing Tesseract's global binarization threshold.
-#[cfg(any(not(windows), test))]
+/// modal from skewing OCR binarization thresholds.
 fn contrast_stretch_invert(lum: u8) -> u8 {
     if lum <= 90 {
         255
@@ -866,6 +939,96 @@ fn contrast_stretch_invert(lum: u8) -> u8 {
     } else {
         (255 - ((lum as u32 - 90) * 255 / 90)) as u8
     }
+}
+
+/// Upscale a cropped BGRA8 frame by 2x (clamped to `max_dim` while preserving
+/// aspect ratio) with bilinear luminance interpolation and `contrast_stretch_invert`
+/// so white-on-dark Roblox disconnect modals become crisp black-on-white for WinRT OCR.
+#[cfg(any(windows, test))]
+fn prepare_dark_modal_bgra(
+    src_bgra: &[u8],
+    src_w: usize,
+    src_h: usize,
+    max_dim: usize,
+) -> Option<(Vec<u8>, usize, usize)> {
+    if src_w == 0 || src_h == 0 || max_dim == 0 {
+        return None;
+    }
+    let pixel_count = src_w.checked_mul(src_h)?;
+    let expected_bytes = pixel_count.checked_mul(4)?;
+    if src_bgra.len() < expected_bytes {
+        return None;
+    }
+
+    let target_w = src_w.checked_mul(2)?;
+    let target_h = src_h.checked_mul(2)?;
+    let max_edge = target_w.max(target_h);
+    let (out_w, out_h) = if max_edge > max_dim {
+        (
+            (target_w * max_dim / max_edge).max(1),
+            (target_h * max_dim / max_edge).max(1),
+        )
+    } else {
+        (target_w, target_h)
+    };
+
+    let mut lum = Vec::with_capacity(pixel_count);
+    for px in src_bgra[..expected_bytes].as_chunks::<4>().0 {
+        let b = u32::from(px[0]);
+        let g = u32::from(px[1]);
+        let r = u32::from(px[2]);
+        lum.push(((r * 77 + g * 150 + b * 29) >> 8).min(255) as u8);
+    }
+
+    let out_bytes = out_w.checked_mul(out_h)?.checked_mul(4)?;
+    let mut out = vec![0u8; out_bytes];
+    let src_w_minus_1 = (src_w - 1) as u64;
+    let src_h_minus_1 = (src_h - 1) as u64;
+    let out_w_minus_1 = (out_w - 1) as u64;
+    let out_h_minus_1 = (out_h - 1) as u64;
+
+    for oy in 0..out_h {
+        let (y0, y1, fy) = match ((oy as u64) * src_h_minus_1 * 256).checked_div(out_h_minus_1) {
+            Some(sy_fixed) => {
+                let y0 = (sy_fixed >> 8) as usize;
+                let y1 = (y0 + 1).min(src_h - 1);
+                (y0, y1, (sy_fixed & 0xFF) as u32)
+            }
+            None => (0usize, 0usize, 0u32),
+        };
+        let row0 = y0 * src_w;
+        let row1 = y1 * src_w;
+        let wy0 = 256 - fy;
+        let dst_row = oy * out_w * 4;
+
+        for ox in 0..out_w {
+            let (x0, x1, fx) = match ((ox as u64) * src_w_minus_1 * 256).checked_div(out_w_minus_1)
+            {
+                Some(sx_fixed) => {
+                    let x0 = (sx_fixed >> 8) as usize;
+                    let x1 = (x0 + 1).min(src_w - 1);
+                    (x0, x1, (sx_fixed & 0xFF) as u32)
+                }
+                None => (0usize, 0usize, 0u32),
+            };
+            let wx0 = 256 - fx;
+            let p00 = u32::from(lum[row0 + x0]);
+            let p10 = u32::from(lum[row0 + x1]);
+            let p01 = u32::from(lum[row1 + x0]);
+            let p11 = u32::from(lum[row1 + x1]);
+            let top = p00 * wx0 + p10 * fx;
+            let bot = p01 * wx0 + p11 * fx;
+            let avg = ((top * wy0 + bot * fy + 32_768) >> 16).min(255) as u8;
+            let v = contrast_stretch_invert(avg);
+            let idx = dst_row + ox * 4;
+            out[idx] = v;
+            out[idx + 1] = v;
+            out[idx + 2] = v;
+            out[idx + 3] = 255;
+        }
+    }
+
+    Some((out, out_w, out_h))
 }
 
 /// Recognize text from a temporary PNG using Windows OCR.
@@ -892,7 +1055,7 @@ pub fn recognize_raw_screencap(path: &Path) -> Result<Zeroizing<String>> {
 mod tests {
     use super::{
         center_crop_bounds, contrast_stretch_invert, is_available_for, pixel_luminance,
-        sanitize_tesseract_langs, OcrEngineMode, OcrRegionMode,
+        prepare_dark_modal_bgra, sanitize_tesseract_langs, OcrEngineMode, OcrRegionMode,
     };
     #[cfg(windows)]
     use super::{classify_windows_ocr_probe, WindowsOcrStatus};
@@ -930,6 +1093,27 @@ mod tests {
         assert_eq!(contrast_stretch_invert(135), 128);
         assert_eq!(contrast_stretch_invert(180), 0);
         assert_eq!(contrast_stretch_invert(255), 0); // crisp white modal text
+    }
+
+    #[test]
+    fn dark_modal_bgra_retry_upscales_2x_and_inverts_white_on_dark_pixels() {
+        // 2x2 BGRA8 image: dark #393B3D top row, bright white bottom row.
+        let src = [
+            0x3D, 0x3B, 0x39, 0xFF, 0x3D, 0x3B, 0x39, 0xFF, // dark background
+            0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, // white text
+        ];
+        let (out, out_w, out_h) = prepare_dark_modal_bgra(&src, 2, 2, 2600).unwrap();
+        assert_eq!((out_w, out_h), (4, 4));
+        // Top-left pixel (dark bg) -> pure white (255, 255, 255, 255)
+        assert_eq!(&out[0..4], &[255, 255, 255, 255]);
+        // Bottom-right pixel (white text) -> pure black (0, 0, 0, 255)
+        assert_eq!(&out[out.len() - 4..], &[0, 0, 0, 255]);
+
+        // Clamps oversized 2x frames to max_dim while preserving aspect ratio.
+        let big = vec![0x39u8; 400 * 200 * 4];
+        let (_, cw, ch) = prepare_dark_modal_bgra(&big, 400, 200, 600).unwrap();
+        assert_eq!((cw, ch), (600, 300));
+        assert!(prepare_dark_modal_bgra(&[], 0, 0, 2600).is_none());
     }
 
     #[test]

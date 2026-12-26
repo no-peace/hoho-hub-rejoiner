@@ -2,10 +2,10 @@
 
 | Mode | Runtime | Crash / Exit Recovery | Disconnect-Screen OCR | Root Needed |
 | :--- | :--- | :--- | :--- | :--- |
-| **1. Android APK (`v0.6.8`)** | Standalone Android app (`com.hohohub.rejoiner`) | Yes (event-driven wake-up + floating bounds) | Yes — window-scoped bundled ML Kit OCR (Android 11+) | No (optional root mode) |
-| **2. Windows + MuMuPlayer (`v0.1.5`)** | Rust CLI host controller | Yes (per-VM ADB) | Yes — native Windows OCR (`Windows.Media.Ocr`) + UIAutomator fallback | No |
-| **3. Android Termux — Non-Root (`v0.1.5`)** | Rust CLI + Wireless Debugging (`adb`) | Yes (ADB over localhost/Wi-Fi) | Optional — local `tesseract` (`pkg install -y tesseract`) | No |
-| **4. Android Termux — Rooted (`v0.1.5`)** | Rust CLI local backend (`su`) | Yes (`pidof`/`ps` + `am`) | Optional — local `tesseract` (`pkg install -y tesseract`) | Yes |
+| **1. Android APK (`v0.6.12`)** | Standalone Android app (`com.hohohub.rejoiner`) | Yes (event-driven wake-up) | Yes — bundled ML Kit OCR (Android 11+, optional center-crop) | No (non-root only) |
+| **2. Windows + MuMuPlayer (`v0.1.8`)** | Rust CLI host controller | Yes (per-VM ADB + auto-restart on 3 launch fails) | Yes — native Windows OCR (`Windows.Media.Ocr` + dark-modal 2× retry) + UIAutomator fallback | No |
+| **3. Android Termux — Non-Root (`v0.1.8`)** | Rust CLI + Wireless Debugging (`adb`) | Yes (ADB over localhost/Wi-Fi) | Optional — local `tesseract` (`pkg install -y tesseract`) | No |
+| **4. Android Termux — Rooted (`v0.1.8`)** | Rust CLI local backend (`su`) | Yes (`pidof`/`ps` + `am`) | Optional — local `tesseract` (`pkg install -y tesseract`) | Yes |
 
 macOS and desktop Linux are not supported device-controller runtimes.
 
@@ -13,15 +13,15 @@ macOS and desktop Linux are not supported device-controller runtimes.
 
 ## What Each Type Gives You (CLI vs. APK & Non-Root vs. Root)
 
-### 1. Android APK — Non-Root vs. Optional Root
+### 1. Android APK — Non-Root Only
 
-| Capability | Android APK (Non-Root — Default) | Android APK (Optional Root Enabled) |
-| :--- | :--- | :--- |
-| **Setup & UI** | Graphical app, game search + Place ID verification, draggable floating status HUD, no PC or Termux needed. | Same graphical UI and floating HUD. |
-| **Disconnect Force-Stop** | Automates **Settings → App Info → Force stop → OK** (locale-independent resource IDs, never touches app data/login). Brief ~2–3s Settings flash; rare custom OEM skins may fall back to Home + fresh-task relaunch. | Runs silent `am force-stop <pkg>` directly in the background — faster (~0.5s), no Settings UI flash, and immune to OEM Settings skin differences. |
-| **Disconnect-Screen OCR** | Built-in ML Kit OCR via `AccessibilityService.takeScreenshot()` (**Android 11+**; window-scoped when Roblox is floating). | Same Android 11+ ML Kit OCR, **plus** adds root `screencap` fallback so OCR also works on **Android 7–10**. |
-| **In-App Updates** | SHA-256 verified download + standard Android install confirmation prompt. | SHA-256 verified download + silent background `pm install -r` with automatic staged-APK cleanup. |
-| **Multi-Account / Scope** | One Roblox package per installation (supports cloned Roblox packages). | Same (one package per installation). |
+| Capability | Android APK (`v0.6.12`) |
+| :--- | :--- |
+| **Setup & UI** | Graphical app, game search + Place ID verification, draggable floating status HUD, no PC or Termux needed. |
+| **Disconnect & Home-Screen Recovery** | Automates **Settings → App Info → Force stop → OK** (locale-independent resource IDs, never touches app data/login), then relaunches fresh. Rare custom OEM skins fall back to Home + fresh-task relaunch. |
+| **Disconnect-Screen OCR** | Built-in ML Kit OCR via `AccessibilityService.takeScreenshot()` (**Android 11+**, optional modal center-crop). Detects Error Codes 256–1026, `"lost connection due to"`, short modals, and Home/Charts/Roblox-VNG drops. |
+| **In-App Updates** | SHA-256 verified download + standard Android install confirmation prompt (`REQUEST_INSTALL_PACKAGES`). Zero `libsu` or root dependencies. |
+| **Multi-Account / Scope** | One Roblox package per installation (supports cloned Roblox packages). |
 
 > **Multi-display HUD note:** On normal phones, both the launcher and Roblox run on Display 0 so the floating HUD always sits on top of Roblox. On multi-display emulators like **MuMuPlayer 12** or **Samsung DeX**, Roblox runs on a secondary virtual display while the HUD currently attaches to Display 0; monitoring and OCR still work normally, and Windows CLI (`rejoiner.exe`) is recommended on PC + MuMuPlayer.
 
@@ -45,7 +45,7 @@ macOS and desktop Linux are not supported device-controller runtimes.
 
 ### Quick Picker: Which One Should I Use?
 
-- **Phone only, easiest setup (no terminal):** **Android APK** (Non-Root by default; flip on optional Root if your phone is rooted for instant silent force-stops).
+- **Phone only, easiest setup (no terminal):** **Android APK** (non-root only, zero terminal or `libsu` needed).
 - **Phone only, want lowest RAM or CLI automation:** **Rooted Termux CLI** if rooted (zero reboot hassle), or **Non-Root Termux CLI** if unrooted on Android 11–15 with Wi-Fi.
 - **Windows PC running 1 or more Roblox accounts:** **Windows + MuMuPlayer CLI** (`rejoiner.exe`).
 
@@ -56,10 +56,10 @@ macOS and desktop Linux are not supported device-controller runtimes.
 ### 1. Android APK (`com.hohohub.rejoiner`)
 
 - **Immediate start & floating HUD:** Tapping **Start monitoring** validates/saves your settings, attaches the draggable, minimizable on-screen status HUD and active notification (with a built-in **Stop monitoring** action), and immediately launches Roblox into your saved Place ID or URL. Both the HUD and `MainActivity` read from a shared timestamped event log so routine heartbeats never overwrite real recovery events. Stopping monitoring removes both the notification and HUD immediately.
-- **Full force-stop + fresh relaunch & on-device OCR:** Combines Accessibility tree checks with periodic low-memory on-device ML Kit OCR (`<= 960px`, optional modal center-crop, recycled safely after ML Kit completes). On confirmed disconnect, Hoho Rejoiner force-stops Roblox cleanly (root `am force-stop` when enabled, or automated **App Info → Force stop → OK** on non-root devices, never touching app storage/login data) and relaunches fresh.
+- **Full force-stop + fresh relaunch & on-device OCR:** Combines Accessibility tree checks with periodic low-memory on-device ML Kit OCR (`<= 960px`, optional modal center-crop, recycled safely after ML Kit completes). On confirmed disconnect or 2-scan Home/Charts/Roblox-VNG drop, Hoho Rejoiner force-stops Roblox cleanly via automated **App Info → Force stop → OK** (never touching app storage/login data) and relaunches fresh.
 - **Fast crash/exit auto-relaunch:** Wakes immediately when Roblox leaves the screen (using `SYSTEM_ALERT_WINDOW` for Android 10–15 background launch reliability) and relaunches automatically while pausing cleanly during Android Settings or brief in-app edits (with a 15-second cold-launch grace window so startup never double-launches).
 - **Rolling safety limits:** Stops monitoring immediately on an explicit experience ban (Error 267/600), after 3 kicks within 10 minutes, or after more than 5 automatic recoveries within 15 minutes — logging the reason and sending a Discord webhook alert.
-- **Updates:** Syncs `updates/rules.json` (currently `rules_version: 5`) silently with no APK reinstall, and checks GitHub Releases for SHA-256 verified in-app updates.
+- **Updates:** Syncs `updates/rules.json` (currently `rules_version: 6`) silently with no APK reinstall, and checks GitHub Releases for SHA-256 verified in-app updates.
 - Supports one Roblox package per installation. Do not run alongside the Termux CLI on the same package.
 
 ### 2. Windows + MuMuPlayer (and Explicit ADB Devices)

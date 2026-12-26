@@ -29,8 +29,7 @@ import java.util.Locale
  *     text patterns and reconnect button labels with no package install or restart.
  *  2. Full in-app GitHub release update (updates/stable.json + GitHub Releases):
  *     downloads into private cache with real-time progress callbacks, verifies
- *     SHA-256 against SHA256SUMS.txt, and installs via PackageInstaller.Session
- *     (or silent root install when root mode is enabled).
+ *     SHA-256 against SHA256SUMS.txt, and installs via PackageInstaller.Session.
  */
 object GitHubUpdater {
     private const val TAG = "HohoUpdater"
@@ -76,7 +75,6 @@ object GitHubUpdater {
     sealed class UpdateOutcome {
         data class UpToDate(val currentVersion: String, val rulesUpdatedTo: Int?) : UpdateOutcome()
         data class Disabled(val currentVersion: String, val rulesUpdatedTo: Int?) : UpdateOutcome()
-        data class InstalledSilently(val newVersion: String, val rulesUpdatedTo: Int?) : UpdateOutcome()
         data class InstallPrompted(val newVersion: String, val rulesUpdatedTo: Int?) : UpdateOutcome()
         data class NeedsInstallPermission(
             val newVersion: String,
@@ -111,7 +109,6 @@ object GitHubUpdater {
     suspend fun checkAndApply(
         context: Context,
         force: Boolean,
-        allowRootSilentInstall: Boolean,
         onProgress: (UpdateProgress) -> Unit = {},
     ): UpdateOutcome = withContext(Dispatchers.IO) {
         val appCtx = context.applicationContext
@@ -327,20 +324,6 @@ object GitHubUpdater {
             )
         }
         ConfigStore.recordUpdateCheckMs(appCtx)
-
-        if (allowRootSilentInstall && RootHelper.checkRoot(forceRefresh = false)) {
-            onProgress(
-                UpdateProgress(
-                    message = "Installing v$targetVersion silently (root)…",
-                    indeterminate = true,
-                    isActiveTransfer = true,
-                )
-            )
-            if (RootHelper.installUpdateSilently(appCtx, stagedFile)) {
-                stagedFile.delete()
-                return@withContext UpdateOutcome.InstalledSilently(targetVersion, rulesUpdatedTo)
-            }
-        }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
             !appCtx.packageManager.canRequestPackageInstalls()

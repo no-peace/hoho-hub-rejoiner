@@ -8,7 +8,6 @@ data class RejoinConfig(
     val placeId: String = "",
     val privateLink: String = "",
     val webhookUrl: String = "",
-    val useRoot: Boolean = false,
     val enabled: Boolean = false,
     val autoUpdate: Boolean = true,
     val showOverlay: Boolean = true,
@@ -44,8 +43,11 @@ object ConfigStore {
         "disconnected for being idle",
         "lost connection to the game server",
         "lost connection to game server",
+        "lost connection due to",
         "connection lost",
         "lost connection",
+        "error code: 256",
+        "error code 256",
         "error code: 266",
         "error code 266",
         "error code: 268",
@@ -88,7 +90,6 @@ object ConfigStore {
             placeId = p.getString("place_id", "") ?: "",
             privateLink = p.getString("private_link", "") ?: "",
             webhookUrl = p.getString("webhook", "") ?: "",
-            useRoot = p.getBoolean("use_root", false),
             enabled = p.getBoolean("enabled", false),
             autoUpdate = p.getBoolean("auto_update", true),
             showOverlay = p.getBoolean("show_overlay", true),
@@ -115,7 +116,7 @@ object ConfigStore {
             .putString("place_id", normalized.placeId)
             .putString("private_link", normalized.privateLink)
             .putString("webhook", normalized.webhookUrl)
-            .putBoolean("use_root", normalized.useRoot)
+            .remove("use_root")
             .putBoolean("enabled", normalized.enabled)
             .putBoolean("auto_update", normalized.autoUpdate)
             .putBoolean("show_overlay", normalized.showOverlay)
@@ -166,16 +167,16 @@ object ConfigStore {
     fun loadRules(ctx: Context): DetectionRules {
         cachedRules?.let { return it }
         val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val version = p.getInt("rules_version", 5)
+        val version = p.getInt("rules_version", 6)
         val rawBad = p.getString("rules_bad_text", null)
-        // Migrate older cached rules (< v5) that contained the bare "disconnected" rule.
-        val bad = if (version < 5) {
+        // Migrate older cached rules (< v6) to pick up Error 256 / lost connection due to.
+        val bad = if (version < 6) {
             DEFAULT_BAD_TEXT
         } else {
             rawBad?.split(RULES_SEP)?.map { it.trim() }?.filter { it.isNotEmpty() && it != "disconnected" }
                 ?.takeIf { it.isNotEmpty() } ?: DEFAULT_BAD_TEXT
         }
-        return DetectionRules(version.coerceAtLeast(5), bad).also { cachedRules = it }
+        return DetectionRules(version.coerceAtLeast(6), bad).also { cachedRules = it }
     }
 
     fun saveRules(ctx: Context, rules: DetectionRules) {

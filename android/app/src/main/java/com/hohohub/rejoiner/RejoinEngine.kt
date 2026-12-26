@@ -32,23 +32,17 @@ object RejoinEngine {
     }
 
     /**
-     * Safe to call from the main thread: root work is dispatched to IO and
-     * Android activity launch is performed on Main.
+     * Safe to call from the main thread: validates config and launches the
+     * target Roblox experience on Main.
      */
     suspend fun launchDeeplink(
         ctx: Context,
         cfg: RejoinConfig,
-        skipRootForceStop: Boolean = false,
         clearTask: Boolean = false,
         webhookMessage: String? = null,
     ): Boolean {
         return try {
             ConfigStore.validate(cfg)
-            if (cfg.useRoot && !skipRootForceStop) {
-                val stopped = RootHelper.forceStop(cfg.packageName)
-                if (!stopped) Log.i(TAG, "Root force-stop unavailable; continuing without it")
-            }
-
             val link = ConfigStore.buildDeeplink(cfg)
 
             withContext(Dispatchers.Main) {

@@ -6,7 +6,7 @@
 
 Automatic Roblox crash, exit, loading-stall, and disconnect-screen recovery for **Android** and **Windows**. Works with **any Roblox experience** using a numeric Place ID, public game URL, share link, private-server link, or access code — with built-in game search and Place ID verification.
 
-- **Latest Release:** [`v0.1.7`](https://github.com/no-peace/hoho-hub-rejoiner/releases/latest) — Rust CLI `v0.1.7` (Windows + Android/Termux) & Android APK `v0.6.10`
+- **Latest Release:** [`v0.1.8`](https://github.com/no-peace/hoho-hub-rejoiner/releases/latest) — Rust CLI `v0.1.8` (Windows + Android/Termux) & Android APK `v0.6.12`
 - **License:** [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE)
 - **No compiler needed:** Prebuilt binaries and the signed Android APK are ready on the [Releases page](https://github.com/no-peace/hoho-hub-rejoiner/releases/latest).
 
@@ -16,16 +16,16 @@ Automatic Roblox crash, exit, loading-stall, and disconnect-screen recovery for 
 
 | Type | Best For | Requirements | Download / Install |
 | :--- | :--- | :--- | :--- |
-| **1. Android App (APK)** | Phone-only users — easiest setup, no PC or terminal | Android 7.0+ (Android 11+ for screen OCR), no root needed | `rejoiner-android-apk-v0.6.10.apk` from [Releases](https://github.com/no-peace/hoho-hub-rejoiner/releases/latest) |
-| **2. Windows PC + MuMuPlayer** | Running 1 or more Roblox accounts on PC | Windows 10/11 x64 + MuMuPlayer (or ADB device) | PowerShell one-liner or `rejoiner-windows-x86_64-v0.1.7.exe` |
+| **1. Android App (APK)** | Phone-only users — easiest setup, no PC or terminal | Android 7.0+ (Android 11+ for screen OCR), no root needed | `rejoiner-android-apk-v0.6.12.apk` from [Releases](https://github.com/no-peace/hoho-hub-rejoiner/releases/latest) |
+| **2. Windows PC + MuMuPlayer** | Running 1 or more Roblox accounts on PC | Windows 10/11 x64 + MuMuPlayer (or ADB device) | PowerShell one-liner or `rejoiner-windows-x86_64-v0.1.8.exe` |
 | **3. Android Termux (Non-Root)** | Low-RAM phone CLI without root | Termux + Android 11–15 Wireless Debugging (`android-tools`, optional `tesseract`) | Termux one-liner (`install.sh`) |
 | **4. Android Termux (Rooted)** | Rooted phones or rooted emulators (no reboot reconnects) | Termux + root manager (`su`, optional `tesseract`) | Termux one-liner (`install.sh`) |
 
 ### What Each Type Gives You (At a Glance)
 
-- **APK vs. CLI:** The **Android APK** gives you a graphical UI, built-in Roblox game search, draggable floating status HUD, bundled ML Kit OCR (no Tesseract needed), and floating-window Roblox support for one Roblox package. The **Rust CLI** gives you ultra-low RAM (~30–35 MB), multi-account `start --all` (multiple MuMu VMs, ADB devices, or cloned packages), and full terminal/script control.
+- **APK vs. CLI:** The **Android APK** gives you a graphical UI, built-in Roblox game search, draggable floating status HUD, and bundled ML Kit OCR (no Tesseract needed) for one Roblox package. The **Rust CLI** gives you ultra-low RAM (~30–35 MB), multi-account `start --all` (multiple MuMu VMs, ADB devices, or cloned packages), and full terminal/script control.
 - **Non-Root vs. Root:**
-  - **APK:** Works fully without root (automated **App Info → Force stop → OK** + Android 11+ ML Kit OCR). Enabling **optional root** adds instant silent `am force-stop` (no Settings flash), Android 7–10 OCR fallback, and silent in-app updates.
+  - **APK:** Non-root only (automated **App Info → Force stop → OK** + Android 11+ ML Kit OCR, zero `libsu` or root dependencies).
   - **Termux CLI:** Non-root uses **Wireless Debugging** (requires Wi-Fi and reconnecting to the new port after a phone reboot). **Rooted Termux** skips Wireless Debugging and Wi-Fi entirely, survives reboots with zero setup, and bypasses Android 11–15 background launch blocks cleanly.
   - **Windows + MuMuPlayer:** Never needs Magisk or Termux `su` — recovers directly via host ADB `am force-stop` and native Windows OCR.
 
@@ -41,7 +41,7 @@ Full step-by-step walkthroughs are in **[Installation & Setup Guide](docs/INSTAL
 
 ### 1. Android App (APK) — No PC, No Root, No Termux
 
-1. Download and install **`rejoiner-android-apk-v0.6.10.apk`** from [Releases](https://github.com/no-peace/hoho-hub-rejoiner/releases/latest).
+1. Download and install **`rejoiner-android-apk-v0.6.12.apk`** from [Releases](https://github.com/no-peace/hoho-hub-rejoiner/releases/latest).
 2. Open **Hoho Rejoiner**, keep Android package `com.roblox.client` (or enter your cloned Roblox package), and search for a game or enter a **Place ID** / Roblox game / share / private-server link.
 3. Pick a **Speed & Timing** preset (**Fast**, **Balanced**, or **Low RAM**), keep **Show on-screen status HUD** checked, and tap **Save settings**.
 4. Complete the 3 permission steps shown in the app:
@@ -60,7 +60,7 @@ Install in **PowerShell** (SHA-256 verified, installs to `%LOCALAPPDATA%\Program
 irm https://raw.githubusercontent.com/no-peace/hoho-hub-rejoiner/main/install-windows.ps1 | iex
 ```
 
-*(Or download **`rejoiner-windows-x86_64-v0.1.7.exe`** directly from [Releases](https://github.com/no-peace/hoho-hub-rejoiner/releases/latest).)*
+*(Or download **`rejoiner-windows-x86_64-v0.1.8.exe`** directly from [Releases](https://github.com/no-peace/hoho-hub-rejoiner/releases/latest).)*
 
 Close and reopen PowerShell, sign into Roblox manually inside each MuMu VM, then run:
 
@@ -119,7 +119,7 @@ Grant root when your root manager prompts. No Wireless Debugging or post-reboot 
 
 ## Key Features
 
-- **Full Crash, Loading-Stall & Disconnect Recovery:** Detects Roblox crashes/exits, 90s loading-screen stalls, and in-game disconnect modals (Error Codes `266`, `268`, `272`, `277`, `278`, `279`, `529`, `1026`, and network errors) via on-device OCR, then cleanly force-stops and relaunches fresh.
+- **Full Crash, Loading-Stall, Home-Screen & Disconnect Recovery:** Detects Roblox crashes/exits, 90s loading-screen stalls, Home/Charts/Roblox-VNG drops (2-scan auto-rejoin), and in-game disconnect modals (Error Codes `256`, `257`, `260–262`, `264`, `266`, `268–279`, `291–292`, `517`, `529`, `769`, `772`, `1026`, `"lost connection due to"`, and network errors) via on-device OCR (with a Windows dark-modal 2× inverted retry pass), then cleanly force-stops and relaunches fresh.
 - **Rolling Safety Limits:** Stops monitoring a target automatically on an explicit ban (Error `267`/`600`), **3 kicks in 10 minutes**, or **>5 automatic recoveries in 15 minutes** — logging the reason and sending an async Discord webhook alert if configured.
 - **Built-In Game Search & Verification:** Search Roblox experiences by name or verify any numeric Place ID (live title + player count) directly in the CLI (`rejoiner search` / `rejoiner verify`) or Android app.
 - **Floating Status HUD (APK):** Lightweight native HUD (`~1–2 MB RAM`) with live status badge, shared event log, **Minimize**, and **Stop**.

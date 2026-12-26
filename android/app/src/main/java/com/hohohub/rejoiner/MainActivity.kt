@@ -47,7 +47,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     private lateinit var binding: ActivityMainBinding
-    private var rootCheckJob: Job? = null
     private var gameSearchJob: Job? = null
     private var placeVerifyJob: Job? = null
     private var suppressPlaceVerifyWatcher = false
@@ -154,7 +153,7 @@ class MainActivity : AppCompatActivity() {
                 enabled = true,
                 reason = "Opening Roblox…",
             )
-            refreshStatus(force = next.useRoot)
+            refreshStatus()
 
             binding.btnToggleMonitoring.isEnabled = false
             binding.btnToggleMonitoring.text = "Opening Roblox…"
@@ -191,10 +190,6 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        binding.btnRefreshRoot.setOnClickListener {
-            refreshStatus(force = true)
-        }
-
         binding.btnPresetFast.setOnClickListener {
             applySpeedFields(ocrS = 6, absenceS = 3, cooldownS = 5, confirms = 1, label = "Fast")
         }
@@ -221,7 +216,7 @@ class MainActivity : AppCompatActivity() {
                 if (cfg.enabled) {
                     RejoinAccessibilityService.notifyMonitoringChanged(enabled = true)
                 }
-                refreshStatus(force = cfg.useRoot)
+                refreshStatus()
                 refreshUpdateSummary()
                 appendLog(
                     "Saved ${cfg.packageName} (OCR ${cfg.ocrIntervalSeconds}s, crash ${cfg.absenceCheckSeconds}s, cooldown ${cfg.rejoinCooldownSeconds}s, checks ${cfg.confirmChecks}, HUD ${if (cfg.showOverlay) "On" else "Off"})"
@@ -326,7 +321,6 @@ class MainActivity : AppCompatActivity() {
             placeId = binding.inputPlaceId.text.toString(),
             privateLink = binding.inputPrivateLink.text.toString(),
             webhookUrl = binding.inputWebhook.text.toString(),
-            useRoot = binding.checkUseRoot.isChecked,
             enabled = enabled,
             autoUpdate = binding.checkAutoUpdate.isChecked,
             showOverlay = binding.checkShowOverlay.isChecked,
@@ -369,7 +363,6 @@ class MainActivity : AppCompatActivity() {
         binding.inputAbsenceInterval.setText(cfg.absenceCheckSeconds.toString())
         binding.inputRejoinCooldown.setText(cfg.rejoinCooldownSeconds.toString())
         binding.inputConfirmChecks.setText(cfg.confirmChecks.toString())
-        binding.checkUseRoot.isChecked = cfg.useRoot
         binding.checkAutoUpdate.isChecked = cfg.autoUpdate
         binding.checkShowOverlay.isChecked = cfg.showOverlay
         binding.checkOcrEnabled.isChecked = cfg.ocrEnabled
@@ -597,7 +590,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun refreshStatus(force: Boolean = false) {
+    private fun refreshStatus() {
         val cfg = ConfigStore.load(this)
         val hasValidTarget = try {
             ConfigStore.validate(cfg)
@@ -667,35 +660,6 @@ class MainActivity : AppCompatActivity() {
         }
         binding.btnToggleMonitoring.text =
             if (cfg.enabled) "Stop monitoring" else "Start monitoring"
-
-        if (!force && !binding.checkUseRoot.isChecked) {
-            binding.rootStatusText.text = "Root access: not checked (optional)"
-            binding.rootHelpText.text =
-                "Normal mode does not require root. Tap the check button to inspect common root indicators and this app's root permission."
-            return
-        }
-        if (!force && rootCheckJob?.isActive == true) return
-
-        rootCheckJob?.cancel()
-        binding.rootStatusText.text = "Root access: checking…"
-        rootCheckJob = lifecycleScope.launch {
-            val deviceLooksRooted = RootHelper.checkDeviceRootIndicators(this@MainActivity)
-            val appHasRoot = RootHelper.checkRoot(forceRefresh = force)
-
-            binding.rootStatusText.text = if (deviceLooksRooted) {
-                "Device root check: common root indicators found"
-            } else {
-                "Device root check: no common indicators found"
-            }
-            binding.rootHelpText.text = when {
-                appHasRoot ->
-                    "App root permission: granted. Root force-stop is available. Root-indicator checks are heuristic."
-                deviceLooksRooted ->
-                    "App root permission: unavailable. The device looks rooted, but its root manager may not have granted this app access."
-                else ->
-                    "App root permission: unavailable. The device may be unrooted or root may be hidden. Normal monitoring does not require root."
-            }
-        }
     }
 
     private fun isAccessibilityEnabled(): Boolean {
@@ -865,7 +829,6 @@ class MainActivity : AppCompatActivity() {
 
     private fun runUpdateCheck(force: Boolean) {
         if (activeUpdateJob?.isActive == true) return
-        val cfg = ConfigStore.load(this)
         val appCtx = applicationContext
         if (force) {
             binding.btnCheckUpdate.isEnabled = false
@@ -879,7 +842,6 @@ class MainActivity : AppCompatActivity() {
                 val outcome = GitHubUpdater.checkAndApply(
                     context = appCtx,
                     force = force,
-                    allowRootSilentInstall = cfg.useRoot,
                     onProgress = { progress ->
                         runOnUiThread {
                             if (isFinishing || isDestroyed) return@runOnUiThread
@@ -913,7 +875,6 @@ class MainActivity : AppCompatActivity() {
         val rulesNote = when (outcome) {
             is GitHubUpdater.UpdateOutcome.UpToDate -> outcome.rulesUpdatedTo
             is GitHubUpdater.UpdateOutcome.Disabled -> outcome.rulesUpdatedTo
-            is GitHubUpdater.UpdateOutcome.InstalledSilently -> outcome.rulesUpdatedTo
             is GitHubUpdater.UpdateOutcome.InstallPrompted -> outcome.rulesUpdatedTo
             is GitHubUpdater.UpdateOutcome.NeedsInstallPermission -> outcome.rulesUpdatedTo
             is GitHubUpdater.UpdateOutcome.Failed -> outcome.rulesUpdatedTo
@@ -938,12 +899,6 @@ class MainActivity : AppCompatActivity() {
                     appendLog(msg)
                     Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
                 }
-            }
-            is GitHubUpdater.UpdateOutcome.InstalledSilently -> {
-                val msg = "${rulesNote}Installed v${outcome.newVersion} in the background."
-                refreshUpdateSummary(msg)
-                appendLog(msg)
-                Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
             }
             is GitHubUpdater.UpdateOutcome.InstallPrompted -> {
                 val msg = "${rulesNote}Verified v${outcome.newVersion}; confirm the Android update prompt to finish."

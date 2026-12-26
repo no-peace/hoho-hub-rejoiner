@@ -2,8 +2,8 @@
 
 Hoho Rejoiner ships two independent applications from one repository:
 
-1. **Rust CLI (`rejoiner`, `v0.1.7`)** — runs on Windows (controlling MuMuPlayer VMs or ADB devices) and on Android/Termux (Root or Non-Root via Wireless Debugging).
-2. **Android APK (`com.hohohub.rejoiner`, `v0.6.11`)** — standalone Android Accessibility app with Roblox game search & Place ID verification, on-device ML Kit OCR (with optional modal center-crop), loading-screen stall guard, rolling relaunch/kick/ban auto-stop limits, full force-stop + fresh relaunch disconnect recovery, draggable floating status HUD with shared event logging, fast event-driven crash auto-relaunch, and cache-free GitHub auto-updates with live download progress and automatic post-install APK cleanup.
+1. **Rust CLI (`rejoiner`, `v0.1.8`)** — runs on Windows (controlling MuMuPlayer VMs or ADB devices) and on Android/Termux (Root or Non-Root via Wireless Debugging).
+2. **Android APK (`com.hohohub.rejoiner`, `v0.6.12`)** — standalone non-root Android Accessibility app with Roblox game search & Place ID verification, on-device ML Kit OCR (with optional modal center-crop), loading-screen stall guard, Home-screen/Roblox-VNG auto-rejoin, rolling relaunch/kick/ban auto-stop limits, full force-stop + fresh relaunch disconnect recovery, draggable floating status HUD with shared event logging, fast event-driven crash auto-relaunch, and cache-free GitHub auto-updates with live download progress and automatic post-install APK cleanup.
 
 The CLI and APK do not share runtime state. Do not run both against the same Roblox package at the same time.
 
@@ -44,10 +44,10 @@ The CLI and APK do not share runtime state. Do not run both against the same Rob
 | `platform.rs` | Termux local backend (`pidof`/`ps`, `am start`, root `am force-stop` and raw `screencap`) and non-root `/proc` visibility remediation |
 | `process.rs` | Exact primary-package `ps` parser (ignores `:network`/`:game` child processes) |
 | `roblox_api.rs` | Unauthenticated Roblox public API client for experience search (`omni-search` + offline fallback) and Place ID verification (`universes` + `games`) |
-| `adb.rs` | ADB discovery, Wireless Debugging `pair`/`connect`, serial-scoped ops, multi-display physical ID lookup, `exec-out screencap`, and Windows UIAutomator fallback |
-| `mumu.rs` | MuMu CLI discovery, live inventory parsing (`adb_host_ip`/`adb_port`), VM start/stop, and reconnect |
-| `ocr.rs` | Cross-platform local OCR: WinRT `Windows.Media.Ocr` on Windows; streaming box-averaged inverted PGM + single-threaded `tesseract` on Android/Termux |
-| `login_state.rs` | Conservative classifier for disconnect (Error 266/272/277/278/279/529/1026), kick (268), ban (267/600), network error, loading, login, challenge, and active experience |
+| `adb.rs` | ADB discovery, Wireless Debugging `pair`/`connect`, serial-scoped ops, 20s launch with `ActivityProtocolLaunch` fallback, transport-only error classification, multi-display physical ID lookup, `exec-out screencap`, and Windows UIAutomator fallback |
+| `mumu.rs` | MuMu CLI discovery, live inventory parsing (`adb_host_ip`/`adb_port`), VM start/stop/non-blocking restart, and reconnect |
+| `ocr.rs` | Cross-platform local OCR: WinRT `Windows.Media.Ocr` (with center-cropped 2× inverted dark-modal retry) on Windows; streaming box-averaged inverted PGM + single-threaded `tesseract` on Android/Termux |
+| `login_state.rs` | Conservative classifier for disconnect (Error 256/257/260–262/264/266/269–279/291–292/517/529/769/772/1026), kick (268), ban (267/600), network error (610), Home/Charts/Roblox-VNG screen, loading, login, challenge, and active experience |
 | `monitor.rs` | Per-account monitor loop, absence hysteresis, async OCR probing, kick/ban policy, cooldown/backoff, dashboard, and status snapshots |
 | `command.rs` | Timeout-bounded subprocess execution using argument vectors (no shell interpolation) and bounded stdout/file streaming |
 | `control.rs` | Single-instance monitor lock and authenticated local stop channel |
@@ -69,10 +69,9 @@ The CLI and APK do not share runtime state. Do not run both against the same Rob
 | `EventLogStore.kt` | Thread-safe ring buffer (last 60 timestamped events) shared between `RejoinAccessibilityService`, `StatusOverlayManager` (OCR-safe HUD lines), and `MainActivity` |
 | `StatusOverlayManager.kt` | Lightweight native-View floating status HUD (`TYPE_APPLICATION_OVERLAY` with `TYPE_ACCESSIBILITY_OVERLAY` fallback): live status dot/badge separated from event history, last 4 shared log lines, drag-to-move, Minimize pill, and one-tap Stop |
 | `MonitorActionReceiver.kt` | Non-exported `BroadcastReceiver` handling the foreground notification's **Stop monitoring** action |
-| `ScreenOcrHelper.kt` | Low-memory on-device ML Kit OCR: display capture with optional center modal crop, downscaled `<= 960px`, immediate buffer/bitmap recycling, idle ML Kit release, and optional root `screencap` fallback |
-| `RejoinEngine.kt` | Deeplink launch (`roblox://experiences/start?placeId=...` or private link), cooldown gating, optional root force-stop, and Discord webhook POST |
+| `ScreenOcrHelper.kt` | Low-memory on-device ML Kit OCR: display capture with optional center modal crop, downscaled `<= 960px`, immediate buffer/bitmap recycling, and idle ML Kit release |
+| `RejoinEngine.kt` | Deeplink launch (`roblox://experiences/start?placeId=...` or private link), cooldown gating, and Discord webhook POST |
 | `ConfigStore.kt` | `SharedPreferences` config, validation, public `/games/<id>` URL normalization, HUD position/minimized state, and cached live detection rules |
-| `RootHelper.kt` | Optional off-UI-thread `libsu` force-stop/screencap/silent-install and lightweight pure-Kotlin root indicator check |
 | `RobloxApi.kt` | Unauthenticated Roblox public API client for debounced experience search (with offline fallback) and Place ID verification |
 | `GitHubUpdater.kt` & `UpdateInstallReceiver.kt` | Silent `updates/rules.json` sync + SHA-256 verified in-app APK upgrades via `PackageInstaller.Session` |
 
@@ -84,13 +83,15 @@ The CLI and APK do not share runtime state. Do not run both against the same Rob
 | Windows `AdbBackend` (MuMu / Wireless Debugging) | `adb shell am force-stop <package>` | **No** — host-authorized ADB shell UID |
 | Android Termux `LocalBackend` (rooted) | `su -c "am force-stop <package>"` | **Yes** — classic app-facing `su` |
 | Android Termux via ADB (non-root) | Same as Windows `AdbBackend` | **No** |
-| Android APK | Optional `libsu` `am force-stop`, else Accessibility **App Info → Force stop** | **No** by default |
+| Android APK | Accessibility **App Info → Force stop** (non-root only) | **No** |
 
 **MuMu note:** Turning on MuMu device Root makes `adbd` run as root and may ship KernelSU (`dusk`/`ksud`). It does **not** install Magisk-style `su` for Termux, and the Windows CLI does not need it.
 ## Detection & Recovery Rules
 
 - **Process vs. session health:** Process presence and launch acceptance are tracked separately from screen state; neither is reported as proof of server connectivity.
-- **Disconnect / network errors:** Require `disconnect_confirmations` consecutive OCR matches (default `2`; `1` in `fast` preset). Loading, Home, `Unknown`, stale probes, and ADB/device errors never trigger recovery or VM shutdown.
+- **Disconnect / network errors:** Require `disconnect_confirmations` consecutive OCR matches (default `2`; `1` in `fast` preset). Loading, `Unknown`, stale probes, and ADB/device errors never trigger recovery or VM shutdown.
+- **Home screen / Roblox-VNG drops:** Require `disconnect_confirmations.max(2)` consecutive `HomeScreen` matches past startup grace to force-stop and relaunch Roblox (never triggers VM shutdown and never resets `consecutive_failures`).
 - **Kicks & bans (Windows + MuMu):** Error 267/600 or explicit experience ban stops only the assigned VM and notifies. Error 268 or explicit kick force-stops Roblox and relaunches; 3 distinct kicks within 10 minutes stop only the assigned VM.
+- **MuMu launch auto-restart (Windows):** After 3 consecutive launch failures, initiates a non-blocking background VM restart (max 1 per 30 minutes per VM).
 - **Fail-closed safety:** Device/ADB/package errors back off as `device unavailable` instead of triggering blind relaunch loops.
 

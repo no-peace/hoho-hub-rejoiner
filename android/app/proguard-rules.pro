@@ -1,5 +1,4 @@
-# Hoho Rejoiner – keep readable app class names (manifest entry points are kept by AAPT2)
-# while allowing R8 to shrink and optimize unused code cleanly.
--keepnames class com.hohohub.rejoiner.**
--keep class com.topjohnwu.superuser.** { *; }
+# Hoho Rejoiner – keep code & resource shrinking active, but do not obfuscate
+# identifiers so Play Protect static scanners see transparent, readable symbols.
+-dontobfuscate
 -dontwarn com.google.mlkit.**

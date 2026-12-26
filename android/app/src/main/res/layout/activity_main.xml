@@ -43,7 +43,7 @@
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="Set up once. The app can work without root."
+                    android:text="Set up once. No root required."
                     android:textSize="14sp" />
             </LinearLayout>
         </LinearLayout>
@@ -61,29 +61,8 @@
             android:layout_height="wrap_content"
             android:text="Accessibility: checking"
             android:padding="12dp"
+            android:layout_marginBottom="8dp"
             android:background="?attr/colorSurface" />
-
-        <TextView
-            android:id="@+id/rootStatusText"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="Root access: checking…"
-            android:textStyle="bold"
-            android:paddingTop="10dp" />
-
-        <TextView
-            android:id="@+id/rootHelpText"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="Root is optional."
-            android:paddingTop="4dp"
-            android:paddingBottom="8dp" />
-
-        <Button
-            android:id="@+id/btnRefreshRoot"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="Check device access again" />
 
         <Button
             android:id="@+id/btnAccessibility"
@@ -403,20 +382,6 @@
             android:hint="Discord webhook URL (optional)"
             android:inputType="textUri"
             android:singleLine="true" />
-
-        <CheckBox
-            android:id="@+id/checkUseRoot"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="Use root to force-stop Roblox (optional)"
-            android:checked="false" />
-
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="Root is disabled by default. Enable it only if root access is detected and granted above."
-            android:textSize="12sp"
-            android:paddingBottom="8dp" />
 
         <Button
             android:id="@+id/btnSave"

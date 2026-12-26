@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "rules_version": 5,
+  "rules_version": 6,
   "bad_text": [
     "disconnected from the game",
     "disconnected from this experience",
@@ -8,8 +8,11 @@
     "disconnected for being idle",
     "lost connection to the game server",
     "lost connection to game server",
+    "lost connection due to",
     "connection lost",
     "lost connection",
+    "error code: 256",
+    "error code 256",
     "error code: 266",
     "error code 266",
     "error code: 268",

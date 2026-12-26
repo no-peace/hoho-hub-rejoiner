@@ -22,6 +22,13 @@ pub trait DeviceBackend: Send + Sync {
     fn force_stop(&self, _package: &str) -> Result<bool> {
         Ok(false)
     }
+
+    /// Optional non-blocking VM restart hook (implemented by `MumuBackend`).
+    /// Returns `Ok(true)` if an asynchronous restart was started, or `Ok(false)` if unsupported
+    /// or a restart/connection is already in progress.
+    fn request_vm_restart(&self) -> Result<bool> {
+        Ok(false)
+    }
 }
 
 /// Android-local backend. Existing Termux command behavior remains in platform.rs.

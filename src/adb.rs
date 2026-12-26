@@ -10,6 +10,7 @@ use std::{
 use zeroize::Zeroizing;
 
 const ADB_TIMEOUT: Duration = Duration::from_secs(8);
+const ADB_LAUNCH_TIMEOUT: Duration = Duration::from_secs(20);
 const ADB_PAIR_TIMEOUT: Duration = Duration::from_secs(20);
 #[cfg(windows)]
 const UI_DUMP_TIMEOUT: Duration = Duration::from_secs(20);
@@ -104,11 +105,15 @@ impl AdbBackend {
         self.run_idempotent(&command_args, ADB_TIMEOUT)
     }
 
-    fn shell_once(&self, args: &[&str]) -> Result<command::CommandOutput> {
+    fn shell_once_with_timeout(
+        &self,
+        args: &[&str],
+        timeout: Duration,
+    ) -> Result<command::CommandOutput> {
         let mut command_args = Vec::with_capacity(args.len() + 1);
         command_args.push("shell");
         command_args.extend_from_slice(args);
-        self.run(&command_args, ADB_TIMEOUT)
+        self.run(&command_args, timeout)
     }
 
     fn run_stdout_to_file(
@@ -655,34 +660,111 @@ impl DeviceBackend for AdbBackend {
         let link = platform::target_link(target)?;
         // adb shell joins arguments and executes them via /system/bin/sh -c, so
         // quote the URI to keep '&' query parameters intact and prevent shell injection.
-        // Use shell_once so a timed-out launch intent is never replayed blindly.
+        // Use shell_once_with_timeout (20s) so slow MuMu boots do not prematurely time out
+        // and a timed-out launch intent is never replayed blindly.
         let quoted_link = shell_quote(&link);
-        let output = self.shell_once(&[
-            "am",
-            "start",
-            "-a",
-            "android.intent.action.VIEW",
-            "-d",
-            &quoted_link,
-            "-p",
-            &target.package,
-        ])?;
-        let response = format!("{} {}", output.stdout, output.stderr).to_ascii_lowercase();
-        if output.timed_out {
-            bail!("Android launch request timed out on the selected device.");
+        let output = self.shell_once_with_timeout(
+            &[
+                "am",
+                "start",
+                "-a",
+                "android.intent.action.VIEW",
+                "-d",
+                &quoted_link,
+                "-p",
+                &target.package,
+            ],
+            ADB_LAUNCH_TIMEOUT,
+        )?;
+        match classify_launch_output(
+            output.timed_out,
+            output.status.code(),
+            &output.stdout,
+            &output.stderr,
+        ) {
+            LaunchOutcome::Accepted => Ok(()),
+            LaunchOutcome::TimedOut => {
+                bail!("Android launch request timed out after 20s on the selected device.")
+            }
+            LaunchOutcome::UnresolvedIntent => {
+                // Cloned Roblox packages frequently strip implicit VIEW intent filters.
+                // Retry once using the explicit Roblox ActivityProtocolLaunch component.
+                let primary_component = format!(
+                    "{}/com.roblox.client.ActivityProtocolLaunch",
+                    target.package
+                );
+                let fallback = self.shell_once_with_timeout(
+                    &[
+                        "am",
+                        "start",
+                        "-n",
+                        &primary_component,
+                        "-a",
+                        "android.intent.action.VIEW",
+                        "-d",
+                        &quoted_link,
+                    ],
+                    ADB_LAUNCH_TIMEOUT,
+                )?;
+                match classify_launch_output(
+                    fallback.timed_out,
+                    fallback.status.code(),
+                    &fallback.stdout,
+                    &fallback.stderr,
+                ) {
+                    LaunchOutcome::Accepted => Ok(()),
+                    LaunchOutcome::TimedOut => {
+                        bail!("Android launch request timed out after 20s on the selected device.")
+                    }
+                    LaunchOutcome::ActivityMissing | LaunchOutcome::UnresolvedIntent
+                        if target.package != "com.roblox.client" =>
+                    {
+                        let renamed_component = format!(
+                            "{}/{}.ActivityProtocolLaunch",
+                            target.package, target.package
+                        );
+                        let second = self.shell_once_with_timeout(
+                            &[
+                                "am",
+                                "start",
+                                "-n",
+                                &renamed_component,
+                                "-a",
+                                "android.intent.action.VIEW",
+                                "-d",
+                                &quoted_link,
+                            ],
+                            ADB_LAUNCH_TIMEOUT,
+                        )?;
+                        match classify_launch_output(
+                            second.timed_out,
+                            second.status.code(),
+                            &second.stdout,
+                            &second.stderr,
+                        ) {
+                            LaunchOutcome::Accepted => Ok(()),
+                            LaunchOutcome::TimedOut => {
+                                bail!(
+                                    "Android launch request timed out after 20s on the selected device."
+                                )
+                            }
+                            other => bail!(
+                                "Android rejected the launch request ({}).",
+                                other.safe_reason()
+                            ),
+                        }
+                    }
+                    other => bail!(
+                        "Android rejected the launch request ({}).",
+                        other.safe_reason()
+                    ),
+                }
+            }
+            other => bail!(
+                "Android rejected the launch request ({}).",
+                other.safe_reason()
+            ),
         }
-        if !output.status.success()
-            || response.contains("error:")
-            || response.contains("exception")
-            || response.contains("unable to resolve intent")
-        {
-            // Android may echo private links. Never include raw ADB output in errors or logs.
-            bail!(
-                "Android rejected the launch request (exit status {}).",
-                output.status.code().unwrap_or(-1)
-            );
-        }
-        Ok(())
     }
 
     fn force_stop(&self, package: &str) -> Result<bool> {
@@ -697,6 +779,101 @@ impl DeviceBackend for AdbBackend {
         }
         Ok(true)
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum LaunchOutcome {
+    Accepted,
+    TimedOut,
+    UnresolvedIntent,
+    ActivityMissing,
+    Rejected(String),
+}
+
+impl LaunchOutcome {
+    fn safe_reason(&self) -> &str {
+        match self {
+            Self::Accepted => "accepted",
+            Self::TimedOut => "timed out",
+            Self::UnresolvedIntent => "unable to resolve Roblox launch intent for package",
+            Self::ActivityMissing => "Roblox ActivityProtocolLaunch class not found in package",
+            Self::Rejected(reason) => reason.as_str(),
+        }
+    }
+}
+
+/// Classify `am start` output without ever leaking raw ADB text (which may echo
+/// private server links or access codes) into logs or error strings.
+fn classify_launch_output(
+    timed_out: bool,
+    exit_code: Option<i32>,
+    stdout: &str,
+    stderr: &str,
+) -> LaunchOutcome {
+    if timed_out {
+        return LaunchOutcome::TimedOut;
+    }
+    let response = format!("{stdout} {stderr}").to_ascii_lowercase();
+    let failed = exit_code != Some(0)
+        || response.contains("error:")
+        || response.contains("exception")
+        || response.contains("unable to resolve intent");
+    if !failed {
+        return LaunchOutcome::Accepted;
+    }
+    if response.contains("unable to resolve intent") {
+        return LaunchOutcome::UnresolvedIntent;
+    }
+    if response.contains("error type 3")
+        || (response.contains("activity class") && response.contains("does not exist"))
+    {
+        return LaunchOutcome::ActivityMissing;
+    }
+    let reason = if response.contains("device offline") {
+        "ADB device offline".to_owned()
+    } else if response.contains("device unauthorized") {
+        "ADB device unauthorized".to_owned()
+    } else if response.contains("not found") && response.contains("device") {
+        "ADB device not found".to_owned()
+    } else if response.contains("protocol fault") || response.contains("error: closed") {
+        "ADB transport closed / protocol fault".to_owned()
+    } else if response.contains("cannot connect") || response.contains("unable to connect") {
+        "ADB transport cannot connect".to_owned()
+    } else if response.contains("permission denial") || response.contains("securityexception") {
+        "Android Permission Denial / SecurityException".to_owned()
+    } else if response.contains("error type 2") {
+        "Android ActivityManager error".to_owned()
+    } else if response.contains("exception") {
+        "Android launch exception".to_owned()
+    } else {
+        format!("exit status {}", exit_code.unwrap_or(-1))
+    };
+    LaunchOutcome::Rejected(reason)
+}
+
+/// Returns true only when an error string indicates an ADB transport drop or
+/// timeout (as opposed to an in-Android app rejection such as unresolved intent
+/// or Permission Denial). Used by `MumuBackend` to avoid discarding healthy ADB
+/// sessions on non-transport launch errors.
+#[cfg(any(windows, test))]
+pub(crate) fn is_transport_error_message(message: &str) -> bool {
+    let lower = message.to_ascii_lowercase();
+    lower.contains("timed out")
+        || lower.contains("timeout")
+        || lower.contains("device offline")
+        || lower.contains("device unauthorized")
+        || lower.contains("device not found")
+        || (lower.contains("device '") && lower.contains("not found"))
+        || lower.contains("error: closed")
+        || lower.contains("transport closed")
+        || lower.contains("protocol fault")
+        || lower.contains("cannot connect")
+        || lower.contains("unable to connect")
+        || lower.contains("connection refused")
+        || lower.contains("connection reset")
+        || lower.contains("broken pipe")
+        || lower.contains("could not execute adb")
+        || lower.contains("is not connected and ready")
 }
 
 #[cfg(windows)]
@@ -1298,5 +1475,60 @@ Display #0 (activities from top to bottom):
             Some(9)
         );
         assert_eq!(parse_resumed_display_id(output, "com.roblox.client2"), None);
+    }
+
+    #[test]
+    fn classifies_launch_outcomes_safely_and_distinguishes_transport_errors() {
+        assert_eq!(
+            classify_launch_output(false, Some(0), "Starting: Intent { act=VIEW }", ""),
+            LaunchOutcome::Accepted
+        );
+        assert_eq!(
+            classify_launch_output(true, None, "", ""),
+            LaunchOutcome::TimedOut
+        );
+        assert_eq!(
+            classify_launch_output(
+                false,
+                Some(0),
+                "Error: Activity not started, unable to resolve Intent { dat=roblox://secret }",
+                ""
+            ),
+            LaunchOutcome::UnresolvedIntent
+        );
+        assert_eq!(
+            classify_launch_output(
+                false,
+                Some(0),
+                "Error type 3\nError: Activity class {com.roblox.clien1/com.roblox.client.ActivityProtocolLaunch} does not exist.",
+                ""
+            ),
+            LaunchOutcome::ActivityMissing
+        );
+        let denied = classify_launch_output(
+            false,
+            Some(1),
+            "",
+            "java.lang.SecurityException: Permission Denial for roblox://experiences/start?placeId=1&accessCode=SECRET123",
+        );
+        assert!(!denied.safe_reason().contains("SECRET123"));
+        assert!(denied.safe_reason().contains("Permission Denial"));
+
+        // Transport errors trigger ADB disconnect clearing; app rejections do not.
+        assert!(is_transport_error_message(
+            "Android launch request timed out after 20s on the selected device."
+        ));
+        assert!(is_transport_error_message(
+            "Android rejected the launch request (ADB device offline)."
+        ));
+        assert!(is_transport_error_message(
+            "Could not execute ADB for device 127.0.0.1:16384"
+        ));
+        assert!(!is_transport_error_message(
+            "Android rejected the launch request (unable to resolve Roblox launch intent for package)."
+        ));
+        assert!(!is_transport_error_message(
+            "Android rejected the launch request (Android Permission Denial / SecurityException)."
+        ));
     }
 }

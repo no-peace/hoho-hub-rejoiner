@@ -1,5 +1,18 @@
 # Changelog
 
+## Hoho Rejoiner v0.1.8 / Android APK v0.6.12 — 2026-12-26
+
+- **Android APK `v0.6.12` (`versionCode = 18`) — Non-Root Only & Detection Parity:**
+  - **Removed all root support:** Deleted `RootHelper.kt` and stripped `libsu`, `jitpack.io`, root UI controls/checkboxes, root force-stop, root screencap fallback, silent root installs, and legacy root references across `android/` (`ConfigStore.kt` automatically removes any legacy `use_root` preference). Kept `REQUEST_INSTALL_PACKAGES` SHA-256 verified in-app updates, the draggable Floating Status HUD, and Hoho Hub branding/logo intact.
+  - **R8 & Play Protect transparency:** Updated `android/app/proguard-rules.pro` with `-dontobfuscate` while keeping R8 code and resource shrinking active.
+  - **Expanded disconnect rules (`updates/rules.json`, `rules_version: 6`):** Added Error Code `256` and expanded disconnect codes (`257`, `260–262`, `269`, `271`, `274`, `276`, `291`, `292`, `769`, `772`), `"lost connection due to"`, short-modal `"disconnected"` + `"leave"` / `"unknown error"` matching, and corresponding `EventLogStore` OCR-unsafe token guards.
+  - **Home-screen & Roblox-VNG auto-rejoin:** Added 2-scan confirmation (`required.max(2)`) recovery when Roblox drops back to the Home/Charts screen or displays Roblox-VNG migration prompts past cold-launch grace (bounded by the rolling `>5` recoveries in 15 minutes cap).
+- **Rust CLI `v0.1.8` — Tester Feedback Fixes:**
+  - **Disconnect detection & Windows dark-modal OCR (`src/login_state.rs`, `src/ocr.rs`):** Expanded `DISCONNECT_CODES` (`256`, `257`, `260–262`, `269`, `271`, `274`, `276`, `291`, `292`, `769`, `772`), added `"lost connection due to"` and word-bounded short-modal `"disconnected"` + `"leave"` / `"unknown error"` matching, and added a center-cropped 2× upscaled contrast-inverted retry pass (`prepare_dark_modal_bgra` + `recognize_dark_modal_retry`) whenever raw WinRT OCR classifies as `Unknown`.
+  - **Home-screen auto-rejoin (`src/login_state.rs`, `src/commands.rs`, `src/monitor.rs`):** Added `LoginState::HomeScreen` with word-bounded `"charts"` and Roblox-VNG popup guards, plus 2-scan auto-rejoin past the 20s startup grace window (never resetting `consecutive_failures` while on Home).
+  - **Launch reliability & non-blocking MuMu VM auto-restart (`src/adb.rs`, `src/mumu.rs`, `src/device.rs`, `src/monitor.rs`):** Raised ADB launch timeout to `20s`, added explicit `ActivityProtocolLaunch` fallback for cloned packages on `unable to resolve intent`, surfaced safe sanitized failure reasons without leaking private links, cleared cached ADB transports only on actual transport/timeout errors, and added non-blocking background MuMu VM auto-restart (`mumu-cli.exe control --vmindex <id> restart`, with `stop_quiet` + `ensure_instance_ready` fallback) after 3 consecutive launch failures (max 1 auto-restart per 30 minutes per VM).
+  - **Windows binary metadata:** Updated `Cargo.toml`, `Cargo.lock`, and `assets/windows/hoho_rejoiner.rc` to `0.1.8`.
+
 ## Android APK v0.6.11 — 2026-12-26
 
 - **Removed Floating-Window Roblox / Freeform Launch Mode (`versionCode = 17`):**

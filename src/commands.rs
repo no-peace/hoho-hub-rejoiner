@@ -392,6 +392,9 @@ pub(super) fn manage_login_status(paths: &AppPaths, command: LoginCommands) -> R
                     login_state::LoginState::ExperienceActive => {
                         "Likely inside experience (visual text evidence)"
                     }
+                    login_state::LoginState::HomeScreen => {
+                        "Roblox Home screen (not inside experience)"
+                    }
                     login_state::LoginState::LoggedOut => "Not in experience (login required)",
                     login_state::LoginState::ChallengeRequired => {
                         "Blocked by verification challenge"
@@ -438,6 +441,9 @@ pub(super) fn manage_login_status(paths: &AppPaths, command: LoginCommands) -> R
                     ),
                     login_state::LoginState::ExperienceActive => ui::success(
                         "Visual screen evidence suggests Roblox is inside an experience; this does not independently prove server connectivity.",
+                    ),
+                    login_state::LoginState::HomeScreen => ui::warning(
+                        "Roblox appears to be sitting on the Home/Charts screen instead of inside an experience.",
                     ),
                     _ => {}
                 }
