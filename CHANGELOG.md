@@ -2,8 +2,8 @@
 
 ## Hoho Rejoiner v0.1.7 / Android APK v0.6.10 — 2026-12-26
 
-- **License (`MITNC-1.1`):**
-  - Updated `LICENSE` to the official **MIT + No Capture License (`MITNC-1.1` / `LicenseRef-MITNC-1.1`)**.
+- **License (`MITNC-1.0`):**
+  - Updated `LICENSE` (and `README.md`) to the **MIT + NO CLAUDE License (`MITNC-1.0` / `LicenseRef-MITNC-1.0`)**.
 - **Unified Hoho Hub Branding & Icons (All Tools):**
   - Added canonical `assets/hoho_logo.png` (512×512) and multi-resolution `assets/hoho_logo.ico` (16–256px) plus centered logo headers in `README.md` and `android/README.md`.
   - **Windows CLI (`rejoiner.exe`):** Added `build.rs` + `assets/windows/hoho-hub-rejoiner.rc` (supporting both MinGW `windres` and MSVC `rc.exe`) to embed the Hoho Hub application icon and Windows `VERSIONINFO` metadata directly into `rejoiner.exe`.
