@@ -78,7 +78,6 @@ rejoiner start
 2. Under **YOUR ROBLOX TARGET**:
    - Keep **Android package** as `com.roblox.client` (or enter your cloned Roblox package).
    - Enter **either** a numeric **Place ID** (for example `2753915549`) **or** a Roblox share/private-server link (not both).
-   - Leave **Use root to force-stop Roblox** unchecked.
    - Tap **Save settings**.
 3. **Android 13–15 "Restricted settings" unlock (if greyed out):**
    - Open **Settings → Apps → Hoho Rejoiner**.

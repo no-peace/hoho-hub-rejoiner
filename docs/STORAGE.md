@@ -23,7 +23,7 @@ Unix directories are created with `0700` owner-only permissions.
 | Configuration | `%APPDATA%\hoho-rejoiner\config.json` | Profiles, MuMu/ADB assignments, speed settings, optional webhook |
 | Application data | `%LOCALAPPDATA%\HohoRejoiner\hoho-rejoiner\` | Persistent application data |
 | Logs | `%LOCALAPPDATA%\HohoRejoiner\State\hoho-rejoiner\logs\` | Operational logs |
-| Diagnostic reports | `%LOCALAPPDATA%\HohoRejoiner\State\hoho-rejoiner\reports\` | Redacted `rejoiner doctor` JSON reports |
+| Diagnostic reports | `%TEMP%\hoho-rejoiner\reports\device-report-latest.json` | Temporary redacted `rejoiner doctor` JSON report (legacy `State\reports` is auto-cleaned) |
 | Runtime / control | `%TEMP%\hoho-rejoiner\` | Monitor lock, stop token, and transient OCR files (deleted immediately) |
 
 ### XDG Overrides
@@ -34,7 +34,7 @@ Setting `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME`, or `XDG_RUNTIME_DI
 
 - **Settings & cached live rules:** Private app `SharedPreferences` (`hoho_rejoiner`). Android cloud backup is disabled (`android:allowBackup="false"`).
 - **Update staging:** Private app `cacheDir/updates/` (verified APK files are deleted immediately after `PackageInstaller.Session` commit or failure).
-- **OCR captures:** Processed in memory (`HardwareBuffer` / downscaled `Bitmap`) and recycled immediately; root fallback uses a single temporary cache file deleted right after scan.
+- **OCR captures:** Processed in memory (`HardwareBuffer` / downscaled `Bitmap`) and recycled immediately after ML Kit completes.
 
 ## Upgrades & Uninstall
 

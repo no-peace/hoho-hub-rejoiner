@@ -1,6 +1,6 @@
 # Windows / MuMuPlayer Controller
 
-The Windows build (`rejoiner-windows-x86_64-v0.1.5.exe`) discovers MuMuPlayer VMs via `mumu-cli.exe`, resolves live ADB endpoints from inventory, and monitors each assigned account independently (using non-blocking background VM connection workers so a booting or stalled VM does not freeze other VMs or `Ctrl+C`).
+The Windows build (`rejoiner-windows-x86_64-v0.1.9.exe`) discovers MuMuPlayer VMs via `mumu-cli.exe`, resolves live ADB endpoints from inventory, and monitors each assigned account independently (using non-blocking background VM connection workers so a booting, reopening, or stalled VM does not freeze other VMs or `Ctrl+C`).
 
 ## Commands
 
@@ -41,15 +41,18 @@ You can also configure accounts and VM assignments interactively from `rejoiner`
 
 ## Startup, Monitoring & Recovery
 
-1. **Startup stages:** Player process started → Android started → live ADB endpoint discovered → ADB connected & authorized → `sys.boot_completed=1` → Roblox installed → package-scoped launch sent → primary Roblox process observed.
-2. **ADB reconnect:** Transient ADB errors trigger an inventory refresh and bounded reconnect. Ambiguous launch timeouts are not blindly repeated.
-3. **Visual OCR recovery:** Captures the physical SurfaceFlinger display hosting Roblox (supporting multi-display MuMu Android 15) and runs native Windows OCR (`Windows.Media.Ocr`):
+1. **Startup stages:** Player process started → Android started → live ADB endpoint discovered → ADB connected & authorized → `sys.boot_completed=1` → Roblox installed → package-scoped launch sent → primary Roblox process observed (ignoring `Z`/`X` zombie/dead entries in `ps -A`).
+2. **Automatic VM reopen on crash / close:** If a MuMu VM crashes or is closed mid-session (with `mumu_auto_start: true`), Rejoiner transitions that target to `◌ REOPENING VM` in the HUD (emitting a one-time activity log entry and Discord webhook alert without burning `consecutive_failures`), spawns a non-blocking 300s recovery worker that automatically calls `mumu-cli.exe control --vmindex <id> launch` (retrying every 30s if still stopped), and launches Roblox **immediately** on the first tick once Android finishes booting.
+3. **Automatic VM restart on repeated launch failures:** If Roblox fails to launch 3 times in a row on a running VM, Rejoiner initiates a non-blocking background `mumu-cli.exe control --vmindex <id> restart` (max 1 auto-restart per 30 minutes per VM).
+4. **OS-level zombie / backgrounded crash recovery (works even with OCR off):** Before OCR, each session probe queries `grep`-filtered `dumpsys activity activities` / `dumpsys window` to check whether Roblox has a resumed or focused activity on any display. If Roblox's process is still alive in the background while another non-system app (such as MuMu Launcher) is foreground for 2 consecutive checks past the 20s startup grace, Rejoiner cleanly force-stops the zombie PID and relaunches fresh. Transient system UIs (`com.android.settings`, `com.android.settings.root`, permission dialogs, `systemui`) and unreadable `dumpsys` outputs fail closed to `Unknown`.
+5. **Visual OCR recovery:** Captures the physical SurfaceFlinger display hosting Roblox (supporting multi-display MuMu Android 15) and runs native Windows OCR (`Windows.Media.Ocr` with a center-cropped 2× dark-modal inverted retry pass and automatic Tesseract fallback):
    - **Disconnect / network error:** Force-stops Roblox via ADB and relaunches after `disconnect_confirmations` consecutive matches.
+   - **Home / Charts / Roblox-VNG drop:** Force-stops and relaunches after 2 consecutive scans past the 20s startup grace window.
    - **Kick (Error 268 / explicit kick):** Force-stops and relaunches; 3 distinct kicks within 10 minutes stop only that VM (or force-stop Roblox on non-MuMu ADB devices) and notify.
    - **Ban (Error 267/600 / explicit ban):** Immediately stops only that VM (or force-stop Roblox on non-MuMu ADB devices) and notify.
    - **Rolling recovery limit:** More than 5 automatic recoveries within 15 minutes stops monitoring that target and sends a notification.
-   - **Unknown / Loading / Home / ADB loss:** Never triggers VM shutdown.
-4. **Shutdown:** Stopping Rejoiner (`Ctrl+C` or `rejoiner stop`) leaves MuMu VMs running. Use `rejoiner mumu stop VM_INDEX` to stop a VM manually.
+   - **Unknown / Loading / Home / Backgrounded / ADB loss:** Never triggers VM shutdown.
+6. **Shutdown:** Stopping Rejoiner (`S` / `Esc` / `Enter` / `Ctrl+C` or `rejoiner stop`) leaves MuMu VMs running. Use `rejoiner mumu stop VM_INDEX` to stop a VM manually.
 
 ## Force-stop and MuMu "Root" (important)
 

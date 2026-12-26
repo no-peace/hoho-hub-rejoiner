@@ -38,9 +38,9 @@ macOS and desktop Linux are not supported device-controller runtimes.
 
 ### 3. Windows PC + MuMuPlayer CLI (`rejoiner.exe`)
 
-- **Best for multi-account PC farming:** Runs `rejoiner start --all` across multiple MuMu VMs in parallel with non-blocking background VM connection workers (one booting or stalled VM never freezes other VMs or `Ctrl+C`).
-- **Zero-setup native OCR:** Uses Windows's built-in `Windows.Media.Ocr` — no Tesseract install required.
-- **Full VM lifecycle control:** Can auto-start stopped assigned VMs, resolve live ADB endpoints automatically from `mumu-cli.exe` inventory, and shut down only the affected VM on a ban, 3 kicks in 10 minutes, or >5 recoveries in 15 minutes.
+- **Best for multi-account PC farming:** Runs `rejoiner start --all` across multiple MuMu VMs in parallel with non-blocking background VM connection workers (one booting, reopening, or stalled VM never freezes other VMs or `Ctrl+C`).
+- **Zero-setup native OCR + OS-level zombie crash recovery:** Uses `grep`-filtered Android `dumpsys` display-presence checks before OCR (catching zombie/backgrounded crashes even when OCR is disabled) plus Windows's built-in `Windows.Media.Ocr` (with a 2× dark-modal retry pass and optional Tesseract fallback).
+- **Full VM lifecycle control:** Automatically starts stopped assigned VMs, **reopens a MuMu VM and relaunches Roblox immediately if the VM crashes or is closed mid-session** (`◌ REOPENING VM`), auto-restarts a stuck VM after 3 consecutive launch failures (max 1 per 30 minutes), resolves live ADB endpoints automatically from `mumu-cli.exe` inventory, and shuts down only the affected VM on a ban, 3 kicks in 10 minutes, or >5 recoveries in 15 minutes.
 - **No root needed:** Recovers via host ADB `am force-stop` (never needs Magisk or Termux `su`).
 
 ### Quick Picker: Which One Should I Use?

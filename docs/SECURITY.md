@@ -27,7 +27,7 @@ The CLI redacts private links, access codes, Job IDs, and webhook URLs from `con
 
 ## Automation Scope
 
-- **CLI:** Sends only package-scoped Android launch intents (`am start`) and (when recovering confirmed disconnects/kicks) `am force-stop`, plus MuMu VM start/stop on Windows. Never injects gameplay input, macros, or anti-AFK actions.
+- **CLI:** Sends only package-scoped Android launch intents (`am start`), read-only `dumpsys` display/foreground checks (never capturing screenshots of non-Roblox apps), and (when recovering confirmed disconnects, kicks, Home-screen drops, or backgrounded/zombie crashes) `am force-stop`, plus MuMu VM start/reopen/restart/stop on Windows. Never injects gameplay input, macros, or anti-AFK actions.
 - **Android APK:** Accessibility actions are used strictly on Android's **App Info** screen to click **Force stop → OK** when recovering a confirmed disconnect on non-root devices (never opening Storage or touching app data/login; destructive actions such as Uninstall, Archive, Storage, Clear data/storage/cache, Delete, and Disable are explicitly blocked). No gameplay automation, gesture macros, or anti-AFK input exists.
 
 ## Subprocess & Network Hardening

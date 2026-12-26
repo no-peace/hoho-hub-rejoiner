@@ -129,7 +129,12 @@ Run `rejoiner mumu endpoints` and `rejoiner adb list`. The VM may still be booti
 
 ### Windows OCR does not detect disconnect screens
 
-Windows CLI uses the native `Windows.Media.Ocr` API. Ensure an English language pack with OCR support is installed in Windows Settings → Time & language → Language & region.
+Windows CLI uses the native `Windows.Media.Ocr` API (with a center-cropped 2× dark-modal retry pass) and automatically falls back to `tesseract.exe` on Windows N/KN, LTSC, or stripped gaming ISOs where WinRT OCR is absent. Run `rejoiner doctor` to see your active OCR engine; if WinRT OCR is missing, install the fallback with `rejoiner config ocr --install-fallback` (or install an English/supported language pack under Windows Settings → Time & language → Language & region).
+
+### Roblox crashed to the launcher (or MuMu VM closed/crashed) mid-session
+
+- **Roblox crashed to launcher while its background PID stayed alive:** Rejoiner `v0.1.9+` verifies active Android displays via `dumpsys` before OCR (even with OCR turned off). After the 20s startup grace and 2 consecutive backgrounded checks, it automatically force-stops the stale PID and relaunches fresh (transient Android Settings / permission dialogs fail closed to `Unknown`).
+- **MuMu VM itself closed or crashed:** Ensure `mumu_auto_start` is enabled (default `true`). Rejoiner enters `◌ REOPENING VM`, automatically launches the VM via `mumu-cli.exe` (retrying every 30s up to 300s), and launches Roblox immediately once Android finishes booting.
 
 ### Two MuMu instances disconnect each other's Roblox session
 

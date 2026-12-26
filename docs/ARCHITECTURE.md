@@ -42,13 +42,13 @@ The CLI and APK do not share runtime state. Do not run both against the same Rob
 | `config/wizard.rs` | Interactive menus, guided setup, and Wireless Debugging helper |
 | `device.rs` | Shared `DeviceBackend` trait |
 | `platform.rs` | Termux local backend (`pidof`/`ps`, `am start`, root `am force-stop` and raw `screencap`) and non-root `/proc` visibility remediation |
-| `process.rs` | Exact primary-package `ps` parser (ignores `:network`/`:game` child processes) |
+| `process.rs` | Exact primary-package `ps` parser (ignores `:network`/`:game` child processes and `Z`/`X` zombie/dead entries) |
 | `roblox_api.rs` | Unauthenticated Roblox public API client for experience search (`omni-search` + offline fallback) and Place ID verification (`universes` + `games`) |
-| `adb.rs` | ADB discovery, Wireless Debugging `pair`/`connect`, serial-scoped ops, 20s launch with `ActivityProtocolLaunch` fallback, transport-only error classification, multi-display physical ID lookup, `exec-out screencap`, and Windows UIAutomator fallback |
-| `mumu.rs` | MuMu CLI discovery, live inventory parsing (`adb_host_ip`/`adb_port`), VM start/stop/non-blocking restart, and reconnect |
-| `ocr.rs` | Cross-platform local OCR: WinRT `Windows.Media.Ocr` (with center-cropped 2× inverted dark-modal retry) on Windows; streaming box-averaged inverted PGM + single-threaded `tesseract` on Android/Termux |
-| `login_state.rs` | Conservative classifier for disconnect (Error 256/257/260–262/264/266/269–279/291–292/517/529/769/772/1026), kick (268), ban (267/600), network error (610), Home/Charts/Roblox-VNG screen, loading, login, challenge, and active experience |
-| `monitor.rs` | Per-account monitor loop, absence hysteresis, async OCR probing, kick/ban policy, cooldown/backoff, dashboard, and status snapshots |
+| `adb.rs` | ADB discovery, Wireless Debugging `pair`/`connect`, serial-scoped ops, 20s launch with `ActivityProtocolLaunch` fallback, transport-only error classification, `grep`-filtered `dumpsys` display-presence checks (`Backgrounded` vs. fail-closed `Unknown` on transient system UI), multi-display physical ID lookup, `exec-out screencap`, and Windows UIAutomator fallback |
+| `mumu.rs` | MuMu CLI discovery, live inventory parsing (`adb_host_ip`/`adb_port`), VM start/stop, automatic reopen on VM crash/close (`300s` non-blocking worker + `30s` launch retry), non-blocking restart on launch failures, and reconnect |
+| `ocr.rs` | Cross-platform local OCR: WinRT `Windows.Media.Ocr` (with center-cropped 2× inverted dark-modal retry and optional Tesseract fallback) on Windows; streaming box-averaged inverted PGM + single-threaded `tesseract` on Android/Termux |
+| `login_state.rs` | Conservative classifier for disconnect (Error 256/257/260–262/264/266/269–279/291–292/517/529/769/772/1026), kick (268), ban (267/600), network error (610), Home/Charts/Roblox-VNG screen, `Backgrounded` (crashed to launcher), loading, login, challenge, and active experience |
+| `monitor.rs` | Per-account monitor loop, absence hysteresis, async OS-level display & OCR probing, kick/ban/backgrounded/Home-screen policy, automatic MuMu VM reopen/restart transitions, cooldown/backoff, Cyber-HUD dashboard, and status snapshots |
 | `command.rs` | Timeout-bounded subprocess execution using argument vectors (no shell interpolation) and bounded stdout/file streaming |
 | `control.rs` | Single-instance monitor lock and authenticated local stop channel |
 | `paths.rs` | Platform-aware config, data, state/log, and runtime paths |
@@ -91,7 +91,8 @@ The CLI and APK do not share runtime state. Do not run both against the same Rob
 - **Process vs. session health:** Process presence and launch acceptance are tracked separately from screen state; neither is reported as proof of server connectivity.
 - **Disconnect / network errors:** Require `disconnect_confirmations` consecutive OCR matches (default `2`; `1` in `fast` preset). Loading, `Unknown`, stale probes, and ADB/device errors never trigger recovery or VM shutdown.
 - **Home screen / Roblox-VNG drops:** Require `disconnect_confirmations.max(2)` consecutive `HomeScreen` matches past startup grace to force-stop and relaunch Roblox (never triggers VM shutdown and never resets `consecutive_failures`).
+- **Zombie / backgrounded crashes (CLI):** Verified via `dumpsys` before OCR (even with OCR disabled). Requires `disconnect_confirmations.max(2)` consecutive `Backgrounded` checks past the 20s startup grace to force-stop the stale PID and relaunch fresh (transient Android Settings / system dialogs fail closed to `Unknown`).
 - **Kicks & bans (Windows + MuMu):** Error 267/600 or explicit experience ban stops only the assigned VM and notifies. Error 268 or explicit kick force-stops Roblox and relaunches; 3 distinct kicks within 10 minutes stop only the assigned VM.
-- **MuMu launch auto-restart (Windows):** After 3 consecutive launch failures, initiates a non-blocking background VM restart (max 1 per 30 minutes per VM).
+- **MuMu VM reopen & auto-restart (Windows):** If a MuMu VM crashes or is closed mid-session (`mumu_auto_start: true`), Rejoiner automatically reopens it in the background (`◌ REOPENING VM`, retrying every 30s up to 300s) and launches Roblox immediately once booted. After 3 consecutive launch failures on a running VM, initiates a non-blocking background VM restart (max 1 per 30 minutes per VM).
 - **Fail-closed safety:** Device/ADB/package errors back off as `device unavailable` instead of triggering blind relaunch loops.
 

@@ -72,8 +72,8 @@ rejoiner doctor
 rejoiner start --all
 ```
 
-- Automatically discovers live MuMu ADB endpoints (never guesses ports) and connects VMs asynchronously so one booting/stalled VM never freezes others.
-- Uses native Windows OCR (`Windows.Media.Ocr`) to detect disconnect, network-error, kick, and ban screens.
+- Automatically discovers live MuMu ADB endpoints (never guesses ports), connects VMs asynchronously so one booting/stalled VM never freezes others, and **automatically reopens a MuMu VM + relaunches Roblox** if the VM itself crashes or is closed mid-session (`mumu_auto_start: true`).
+- Uses OS-level Android ActivityManager/WindowManager display checks (catching zombie/backgrounded crashes even when OCR is off) plus native Windows OCR (`Windows.Media.Ocr` with a 2× dark-modal retry pass and optional Tesseract fallback) to detect disconnect, network-error, Home-screen, kick, and ban screens.
 
 Full details: [MuMu Windows Controller](docs/MUMU-WINDOWS-CONTROLLER.md)
 
@@ -119,7 +119,8 @@ Grant root when your root manager prompts. No Wireless Debugging or post-reboot 
 
 ## Key Features
 
-- **Full Crash, Loading-Stall, Home-Screen & Disconnect Recovery:** Detects Roblox crashes/exits, 90s loading-screen stalls, Home/Charts/Roblox-VNG drops (2-scan auto-rejoin), and in-game disconnect modals (Error Codes `256`, `257`, `260–262`, `264`, `266`, `268–279`, `291–292`, `517`, `529`, `769`, `772`, `1026`, `"lost connection due to"`, and network errors) via on-device OCR (with a Windows dark-modal 2× inverted retry pass), then cleanly force-stops and relaunches fresh.
+- **Full Crash, Zombie-Process, Loading-Stall, Home-Screen & Disconnect Recovery:** Detects hard crashes/exits, OS-level zombie/backgrounded crashes (via Android `dumpsys` ActivityManager/WindowManager display checks — even when OCR is disabled, with fail-closed guards for transient Android Settings/system dialogs), 90s loading-screen stalls, Home/Charts/Roblox-VNG drops (2-scan auto-rejoin), and in-game disconnect modals (Error Codes `256`, `257`, `260–262`, `264`, `266`, `268–279`, `291–292`, `517`, `529`, `769`, `772`, `1026`, `"lost connection due to"`, and network errors) via on-device OCR (with a Windows dark-modal 2× inverted retry pass and optional center-crop), then cleanly force-stops and relaunches fresh.
+- **Automatic MuMu VM Reopen & Auto-Restart (Windows):** If a MuMuPlayer VM crashes or is closed mid-session, Rejoiner automatically reopens the VM in the background (`◌ REOPENING VM` in the HUD + Discord alert, retrying every 30s if needed) and launches Roblox immediately once Android finishes booting. Also auto-restarts a stuck VM after 3 consecutive launch failures (max 1 per 30 minutes).
 - **Rolling Safety Limits:** Stops monitoring a target automatically on an explicit ban (Error `267`/`600`), **3 kicks in 10 minutes**, or **>5 automatic recoveries in 15 minutes** — logging the reason and sending an async Discord webhook alert if configured.
 - **Built-In Game Search & Verification:** Search Roblox experiences by name or verify any numeric Place ID (live title + player count) directly in the CLI (`rejoiner search` / `rejoiner verify`) or Android app.
 - **Floating Status HUD (APK):** Lightweight native HUD (`~1–2 MB RAM`) with live status badge, shared event log, **Minimize**, and **Stop**.
@@ -143,6 +144,7 @@ Grant root when your root manager prompts. No Wireless Debugging or post-reboot 
 | `rejoiner status` (`--json`) | Show live monitor status |
 | `rejoiner config show` / `validate` | Inspect or validate saved configuration |
 | `rejoiner config speed <fast\|balanced\|conservative>` | Apply a speed preset (or custom timing flags) |
+| `rejoiner config ocr --engine <auto\|windows\|tesseract\|off> --region <full\|center>` | Configure OCR engine, center modal-only crop, or Windows Tesseract fallback (`--install-fallback`) |
 | `rejoiner search <query>` | Search Roblox experiences by name (public API + offline fallback) |
 | `rejoiner verify <place_id>` | Verify a Place ID and show its title & live player count |
 | `rejoiner target list` / `add` / `remove` / `enable` / `disable` | Manage account profiles |
