@@ -1,7 +1,7 @@
 #!/data/data/com.termux/files/usr/bin/bash
 set -Eeuo pipefail
 
-REPO="no-peace/hoho-hub-rejoiner-releases"
+REPO="no-peace/hoho-hub-rejoiner"
 RAW_BASE="https://raw.githubusercontent.com/${REPO}/main"
 APP_BIN="${PREFIX:-}/bin/rejoiner"
 CONFIG_FILE="${XDG_CONFIG_HOME:-${HOME:-}/.config}/hoho-rejoiner/config.json"

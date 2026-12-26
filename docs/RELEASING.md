@@ -42,20 +42,20 @@ All release assets use `rejoiner-<os>-<arch/type>-v<version>[.<ext>]`:
    *(If running MuMu emulators on a 16 GB PC, run `wsl --shutdown` afterward to reclaim WSL RAM before booting any VM.)*
 3. Stage all 6 artifacts into one upload folder (e.g. `dist/v<version>/`) and generate one unified `SHA256SUMS.txt` covering all 6 files.
 
-## Publishing a Release (Public Release-Only Repo)
+## Publishing a Release
 
-End-user binaries, installers (`install-windows.ps1`, `install.sh`, `uninstall.sh`), and update manifests (`updates/stable.json`, `updates/stable.env`, `updates/rules.json`) are published to the dedicated public release repository **`no-peace/hoho-hub-rejoiner-releases`** (zero source code), allowing this source repository to remain **private** while auto-updaters and one-line installers continue to work.
+Releases, installers (`install-windows.ps1`, `install.sh`, `uninstall.sh`), and update manifests (`updates/stable.json`, `updates/stable.env`, `updates/rules.json`) are published on **`no-peace/hoho-hub-rejoiner`**.
 
-1. Sync `README.md`, `LICENSE`, `assets/hoho_logo.png`, `install-windows.ps1`, `install.sh`, `uninstall.sh`, and `updates/rules.json` to `no-peace/hoho-hub-rejoiner-releases` `main`.
-2. Create and push the matching Git tag (e.g. `v0.1.7`) on `no-peace/hoho-hub-rejoiner-releases`.
-3. Create a GitHub Release for that tag on `no-peace/hoho-hub-rejoiner-releases` (not draft, not pre-release), upload all 6 binaries + unified `SHA256SUMS.txt`, and publish.
+1. Sync `README.md`, `LICENSE`, `assets/hoho_logo.png`, `install-windows.ps1`, `install.sh`, `uninstall.sh`, and `updates/rules.json` to `no-peace/hoho-hub-rejoiner` `main`.
+2. Create and push the matching Git tag (e.g. `v0.1.7`) on `no-peace/hoho-hub-rejoiner`.
+3. Create a GitHub Release for that tag on `no-peace/hoho-hub-rejoiner` (not draft, not pre-release), upload all 6 binaries + unified `SHA256SUMS.txt`, and publish.
 4. Verify all 7 uploaded assets and SHA-256 digests on GitHub.
-5. Update `updates/stable.json` and `updates/stable.env` with `"enabled": true` and matching `version`, `tag`, and `apk_version`, push to `no-peace/hoho-hub-rejoiner-releases` `main` (and keep the source repo's copy in sync + verified with `cargo test --locked`).
+5. Update `updates/stable.json` and `updates/stable.env` with `"enabled": true` and matching `version`, `tag`, and `apk_version`, push to `no-peace/hoho-hub-rejoiner` `main` (and keep the source repo's copy in sync + verified with `cargo test --locked`).
 
 ## Zero-APK Live Rules Updates (Android App)
 
-To add new Roblox disconnect text patterns without releasing a new APK, increment `rules_version` and update `updates/rules.json` on `no-peace/hoho-hub-rejoiner-releases` `main`. The Android app syncs it automatically in the background.
+To add new Roblox disconnect text patterns without releasing a new APK, increment `rules_version` and update `updates/rules.json` on `no-peace/hoho-hub-rejoiner` `main`. The Android app syncs it automatically in the background.
 
 ## Rollback
 
-Set `"enabled": false` in `updates/stable.json` and `enabled=false` in `updates/stable.env` on `no-peace/hoho-hub-rejoiner-releases` `main` to immediately pause installations and update prompts for a problematic release. Existing installs do not auto-downgrade; publish a fixed higher version to supersede it.
+Set `"enabled": false` in `updates/stable.json` and `enabled=false` in `updates/stable.env` on `no-peace/hoho-hub-rejoiner` `main` to immediately pause installations and update prompts for a problematic release. Existing installs do not auto-downgrade; publish a fixed higher version to supersede it.

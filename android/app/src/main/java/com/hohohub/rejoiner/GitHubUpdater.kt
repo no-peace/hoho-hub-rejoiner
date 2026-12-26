@@ -35,7 +35,7 @@ import java.util.Locale
 object GitHubUpdater {
     private const val TAG = "HohoUpdater"
     private const val REPO_OWNER = "no-peace"
-    private const val REPO_NAME = "hoho-hub-rejoiner-releases"
+    private const val REPO_NAME = "hoho-hub-rejoiner"
     private const val HOST_RAW = "raw.githubusercontent.com"
     private const val HOST_API = "api.github.com"
     private const val HOST_GITHUB = "github.com"

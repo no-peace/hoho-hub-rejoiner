@@ -20,7 +20,7 @@ use crate::{
 };
 
 const MANIFEST_URL: &str =
-    "https://raw.githubusercontent.com/no-peace/hoho-hub-rejoiner-releases/main/updates/stable.json";
+    "https://raw.githubusercontent.com/no-peace/hoho-hub-rejoiner/main/updates/stable.json";
 const CHECK_INTERVAL: u64 = 24 * 60 * 60;
 const MAX_BINARY_BYTES: u64 = 32 * 1024 * 1024;
 
@@ -337,7 +337,7 @@ fn install_release(
         "Querying GitHub Releases API",
     );
     let api_url = format!(
-        "https://api.github.com/repos/no-peace/hoho-hub-rejoiner-releases/releases/tags/{}",
+        "https://api.github.com/repos/no-peace/hoho-hub-rejoiner/releases/tags/{}",
         manifest.tag
     );
     let release_resp = agent
@@ -400,7 +400,7 @@ fn install_release(
         .find(|asset| asset.name == "SHA256SUMS.txt")
         .context("The release is missing SHA256SUMS.txt")?;
     let expected_asset_prefix = format!(
-        "https://github.com/no-peace/hoho-hub-rejoiner-releases/releases/download/{}/",
+        "https://github.com/no-peace/hoho-hub-rejoiner/releases/download/{}/",
         manifest.tag
     );
     if !asset

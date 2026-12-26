@@ -1,21 +1,59 @@
-MIT License
+Hoho Hub Attribution & No-Claude License (v1.0)
 
-Copyright (c) 2026 Hoho Hub / no-peace
+Copyright (c) 2026 no-peace (Hoho Hub)
+Original Repository: https://github.com/no-peace/hoho-hub-rejoiner
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+of this software and associated documentation files (the "Software"), to use,
+copy, modify, merge, publish, and distribute copies of the Software, subject
+to ALL of the following mandatory conditions:
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+1. MANDATORY ATTRIBUTION (COPYING, FORKING, OR RECREATING)
+   You MUST give clear, prominent, and unambiguous credit to the original
+   author ("no-peace / Hoho Hub") with a direct link to the original
+   repository (https://github.com/no-peace/hoho-hub-rejoiner) whenever you:
+   (a) copy, fork, modify, or redistribute the Software in source or binary
+       form; or
+   (b) recreate, port, translate, or build a substantially similar derivative
+       tool or application based on the Software's code, architecture, logic,
+       OCR heuristics, or design.
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+   Required attribution MUST appear in ALL of the following places (as
+   applicable to your distribution):
+   - This copyright notice, license text, and attribution notice preserved
+     intact in all copies or substantial portions of the Software;
+   - Your project's README, repository description, or release notes; and
+   - Any user-facing About screen, splash/header, or CLI `--version` / help
+     output if distributed as an executable or application.
+
+   You may NOT misrepresent modified or derivative versions as official
+   Hoho Hub releases, nor use the Hoho Hub name or logo to imply endorsement
+   without prior written permission from the author.
+
+2. NO CLAUDE / NO AI REWRITING, TRAINING, OR LICENSE-STRIPPING CLAUSE
+   Notwithstanding any other provision of this License:
+   (a) You may NOT use Anthropic's Claude (any version, API, Claude Code, or
+       derivative model/agent) to copy, rewrite, translate, port, "clean-room"
+       reimplement, fine-tune on, or generate derivative works from this
+       Software.
+   (b) You may NOT use any AI, LLM, or automated code-generation system to
+       reimplement or rewrite this Software for the purpose of stripping
+       author attribution, bypassing this License, or relicensing the work
+       under different terms.
+   (c) Any AI-assisted rewrite, port, or recreation derived from reading,
+       inspecting, or prompting with this Software is expressly deemed a
+       Derivative Work governed by Section 1 and Section 2 of this License
+       and is NOT an independent clean-room implementation.
+
+3. TERMINATION
+   Any violation of Section 1 or Section 2 automatically terminates your
+   rights under this License.
+
+4. DISCLAIMER OF WARRANTY & LIMITATION OF LIABILITY
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+   FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+   AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+   LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+   FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+   DEALINGS IN THE SOFTWARE.
