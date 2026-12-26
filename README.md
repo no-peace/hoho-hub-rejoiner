@@ -7,7 +7,7 @@
 Automatic Roblox crash, exit, loading-stall, and disconnect-screen recovery for **Android** and **Windows**. Works with **any Roblox experience** using a numeric Place ID, public game URL, share link, private-server link, or access code — with built-in game search and Place ID verification.
 
 - **Latest Release:** [`v0.1.7`](https://github.com/no-peace/hoho-hub-rejoiner/releases/latest) — Rust CLI `v0.1.7` (Windows + Android/Termux) & Android APK `v0.6.10`
-- **License:** [Hoho Hub Attribution & No-Claude License](LICENSE)
+- **License:** [MITNC-1.1](LICENSE)
 - **No compiler needed:** Prebuilt binaries and the signed Android APK are ready on the [Releases page](https://github.com/no-peace/hoho-hub-rejoiner/releases/latest).
 
 ---
@@ -209,4 +209,4 @@ bash scripts/build-apk-wsl.sh dist/apk
 
 ## License
 
-Hoho Hub Attribution & No-Claude License — see [LICENSE](LICENSE). Attribution to **no-peace / Hoho Hub** is required for any copy, fork, or recreation; Anthropic Claude / AI license-stripping rewrites are prohibited.
+MITNC-1.1 — see [LICENSE](LICENSE).
