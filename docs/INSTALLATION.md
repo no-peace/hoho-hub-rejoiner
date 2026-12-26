@@ -19,7 +19,7 @@ Best choice for most Android users. Works on Android 7.0+ (on-device disconnect-
 
 ### Install & First-Time Setup
 
-1. Download the latest **`rejoiner-android-apk-v*.apk`** (`v0.6.8`) from the [Releases page](https://github.com/no-peace/hoho-hub-rejoiner/releases) and install it on your phone.
+1. Download the latest **`rejoiner-android-apk-v*.apk`** (`v0.6.8`) from the [Releases page](https://github.com/no-peace/hoho-hub-rejoiner-releases/releases) and install it on your phone.
 2. Open **Hoho Rejoiner**.
 3. Under **YOUR ROBLOX TARGET**:
    - Keep **Android package** as `com.roblox.client` (or enter your cloned Roblox package name).
@@ -48,10 +48,10 @@ Best choice for most Android users. Works on Android 7.0+ (on-device disconnect-
 Open **PowerShell** and run:
 
 ```powershell
-irm https://raw.githubusercontent.com/no-peace/hoho-hub-rejoiner/main/install-windows.ps1 | iex
+irm https://raw.githubusercontent.com/no-peace/hoho-hub-rejoiner-releases/main/install-windows.ps1 | iex
 ```
 
-*(Alternatively, download **`rejoiner-windows-x86_64-v0.1.5.exe`** directly from the [Releases page](https://github.com/no-peace/hoho-hub-rejoiner/releases).)*
+*(Alternatively, download **`rejoiner-windows-x86_64-v0.1.5.exe`** directly from the [Releases page](https://github.com/no-peace/hoho-hub-rejoiner-releases/releases).)*
 
 The installer reads `updates/stable.json`, verifies the Windows x64 binary's SHA-256 checksum against `SHA256SUMS.txt`, checks `--version`, installs it under `%LOCALAPPDATA%\Programs\HohoRejoiner`, and adds that folder to your user `PATH`. **Close and reopen PowerShell** after installation so `rejoiner` is recognized.
 
@@ -82,7 +82,7 @@ Install the official **Termux** app (F-Droid or GitHub build — not the outdate
 
 ```sh
 pkg update -y && pkg install -y curl android-tools tesseract
-curl -fsSL https://raw.githubusercontent.com/no-peace/hoho-hub-rejoiner/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/no-peace/hoho-hub-rejoiner-releases/main/install.sh | bash
 ```
 
 - `android-tools` (`adb`) is required on non-root Android 10–15 so Rejoiner can inspect Roblox safely over Wireless Debugging.
@@ -131,7 +131,7 @@ If your phone or Android emulator is rooted:
 1. Install **Termux** (F-Droid or GitHub build), then install Hoho Rejoiner and optional `tesseract` (for disconnect-screen OCR):
    ```sh
    pkg update -y && pkg install -y curl tesseract
-   curl -fsSL https://raw.githubusercontent.com/no-peace/hoho-hub-rejoiner/main/install.sh | bash
+   curl -fsSL https://raw.githubusercontent.com/no-peace/hoho-hub-rejoiner-releases/main/install.sh | bash
    ```
 2. Grant superuser (`su`) permission to Termux when prompted by Magisk / KernelSU / your root manager.
 3. Create your profile, check readiness, and start monitoring:

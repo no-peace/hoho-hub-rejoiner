@@ -19,6 +19,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import kotlin.math.abs
@@ -229,6 +230,15 @@ class StatusOverlayManager(
             )
         }
 
+        val headerLogo = ImageView(service).apply {
+            setImageResource(R.drawable.hoho_logo)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            contentDescription = "Hoho Hub"
+            layoutParams = LinearLayout.LayoutParams(dp(18), dp(18)).apply {
+                marginEnd = dp(5)
+            }
+        }
+
         val expDotDrawable = makeCircle(currentState.dotColor)
         val dot = View(service).apply {
             layoutParams = LinearLayout.LayoutParams(dp(8), dp(8)).apply {
@@ -259,6 +269,7 @@ class StatusOverlayManager(
             (layoutParams as LinearLayout.LayoutParams).marginStart = dp(5)
         }
 
+        header.addView(headerLogo)
         header.addView(dot)
         header.addView(title)
         header.addView(btnMin)
@@ -299,23 +310,23 @@ class StatusOverlayManager(
             )
         }
 
-        val minDotDrawable = makeCircle(currentState.dotColor)
-        val minDot = View(service).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(8), dp(8)).apply {
+        val minLogo = ImageView(service).apply {
+            setImageResource(R.drawable.hoho_logo)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            contentDescription = "Hoho Hub"
+            layoutParams = LinearLayout.LayoutParams(dp(20), dp(20)).apply {
                 marginEnd = dp(5)
             }
+        }
+
+        val minDotDrawable = makeCircle(currentState.dotColor)
+        val minDot = View(service).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(8), dp(8))
             background = minDotDrawable
         }
 
-        val minLabel = TextView(service).apply {
-            text = "HR"
-            setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-            setTypeface(Typeface.DEFAULT_BOLD)
-        }
-
+        pill.addView(minLogo)
         pill.addView(minDot)
-        pill.addView(minLabel)
 
         attachDragTouchListener(pill, params) {
             isMinimized = false

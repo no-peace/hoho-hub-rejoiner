@@ -9,6 +9,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Rect
 import android.os.Build
 import android.os.PowerManager
@@ -217,6 +219,7 @@ class RejoinAccessibilityService : AccessibilityService() {
     private var ocrLoopJob: Job? = null
     private var statusOverlay: StatusOverlayManager? = null
     private var lastNotificationLine: String? = null
+    private var notificationLargeIcon: Bitmap? = null
 
     fun wakeMonitorLoop() {
         wakeChannel.trySend(Unit)
@@ -250,6 +253,8 @@ class RejoinAccessibilityService : AccessibilityService() {
         statusOverlay?.hide()
         statusOverlay = null
         stopForegroundNotification()
+        notificationLargeIcon?.recycle()
+        notificationLargeIcon = null
         ScreenOcrHelper.release()
         serviceScope.cancel()
         super.onDestroy()
@@ -1502,10 +1507,18 @@ class RejoinAccessibilityService : AccessibilityService() {
                 stopIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
+            val largeIcon = notificationLargeIcon ?: try {
+                BitmapFactory.decodeResource(resources, R.drawable.hoho_logo).also {
+                    notificationLargeIcon = it
+                }
+            } catch (_: Exception) {
+                null
+            }
             val notif: Notification = NotificationCompat.Builder(this, CHANNEL_ID)
                 .setContentTitle(getString(R.string.notification_title))
                 .setContentText(statusLine)
-                .setSmallIcon(android.R.drawable.ic_media_play)
+                .setSmallIcon(R.drawable.ic_stat_hoho)
+                .setLargeIcon(largeIcon)
                 .setContentIntent(openAppPi)
                 .addAction(android.R.drawable.ic_media_pause, "Stop monitoring", stopPi)
                 .setOngoing(true)

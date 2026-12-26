@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Curly fruit stem -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="1.9"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M12,7.4 C11.2,4.4 12.1,2.2 14.0,2.4 C15.7,2.6 16.0,4.6 14.6,5.3 C13.6,5.8 12.8,5.1 13.2,4.3" />
+    <!-- Isometric cube body -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M12,6.8 L20.2,9.7 C20.7,9.9 21,10.3 21,10.9 L21,18.2 C21,18.8 20.7,19.3 20.1,19.5 L12.5,22.2 C12.2,22.3 11.8,22.3 11.5,22.2 L3.9,19.5 C3.3,19.3 3,18.8 3,18.2 L3,10.9 C3,10.3 3.3,9.9 3.8,9.7 L12,6.8 Z M12,8.5 L5.6,10.8 L12,13.1 L18.4,10.8 L12,8.5 Z M4.8,12.2 L4.8,17.9 L11.1,20.1 L11.1,14.4 L4.8,12.2 Z M19.2,12.2 L12.9,14.4 L12.9,20.1 L19.2,17.9 L19.2,12.2 Z" />
+</vector>

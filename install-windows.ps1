@@ -1,7 +1,7 @@
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 
-$Repository = "no-peace/hoho-hub-rejoiner"
+$Repository = "no-peace/hoho-hub-rejoiner-releases"
 $InstallDirectory = Join-Path $env:LOCALAPPDATA "Programs\HohoRejoiner"
 $Executable = Join-Path $InstallDirectory "rejoiner.exe"
 $ManifestUrl = "https://raw.githubusercontent.com/$Repository/main/updates/stable.json"

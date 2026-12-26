@@ -29,7 +29,7 @@ You have **two non-root phone-only options**:
 2. Inside Termux, install dependencies and Hoho Rejoiner:
    ```bash
    pkg update -y && pkg install -y curl android-tools tesseract
-   curl -fsSL https://raw.githubusercontent.com/no-peace/hoho-hub-rejoiner/main/install.sh | bash
+   curl -fsSL https://raw.githubusercontent.com/no-peace/hoho-hub-rejoiner-releases/main/install.sh | bash
    ```
    *(Note: `tesseract` is optional — it enables low-memory disconnect-screen OCR; without it, crash/exit recovery still works.)*
 3. Verify the installation:

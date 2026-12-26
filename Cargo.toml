@@ -1,11 +1,11 @@
 [package]
 name = "hoho-rejoiner"
-version = "0.1.6"
+version = "0.1.7"
 edition = "2021"
 rust-version = "1.88"
 description = "A configurable Roblox experience recovery tool for Android and ADB-connected devices"
 license = "MIT"
-repository = "https://github.com/no-peace/hoho-hub-rejoiner"
+repository = "https://github.com/no-peace/hoho-hub-rejoiner-releases"
 
 [[bin]]
 name = "rejoiner"

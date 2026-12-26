@@ -1,5 +1,14 @@
 # Changelog
 
+## Hoho Rejoiner v0.1.7 / Android APK v0.6.10 — 2026-12-26
+
+- **Dedicated Public Release Repository (`no-peace/hoho-hub-rejoiner-releases`):**
+  - Pointed the Rust CLI updater (`src/update.rs`), Android APK auto-updater & live-rules sync (`GitHubUpdater.kt`), and one-line installers (`install-windows.ps1`, `install.sh`) to the dedicated public release repository `no-peace/hoho-hub-rejoiner-releases` so source code can remain private while updates and installations continue seamlessly.
+- **Unified Hoho Hub Branding & Icons (All Tools):**
+  - Added canonical `assets/hoho_logo.png` (512×512) and multi-resolution `assets/hoho_logo.ico` (16–256px) plus centered logo headers in `README.md` and `android/README.md`.
+  - **Windows CLI (`rejoiner.exe`):** Added `build.rs` + `assets/windows/hoho_rejoiner.rc` (supporting both MinGW `windres` and MSVC `rc.exe`) to embed the Hoho Hub application icon and Windows `VERSIONINFO` metadata directly into `rejoiner.exe`.
+  - **Android APK (`v0.6.10`, `versionCode = 16`):** Replaced launcher icons across all 5 densities (`mdpi`–`xxxhdpi`) with Hoho Hub adaptive (`ic_launcher_foreground.png` + `#1B1926` background), legacy rounded-square (`ic_launcher.png`), and round (`ic_launcher_round.png`) icons; added the Hoho Hub logo to the `MainActivity` header, the Floating Status HUD header & minimized draggable pill, and active/update notifications (`ic_stat_hoho.xml` small status-bar icon + full-color `hoho_logo` large icon).
+
 ## Hoho Rejoiner v0.1.6 / Android APK v0.6.9 — 2026-12-25
 
 - **Language-Agnostic, Error-Code-First OCR (`src/login_state.rs`, `src/ocr.rs`, `RejoinAccessibilityService.kt`):**

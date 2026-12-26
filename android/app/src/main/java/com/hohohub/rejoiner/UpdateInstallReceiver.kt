@@ -108,7 +108,7 @@ class UpdateInstallReceiver : BroadcastReceiver() {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
             val notif = NotificationCompat.Builder(context, UPDATE_CHANNEL_ID)
-                .setSmallIcon(android.R.drawable.stat_sys_download_done)
+                .setSmallIcon(R.drawable.ic_stat_hoho)
                 .setContentTitle("Hoho Rejoiner update ready")
                 .setContentText("Tap to confirm installing the verified update.")
                 .setContentIntent(pi)
