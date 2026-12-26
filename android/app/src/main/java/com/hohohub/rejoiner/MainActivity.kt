@@ -42,6 +42,7 @@ class MainActivity : AppCompatActivity() {
         // Application-scoped update coroutine prevents screen rotation from cancelling
         // an in-progress APK download and serializes auto-check vs pending-install.
         private val updateScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        private val placeIdPattern = Regex("^(?!0+$)[0-9]{1,20}$")
         @Volatile private var activeUpdateJob: Job? = null
     }
 
@@ -329,7 +330,6 @@ class MainActivity : AppCompatActivity() {
             enabled = enabled,
             autoUpdate = binding.checkAutoUpdate.isChecked,
             showOverlay = binding.checkShowOverlay.isChecked,
-            keepFloatingWindow = binding.checkKeepFloating.isChecked,
             ocrEnabled = binding.checkOcrEnabled.isChecked,
             ocrCenterCrop = binding.checkOcrCenterCrop.isChecked,
             ocrIntervalSeconds = ocrS,
@@ -372,7 +372,6 @@ class MainActivity : AppCompatActivity() {
         binding.checkUseRoot.isChecked = cfg.useRoot
         binding.checkAutoUpdate.isChecked = cfg.autoUpdate
         binding.checkShowOverlay.isChecked = cfg.showOverlay
-        binding.checkKeepFloating.isChecked = cfg.keepFloatingWindow
         binding.checkOcrEnabled.isChecked = cfg.ocrEnabled
         binding.checkOcrCenterCrop.isChecked = cfg.ocrCenterCrop
         binding.btnToggleMonitoring.text =
@@ -436,7 +435,7 @@ class MainActivity : AppCompatActivity() {
                     binding.placeVerifyStatus.visibility = View.GONE
                     return
                 }
-                if (Regex("^(?!0+$)[0-9]{1,20}$").matches(raw)) {
+                if (placeIdPattern.matches(raw)) {
                     triggerPlaceVerification(raw, debounceMs = 700L)
                 } else {
                     placeVerifyJob?.cancel()

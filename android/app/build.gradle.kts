@@ -11,8 +11,9 @@ android {
         applicationId = "com.hohohub.rejoiner"
         minSdk = 24
         targetSdk = 34
-        versionCode = 16
-        versionName = "0.6.10"
+        versionCode = 17
+        versionName = "0.6.11"
+        resourceConfigurations += listOf("en")
     }
 
     val releaseStorePath = System.getenv("HOHO_KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
@@ -65,13 +66,24 @@ android {
     buildFeatures {
         viewBinding = true
     }
+    packaging {
+        resources {
+            excludes += listOf(
+                "DebugProbesKt.bin",
+                "kotlin-tooling-metadata.json",
+                "META-INF/AL2.0",
+                "META-INF/LGPL2.1",
+                "META-INF/CHANGES",
+                "META-INF/README.md",
+            )
+        }
+    }
 }
 
 dependencies {
     implementation("androidx.core:core-ktx:1.12.0")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("com.github.topjohnwu.libsu:core:6.0.0")
-    implementation("com.scottyab:rootbeer-lib:0.1.2")
     implementation("androidx.appcompat:appcompat:1.6.1")
     implementation("com.google.android.material:material:1.11.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3")

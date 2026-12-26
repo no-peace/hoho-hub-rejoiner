@@ -44,6 +44,9 @@ object GitHubUpdater {
     private const val MAX_JSON_BYTES = 256 * 1024
     private const val MAX_PACKAGE_BYTES = 64L * 1024L * 1024L
     private const val PROGRESS_EMIT_INTERVAL_MS = 120L
+    private val whitespacePattern = Regex("\\s+")
+    private val sha256HexPattern = Regex("^[0-9a-f]{64}$")
+    private val semverPattern = Regex("^([0-9]+)\\.([0-9]+)\\.([0-9]+)$")
 
     data class UpdateProgress(
         val message: String,
@@ -539,11 +542,11 @@ object GitHubUpdater {
 
     private fun findChecksumForAsset(sumsText: String, assetName: String): String? {
         for (rawLine in sumsText.lineSequence()) {
-            val parts = rawLine.trim().split(Regex("\\s+"), limit = 2)
+            val parts = rawLine.trim().split(whitespacePattern, limit = 2)
             if (parts.size < 2) continue
             val hash = parts[0].lowercase()
             val name = parts[1].trimStart('*').trim()
-            if (name == assetName && Regex("^[0-9a-f]{64}$").matches(hash)) {
+            if (name == assetName && sha256HexPattern.matches(hash)) {
                 return hash
             }
         }
@@ -561,7 +564,7 @@ object GitHubUpdater {
 
     private fun parseSemver(raw: String): IntArray? {
         val clean = raw.trim().removePrefix("v")
-        val match = Regex("^([0-9]+)\\.([0-9]+)\\.([0-9]+)$").matchEntire(clean) ?: return null
+        val match = semverPattern.matchEntire(clean) ?: return null
         return intArrayOf(
             match.groupValues[1].toIntOrNull() ?: return null,
             match.groupValues[2].toIntOrNull() ?: return null,

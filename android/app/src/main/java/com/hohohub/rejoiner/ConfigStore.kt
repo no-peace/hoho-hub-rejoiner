@@ -12,7 +12,6 @@ data class RejoinConfig(
     val enabled: Boolean = false,
     val autoUpdate: Boolean = true,
     val showOverlay: Boolean = true,
-    val keepFloatingWindow: Boolean = false,
     val ocrEnabled: Boolean = true,
     val ocrCenterCrop: Boolean = true,
     val ocrIntervalSeconds: Int = 12,
@@ -31,6 +30,12 @@ object ConfigStore {
     private const val RULES_SEP = "\n"
     private val packagePattern = Regex("^[A-Za-z][A-Za-z0-9_]*(?:\\.[A-Za-z][A-Za-z0-9_]*)+$")
     private val placePattern = Regex("^(?!0+$)[0-9]{1,20}$")
+    private val robloxPlaceQueryPattern = Regex("^placeId=(?!0+$)[0-9]{1,20}$")
+    private val discordWebhookPathPattern = Regex("^/api/webhooks/[0-9]+/[A-Za-z0-9._-]+/?$")
+    private val publicGamePathPattern = Regex("^/games/((?!0+$)[0-9]{1,20})(?:/.*)?$")
+
+    @Volatile private var cachedConfig: RejoinConfig? = null
+    @Volatile private var cachedRules: DetectionRules? = null
 
     val DEFAULT_BAD_TEXT = listOf(
         "disconnected from the game",
@@ -76,6 +81,7 @@ object ConfigStore {
     )
 
     fun load(ctx: Context): RejoinConfig {
+        cachedConfig?.let { return it }
         val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         return RejoinConfig(
             packageName = p.getString("package", "com.roblox.client") ?: "com.roblox.client",
@@ -86,44 +92,51 @@ object ConfigStore {
             enabled = p.getBoolean("enabled", false),
             autoUpdate = p.getBoolean("auto_update", true),
             showOverlay = p.getBoolean("show_overlay", true),
-            keepFloatingWindow = p.getBoolean("keep_floating_window", false),
             ocrEnabled = p.getBoolean("ocr_enabled", true),
             ocrCenterCrop = p.getBoolean("ocr_center_crop", true),
             ocrIntervalSeconds = p.getInt("ocr_interval_s", 12).coerceIn(3, 120),
             absenceCheckSeconds = p.getInt("absence_check_s", 6).coerceIn(2, 60),
             rejoinCooldownSeconds = p.getInt("rejoin_cooldown_s", 10).coerceIn(3, 120),
             confirmChecks = p.getInt("confirm_checks", 2).coerceIn(1, 3),
-        )
+        ).also { cachedConfig = it }
     }
 
     fun save(ctx: Context, cfg: RejoinConfig) {
         validate(cfg)
+        val normalized = cfg.copy(
+            packageName = cfg.packageName.trim(),
+            placeId = cfg.placeId.trim(),
+            privateLink = cfg.privateLink.trim(),
+            webhookUrl = cfg.webhookUrl.trim(),
+        )
+        cachedConfig = normalized
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putString("package", cfg.packageName.trim())
-            .putString("place_id", cfg.placeId.trim())
-            .putString("private_link", cfg.privateLink.trim())
-            .putString("webhook", cfg.webhookUrl.trim())
-            .putBoolean("use_root", cfg.useRoot)
-            .putBoolean("enabled", cfg.enabled)
-            .putBoolean("auto_update", cfg.autoUpdate)
-            .putBoolean("show_overlay", cfg.showOverlay)
-            .putBoolean("keep_floating_window", cfg.keepFloatingWindow)
-            .putBoolean("ocr_enabled", cfg.ocrEnabled)
-            .putBoolean("ocr_center_crop", cfg.ocrCenterCrop)
-            .putInt("ocr_interval_s", cfg.ocrIntervalSeconds)
-            .putInt("absence_check_s", cfg.absenceCheckSeconds)
-            .putInt("rejoin_cooldown_s", cfg.rejoinCooldownSeconds)
-            .putInt("confirm_checks", cfg.confirmChecks)
+            .putString("package", normalized.packageName)
+            .putString("place_id", normalized.placeId)
+            .putString("private_link", normalized.privateLink)
+            .putString("webhook", normalized.webhookUrl)
+            .putBoolean("use_root", normalized.useRoot)
+            .putBoolean("enabled", normalized.enabled)
+            .putBoolean("auto_update", normalized.autoUpdate)
+            .putBoolean("show_overlay", normalized.showOverlay)
+            .putBoolean("ocr_enabled", normalized.ocrEnabled)
+            .putBoolean("ocr_center_crop", normalized.ocrCenterCrop)
+            .putInt("ocr_interval_s", normalized.ocrIntervalSeconds)
+            .putInt("absence_check_s", normalized.absenceCheckSeconds)
+            .putInt("rejoin_cooldown_s", normalized.rejoinCooldownSeconds)
+            .putInt("confirm_checks", normalized.confirmChecks)
             .apply()
     }
 
     fun setEnabled(ctx: Context, enabled: Boolean) {
+        cachedConfig = cachedConfig?.copy(enabled = enabled)
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putBoolean("enabled", enabled)
             .apply()
     }
 
     fun setAutoUpdate(ctx: Context, enabled: Boolean) {
+        cachedConfig = cachedConfig?.copy(autoUpdate = enabled)
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putBoolean("auto_update", enabled)
             .apply()
@@ -151,6 +164,7 @@ object ConfigStore {
     }
 
     fun loadRules(ctx: Context): DetectionRules {
+        cachedRules?.let { return it }
         val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val version = p.getInt("rules_version", 5)
         val rawBad = p.getString("rules_bad_text", null)
@@ -161,11 +175,12 @@ object ConfigStore {
             rawBad?.split(RULES_SEP)?.map { it.trim() }?.filter { it.isNotEmpty() && it != "disconnected" }
                 ?.takeIf { it.isNotEmpty() } ?: DEFAULT_BAD_TEXT
         }
-        return DetectionRules(version.coerceAtLeast(5), bad)
+        return DetectionRules(version.coerceAtLeast(5), bad).also { cachedRules = it }
     }
 
     fun saveRules(ctx: Context, rules: DetectionRules) {
         val sanitized = rules.badText.filter { it != "disconnected" }
+        cachedRules = DetectionRules(rules.rulesVersion, sanitized)
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putInt("rules_version", rules.rulesVersion)
             .putString("rules_bad_text", sanitized.joinToString(RULES_SEP))
@@ -227,7 +242,7 @@ object ConfigStore {
                 (uri.port == -1 || uri.port == 443) && uri.fragment == null
             val validRoblox = uri.scheme.equals("roblox", true) &&
                 uri.host == "experiences" && uri.path == "/start" &&
-                uri.query?.split("&")?.any { it.matches(Regex("placeId=(?!0+$)[0-9]{1,20}")) } == true
+                uri.query?.split("&")?.any { robloxPlaceQueryPattern.matches(it) } == true
             require(validHttps || validRoblox) {
                 "Use an HTTPS Roblox link or a roblox:// link."
             }
@@ -243,7 +258,7 @@ object ConfigStore {
                 host == "ptb.discord.com"
             require(uri.scheme.equals("https", true) &&
                 validDiscordHost &&
-                uri.path.matches(Regex("^/api/webhooks/[0-9]+/[A-Za-z0-9._-]+/?$")) &&
+                discordWebhookPathPattern.matches(uri.path.orEmpty()) &&
                 uri.userInfo == null && (uri.port == -1 || uri.port == 443) &&
                 uri.query == null && uri.fragment == null) {
                 "Webhook must be a Discord HTTPS webhook URL."
@@ -284,7 +299,7 @@ object ConfigStore {
         if (hasPrivateParam) {
             return null
         }
-        val match = Regex("^/games/((?!0+$)[0-9]{1,20})(?:/.*)?$").matchEntire(uri.path.orEmpty())
+        val match = publicGamePathPattern.matchEntire(uri.path.orEmpty())
         return match?.groupValues?.getOrNull(1)
     }
 

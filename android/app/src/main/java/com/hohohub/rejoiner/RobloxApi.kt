@@ -25,6 +25,7 @@ object RobloxApi {
     private const val HOST_APIS = "apis.roblox.com"
     private const val HOST_GAMES = "games.roblox.com"
     private const val MAX_RESPONSE_BYTES = 512 * 1024
+    private val placeIdPattern = Regex("^(?!0+$)[0-9]{1,20}$")
 
     data class GameSuggestion(
         val name: String,
@@ -66,7 +67,7 @@ object RobloxApi {
 
     suspend fun verifyPlaceId(rawPlaceId: String): PlaceVerifyResult = withContext(Dispatchers.IO) {
         val placeId = rawPlaceId.trim()
-        if (placeId.isEmpty() || !Regex("^(?!0+$)[0-9]{1,20}$").matches(placeId)) {
+        if (placeId.isEmpty() || !placeIdPattern.matches(placeId)) {
             return@withContext PlaceVerifyResult.NotFound
         }
 

@@ -1,5 +1,17 @@
 # Changelog
 
+## Android APK v0.6.11 — 2026-12-26
+
+- **Removed Floating-Window Roblox / Freeform Launch Mode (`versionCode = 17`):**
+  - Removed the `Prefer launching Roblox in a floating window (Freeform devices)` checkbox, `ActivityOptions.setLaunchBounds()` / `defaultFloatingBounds()` launch logic, `isWindowFloating()` tracking, `State.FLOATING`, and floating-window-specific `takeScreenshotOfWindow` / window-bounds OCR cropping (`activity_main.xml`, `ConfigStore.kt`, `MainActivity.kt`, `RejoinEngine.kt`, `RejoinAccessibilityService.kt`, `ScreenOcrHelper.kt`, `StatusOverlayManager.kt`).
+  - Kept the draggable, minimizable **Floating Status HUD** (`Show on-screen status HUD`) and modal center-crop OCR intact.
+- **Play Protect Footprint, APK Size & Runtime Optimizations:**
+  - Dropped `com.scottyab:rootbeer-lib` (4-ABI `libtoolChecker.so` native library) and all 12 root-manager `<queries>` package declarations from `AndroidManifest.xml`, replacing the heuristic indicator check in `RootHelper.kt` with a lightweight pure-Kotlin check.
+  - Restricted packaged resources to English (`resourceConfigurations += listOf("en")`), excluded debug/tooling metadata from APK packaging, and tightened `proguard-rules.pro` (`-keepnames`) so R8 shrinks unused internal code while preserving readable class names.
+  - Moved `takeScreenshot()` buffer conversion off the main thread onto a dedicated daemon executor and fused center-crop + downscale into a single `Bitmap` allocation (`ScreenOcrHelper.kt`).
+  - Added volatile in-memory caching in `ConfigStore`, single-pass error-code extraction, shared `StringBuilder` tree collection, and state-change-gated display IPC in `RejoinAccessibilityService.kt`, deduplicated `AppResetHelper.collectSettingsRoots()` by window ID, reused `SimpleDateFormat` in `EventLogStore.kt`, and precompiled hot-path regexes.
+  - Added `[profile.release]` (`lto = "thin"`, `codegen-units = 1`, `strip = "symbols"`) to `Cargo.toml` for leaner future CLI release binaries.
+
 ## Hoho Rejoiner v0.1.7 / Android APK v0.6.10 — 2026-12-26
 
 - **License (`MITNC-1.0`):**

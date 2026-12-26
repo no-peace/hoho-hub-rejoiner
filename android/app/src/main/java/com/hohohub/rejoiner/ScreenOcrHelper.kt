@@ -4,10 +4,11 @@ import android.accessibilityservice.AccessibilityService
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Paint
 import android.graphics.Rect
 import android.os.Build
 import android.util.Log
-import android.view.Display
 import androidx.annotation.RequiresApi
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.Text
@@ -19,6 +20,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
+import java.util.concurrent.Executors
 import kotlin.coroutines.resume
 import kotlin.math.max
 
@@ -26,10 +28,8 @@ import kotlin.math.max
  * Low-memory on-device OCR helper for detecting Roblox in-game error modals
  * rendered inside native SurfaceViews (which are invisible to Accessibility text trees).
  *
- * Floating-window & memory safeguards:
- *  - When Roblox runs in a floating/pop-up window, captures ONLY Roblox's window
- *    (AccessibilityService.takeScreenshotOfWindow on Android 14+, or bounds-cropped
- *    display capture on Android 11-13). Other apps and our status HUD are never scanned.
+ * Memory safeguards:
+ *  - Optionally center-crops to the modal region (70% x 60%) to ignore corner chat/HUD.
  *  - Downscales captured bitmaps to <= 960px on the longest edge before OCR.
  *  - Immediately closes HardwareBuffers, recycles intermediate Bitmaps, and releases
  *    ML Kit native buffers when idle.
@@ -47,6 +47,10 @@ object ScreenOcrHelper {
     @Volatile
     private var recognizer: TextRecognizer? = null
     private val recognizerLock = Any()
+    private val captureExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "HohoOcrCap").apply { isDaemon = true }
+    }
+    private val scalePaint = Paint(Paint.FILTER_BITMAP_FLAG)
 
     private fun obtainRecognizer(): TextRecognizer {
         synchronized(recognizerLock) {
@@ -70,53 +74,23 @@ object ScreenOcrHelper {
     }
 
     /**
-     * Captures the active Roblox window/display and runs on-device OCR.
-     *
-     * When [isFloating] is true, prefers Android 14+ takeScreenshotOfWindow([windowId])
-     * and falls back to cropping the display screenshot strictly to [windowBounds],
-     * preventing false triggers from other foreground apps or our own floating HUD.
+     * Captures the active Roblox display and runs on-device OCR.
      */
     suspend fun scanScreen(
         service: AccessibilityService,
         displayId: Int,
         allowRootFallback: Boolean,
-        windowId: Int = -1,
-        windowBounds: Rect? = null,
-        isFloating: Boolean = false,
         centerCrop: Boolean = false,
     ): OcrScanResult? = withContext(Dispatchers.Default) {
-        // 1. On Android 14+ when Roblox is in a floating window, try window-only capture first.
-        if (isFloating &&
-            windowId >= 0 &&
-            windowBounds != null &&
-            !windowBounds.isEmpty &&
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
-        ) {
-            val winBitmap = captureWindowViaAccessibility(service, windowId, centerCrop)
-            if (winBitmap != null) {
-                val res = recognizeBitmapAndRecycle(winBitmap)
-                if (res != null && res.fullText.isNotBlank()) {
-                    return@withContext res
-                }
-            }
-        }
-
-        // 2. Display capture (cropped strictly to windowBounds when Roblox is floating,
-        //    then optionally center-cropped to the modal area to ignore corner chat/HUD).
-        val cropRect = if (isFloating && windowBounds != null && !windowBounds.isEmpty) {
-            windowBounds
-        } else {
-            null
-        }
         var capturedBitmap: Bitmap? = null
 
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                capturedBitmap = captureViaAccessibility(service, displayId, cropRect, centerCrop)
+                capturedBitmap = captureViaAccessibility(service, displayId, centerCrop)
             }
 
             if (capturedBitmap == null && allowRootFallback) {
-                capturedBitmap = captureViaRoot(service.applicationContext, cropRect, displayId, centerCrop)
+                capturedBitmap = captureViaRoot(service.applicationContext, displayId, centerCrop)
             }
 
             val bitmap = capturedBitmap ?: return@withContext null
@@ -135,82 +109,17 @@ object ScreenOcrHelper {
         }
     }
 
-    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
-    private suspend fun captureWindowViaAccessibility(
-        service: AccessibilityService,
-        windowId: Int,
-        centerCrop: Boolean,
-    ): Bitmap? = withTimeoutOrNull(SCREENSHOT_TIMEOUT_MS) {
-        suspendCancellableCoroutine { cont ->
-            try {
-                service.takeScreenshotOfWindow(
-                    windowId,
-                    service.mainExecutor,
-                    object : AccessibilityService.TakeScreenshotCallback {
-                        override fun onSuccess(result: AccessibilityService.ScreenshotResult) {
-                            val hb = result.hardwareBuffer
-                            var hwBitmap: Bitmap? = null
-                            var swBitmap: Bitmap? = null
-                            try {
-                                hwBitmap = Bitmap.wrapHardwareBuffer(hb, result.colorSpace)
-                                if (hwBitmap == null) {
-                                    if (cont.isActive) cont.resume(null)
-                                    return
-                                }
-                                swBitmap = hwBitmap.copy(Bitmap.Config.ARGB_8888, false)
-                                hwBitmap.recycle()
-                                hwBitmap = null
-                                if (swBitmap == null) {
-                                    if (cont.isActive) cont.resume(null)
-                                    return
-                                }
-                                val processed = if (centerCrop) {
-                                    centerCropAndRecycle(swBitmap)
-                                } else {
-                                    swBitmap
-                                }
-                                swBitmap = null
-                                val scaled = downscaleAndRecycle(processed)
-                                if (cont.isActive) {
-                                    cont.resume(scaled)
-                                } else {
-                                    scaled.recycle()
-                                }
-                            } catch (e: Exception) {
-                                Log.d(TAG, "Window screenshot buffer conversion failed", e)
-                                if (cont.isActive) cont.resume(null)
-                            } finally {
-                                try { hwBitmap?.recycle() } catch (_: Exception) { }
-                                try { swBitmap?.recycle() } catch (_: Exception) { }
-                                try { hb.close() } catch (_: Exception) { }
-                            }
-                        }
-
-                        override fun onFailure(errorCode: Int) {
-                            Log.d(TAG, "takeScreenshotOfWindow(win=$windowId) failed: code=$errorCode")
-                            if (cont.isActive) cont.resume(null)
-                        }
-                    }
-                )
-            } catch (e: Exception) {
-                Log.d(TAG, "takeScreenshotOfWindow threw: ${e.message}")
-                if (cont.isActive) cont.resume(null)
-            }
-        }
-    }
-
     @RequiresApi(Build.VERSION_CODES.R)
     private suspend fun captureViaAccessibility(
         service: AccessibilityService,
         displayId: Int,
-        cropBounds: Rect?,
         centerCrop: Boolean,
     ): Bitmap? = withTimeoutOrNull(SCREENSHOT_TIMEOUT_MS) {
         suspendCancellableCoroutine { cont ->
             try {
                 service.takeScreenshot(
                     displayId,
-                    service.mainExecutor,
+                    captureExecutor,
                     object : AccessibilityService.TakeScreenshotCallback {
                         override fun onSuccess(result: AccessibilityService.ScreenshotResult) {
                             val hb = result.hardwareBuffer
@@ -222,8 +131,6 @@ object ScreenOcrHelper {
                                     if (cont.isActive) cont.resume(null)
                                     return
                                 }
-                                val origW = hwBitmap.width
-                                val origH = hwBitmap.height
                                 swBitmap = hwBitmap.copy(Bitmap.Config.ARGB_8888, false)
                                 hwBitmap.recycle()
                                 hwBitmap = null
@@ -231,7 +138,7 @@ object ScreenOcrHelper {
                                     if (cont.isActive) cont.resume(null)
                                     return
                                 }
-                                val scaled = cropAndDownscaleAndRecycle(swBitmap, origW, origH, cropBounds, centerCrop)
+                                val scaled = cropAndDownscaleAndRecycle(swBitmap, centerCrop)
                                 swBitmap = null
                                 if (cont.isActive) {
                                     cont.resume(scaled)
@@ -263,7 +170,6 @@ object ScreenOcrHelper {
 
     private suspend fun captureViaRoot(
         context: Context,
-        cropBounds: Rect?,
         displayId: Int,
         centerCrop: Boolean,
     ): Bitmap? =
@@ -288,7 +194,7 @@ object ScreenOcrHelper {
                 }
                 val decoded = BitmapFactory.decodeFile(file.absolutePath, opts)
                     ?: return@withContext null
-                cropAndDownscaleAndRecycle(decoded, origW, origH, cropBounds, centerCrop)
+                cropAndDownscaleAndRecycle(decoded, centerCrop)
             } catch (_: Exception) {
                 null
             } finally {
@@ -296,68 +202,48 @@ object ScreenOcrHelper {
             }
         }
 
-    private fun centerCropAndRecycle(source: Bitmap): Bitmap {
+    /**
+     * Performs optional 70% x 60% center-crop and downscaling to <= MAX_OCR_DIMENSION
+     * in a single destination Bitmap allocation, recycling [source] immediately.
+     */
+    private fun cropAndDownscaleAndRecycle(source: Bitmap, centerCrop: Boolean): Bitmap {
         val w = source.width
         val h = source.height
-        if (w < 320 || h < 240) return source
-        val left = (w * 15) / 100
-        val top = (h * 20) / 100
-        val cropW = ((w * 70) / 100).coerceAtLeast(160).coerceAtMost(w - left)
-        val cropH = ((h * 60) / 100).coerceAtLeast(120).coerceAtMost(h - top)
-        if (cropW >= w && cropH >= h) return source
-        val cropped = Bitmap.createBitmap(source, left, top, cropW, cropH)
-        if (cropped !== source) {
-            source.recycle()
-        }
-        return cropped
-    }
 
-    private fun cropAndDownscaleAndRecycle(
-        source: Bitmap,
-        origW: Int,
-        origH: Int,
-        cropBounds: Rect?,
-        centerCrop: Boolean,
-    ): Bitmap {
-        var working = source
-        if (cropBounds != null && !cropBounds.isEmpty) {
-            val sx = working.width.toFloat() / origW.toFloat()
-            val sy = working.height.toFloat() / origH.toFloat()
-            val cLeft = (cropBounds.left * sx).toInt().coerceIn(0, working.width - 1)
-            val cTop = (cropBounds.top * sy).toInt().coerceIn(0, working.height - 1)
-            val cRight = (cropBounds.right * sx).toInt().coerceIn(cLeft + 1, working.width)
-            val cBottom = (cropBounds.bottom * sy).toInt().coerceIn(cTop + 1, working.height)
-            val cW = cRight - cLeft
-            val cH = cBottom - cTop
-            if (cW >= 64 && cH >= 64 && (cW < working.width || cH < working.height)) {
-                val cropped = Bitmap.createBitmap(working, cLeft, cTop, cW, cH)
-                if (cropped !== working) {
-                    working.recycle()
-                }
-                working = cropped
-            }
+        var srcLeft = 0
+        var srcTop = 0
+        var srcW = w
+        var srcH = h
+        if (centerCrop && w >= 320 && h >= 240) {
+            srcLeft = (w * 15) / 100
+            srcTop = (h * 20) / 100
+            srcW = ((w * 70) / 100).coerceAtLeast(160).coerceAtMost(w - srcLeft)
+            srcH = ((h * 60) / 100).coerceAtLeast(120).coerceAtMost(h - srcTop)
         }
-        if (centerCrop) {
-            working = centerCropAndRecycle(working)
-        }
-        return downscaleAndRecycle(working)
-    }
 
-    private fun downscaleAndRecycle(source: Bitmap): Bitmap {
-        val w = source.width
-        val h = source.height
-        val longest = max(w, h)
-        if (longest <= MAX_OCR_DIMENSION) {
+        val longest = max(srcW, srcH)
+        val targetW: Int
+        val targetH: Int
+        if (longest > MAX_OCR_DIMENSION) {
+            val ratio = MAX_OCR_DIMENSION.toFloat() / longest.toFloat()
+            targetW = max(1, (srcW * ratio).toInt())
+            targetH = max(1, (srcH * ratio).toInt())
+        } else {
+            targetW = srcW
+            targetH = srcH
+        }
+
+        if (srcLeft == 0 && srcTop == 0 && targetW == w && targetH == h) {
             return source
         }
-        val ratio = MAX_OCR_DIMENSION.toFloat() / longest.toFloat()
-        val targetW = max(1, (w * ratio).toInt())
-        val targetH = max(1, (h * ratio).toInt())
-        val resized = Bitmap.createScaledBitmap(source, targetW, targetH, true)
-        if (resized !== source) {
-            source.recycle()
-        }
-        return resized
+
+        val out = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        val srcRect = Rect(srcLeft, srcTop, srcLeft + srcW, srcTop + srcH)
+        val dstRect = Rect(0, 0, targetW, targetH)
+        canvas.drawBitmap(source, srcRect, dstRect, scalePaint)
+        source.recycle()
+        return out
     }
 
     private suspend fun recognizeBitmapAndRecycle(

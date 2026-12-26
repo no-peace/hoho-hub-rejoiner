@@ -32,6 +32,7 @@ object EventLogStore {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val lock = Any()
+    private val timeFormat = SimpleDateFormat("HH:mm:ss", Locale.US)
     private val entries = ArrayDeque<Entry>(MAX_ENTRIES + 1)
     private val listeners = CopyOnWriteArraySet<() -> Unit>()
 
@@ -96,7 +97,6 @@ object EventLogStore {
         if (cleanFull.isEmpty()) return
         val cleanHud = sanitizeForHud(hudMessage.trim().ifEmpty { cleanFull })
         val now = System.currentTimeMillis()
-        val timeText = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date(now))
 
         synchronized(lock) {
             val prev = entries.peekLast()
@@ -106,6 +106,7 @@ object EventLogStore {
             ) {
                 return
             }
+            val timeText = timeFormat.format(Date(now))
             entries.addLast(
                 Entry(
                     timestampMs = now,

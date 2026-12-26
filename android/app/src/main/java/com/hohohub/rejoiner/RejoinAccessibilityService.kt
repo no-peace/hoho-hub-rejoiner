@@ -16,7 +16,6 @@ import android.os.Build
 import android.os.PowerManager
 import android.util.Log
 import android.view.Display
-import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
@@ -36,23 +35,18 @@ import kotlinx.coroutines.withTimeoutOrNull
 /**
  * Watches configured Roblox packages for disconnect / error screens and crashes:
  *  1. Fast, throttled Accessibility tree checks (for native Android dialogs).
- *  2. Low-memory periodic on-device OCR (window-scoped when Roblox is in a floating
- *     window so other apps and our status HUD are never scanned).
+ *  2. Low-memory periodic on-device OCR (with optional modal center-crop).
  *  3. Full recovery on disconnect: force-stops Roblox cleanly via root or automated
  *     App Info (never touching app storage or login data), then relaunches fresh.
  *     (Flaky in-game "Reconnect" button tapping has been removed.)
  *  4. Event-driven wake-up when Roblox leaves the screen for fast crash relaunch.
- *  5. Clean foreground notification + draggable floating status HUD shown ONLY
+ *  5. Clean foreground notification + draggable status HUD shown ONLY
  *     while monitoring is enabled, sharing [EventLogStore] with MainActivity.
  */
 class RejoinAccessibilityService : AccessibilityService() {
 
     private data class TargetWindowInfo(
         val displayId: Int,
-        val windowId: Int,
-        val bounds: Rect,
-        val isFloating: Boolean,
-        val isFocused: Boolean,
     )
 
     private data class WindowLookupResult(
@@ -66,7 +60,6 @@ class RejoinAccessibilityService : AccessibilityService() {
         private const val CHANNEL_ID = "rejoiner_monitor"
         private const val EVENT_THROTTLE_MS = 1_500L
         private const val OCR_INTERVAL_IDLE_MS = 15_000L
-        private const val FLOATING_TRANSITION_SETTLE_MS = 1_500L
         private const val COLD_LAUNCH_GRACE_MS = 15_000L
         private const val USER_EDIT_GRACE_MS = 6_000L
         private const val LOADING_STALL_TIMEOUT_MS = 90_000L
@@ -151,6 +144,7 @@ class RejoinAccessibilityService : AccessibilityService() {
             "code:600",
             "code: 600",
         )
+        private val RULE_CODE_REGEX = Regex("\\b([0-9]{3,4})\\b")
         private val SETUP_PACKAGES = setOf(
             "com.android.settings",
             "com.android.packageinstaller",
@@ -210,7 +204,6 @@ class RejoinAccessibilityService : AccessibilityService() {
     private var foregroundActive = false
     @Volatile private var automatedResetInProgress = false
     @Volatile private var wasTargetVisible = false
-    @Volatile private var lastFloatingBounds: Rect? = null
     @Volatile private var activePackage: String? = null
     @Volatile private var activeDisplayId: Int = Display.DEFAULT_DISPLAY
 
@@ -523,9 +516,12 @@ class RejoinAccessibilityService : AccessibilityService() {
         return false
     }
 
-    private fun detectExplicitBan(normalizedText: String): String? {
+    private fun detectExplicitBan(
+        normalizedText: String,
+        extractedCodes: List<Int> = extractErrorCodes(normalizedText),
+    ): String? {
         if (normalizedText.isBlank()) return null
-        val banCode = extractErrorCodes(normalizedText).firstOrNull { it in BAN_CODES }
+        val banCode = extractedCodes.firstOrNull { it in BAN_CODES }
         if (banCode != null) return "error code: $banCode"
         val phrase = BAN_PHRASES.firstOrNull { containsRuleWithBoundary(normalizedText, it) }
         if (phrase != null) return phrase
@@ -548,16 +544,22 @@ class RejoinAccessibilityService : AccessibilityService() {
         onExternalStateChanged?.invoke(false)
     }
 
-    private fun detectExplicitKick(normalizedText: String): String? {
+    private fun detectExplicitKick(
+        normalizedText: String,
+        extractedCodes: List<Int> = extractErrorCodes(normalizedText),
+    ): String? {
         if (normalizedText.isBlank()) return null
-        val kickCode = extractErrorCodes(normalizedText).firstOrNull { it in KICK_CODES }
+        val kickCode = extractedCodes.firstOrNull { it in KICK_CODES }
         if (kickCode != null) return "error code: $kickCode"
         return KICK_MARKERS.firstOrNull { containsRuleWithBoundary(normalizedText, it) }
     }
 
-    private fun detectDisconnectCode(normalizedText: String): String? {
+    private fun detectDisconnectCode(
+        normalizedText: String,
+        extractedCodes: List<Int> = extractErrorCodes(normalizedText),
+    ): String? {
         if (normalizedText.isBlank()) return null
-        val code = extractErrorCodes(normalizedText).firstOrNull { it in DISCONNECT_CODES }
+        val code = extractedCodes.firstOrNull { it in DISCONNECT_CODES }
         return code?.let { "error code: $it" }
     }
 
@@ -638,34 +640,38 @@ class RejoinAccessibilityService : AccessibilityService() {
 
         if (!pkg.isNullOrBlank()) {
             activePackage = pkg
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                var activeWinRoot: AccessibilityNodeInfo? = null
-                var activeWinInfo: AccessibilityWindowInfo? = null
-                try {
-                    activeWinRoot = rootInActiveWindow
-                    activeWinInfo = activeWinRoot?.window
-                    val dId = activeWinInfo?.displayId
-                    if (dId != null && dId >= 0) {
-                        activeDisplayId = dId
-                    }
-                } catch (_: Exception) {
-                } finally {
-                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-                        try {
-                            @Suppress("DEPRECATION")
-                            activeWinInfo?.recycle()
-                        } catch (_: Exception) {
-                        }
-                    }
-                    activeWinRoot.recycleCompat()
-                }
-            }
         }
 
         if (automatedResetInProgress) return
 
         val cfg = ConfigStore.load(this)
         if (!cfg.enabled) return
+
+        if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+            !pkg.isNullOrBlank() &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+        ) {
+            var activeWinRoot: AccessibilityNodeInfo? = null
+            var activeWinInfo: AccessibilityWindowInfo? = null
+            try {
+                activeWinRoot = rootInActiveWindow
+                activeWinInfo = activeWinRoot?.window
+                val dId = activeWinInfo?.displayId
+                if (dId != null && dId >= 0) {
+                    activeDisplayId = dId
+                }
+            } catch (_: Exception) {
+            } finally {
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                    try {
+                        @Suppress("DEPRECATION")
+                        activeWinInfo?.recycle()
+                    } catch (_: Exception) {
+                    }
+                }
+                activeWinRoot.recycleCompat()
+            }
+        }
 
         // Fast event-driven wake-up when the foreground window changes away from Roblox
         // (for example, Roblox closed or crashed to Home or back to Hoho Rejoiner).
@@ -707,7 +713,8 @@ class RejoinAccessibilityService : AccessibilityService() {
             var acquiredRecovery = false
             try {
                 val screenText = collectText(snapshot).lowercase()
-                val banMatch = detectExplicitBan(screenText)
+                val extractedCodes = extractErrorCodes(screenText)
+                val banMatch = detectExplicitBan(screenText, extractedCodes)
                 if (banMatch != null) {
                     withContext(Dispatchers.Main.immediate) {
                         val latestConfig = ConfigStore.load(this@RejoinAccessibilityService)
@@ -717,9 +724,9 @@ class RejoinAccessibilityService : AccessibilityService() {
                     }
                     return@launch
                 }
-                val kickMatch = detectExplicitKick(screenText)
+                val kickMatch = detectExplicitKick(screenText, extractedCodes)
                 val matchedRule = kickMatch
-                    ?: detectDisconnectCode(screenText)
+                    ?: detectDisconnectCode(screenText, extractedCodes)
                     ?: if (screenText.isNotEmpty()) {
                         rules.badText.firstOrNull { containsRuleWithBoundary(screenText, it) }
                     } else {
@@ -753,7 +760,6 @@ class RejoinAccessibilityService : AccessibilityService() {
                             cfg = latestConfig,
                             matchedRule = matchedRule,
                             sourceLabel = "dialog",
-                            launchBounds = lastFloatingBounds,
                             isKick = kickMatch != null,
                         )
                     }
@@ -774,8 +780,6 @@ class RejoinAccessibilityService : AccessibilityService() {
 
     /**
      * Low-memory periodic screen OCR & crash monitor.
-     * Supports both fullscreen Roblox and floating/pop-up Roblox windows while
-     * the user continues using other apps.
      */
     private fun startPeriodicOcrLoop() {
         ocrLoopJob?.cancel()
@@ -850,17 +854,6 @@ class RejoinAccessibilityService : AccessibilityService() {
                         continue
                     }
 
-                    // Brief settle pause when Roblox just left the screen so switching
-                    // Roblox into a floating window doesn't trigger a false relaunch.
-                    if (justDisappeared) {
-                        delay(FLOATING_TRANSITION_SETTLE_MS)
-                        val recheckLookup = findTargetWindow(cfg.packageName)
-                        if (recheckLookup.window != null || recheckLookup.sawUnreadableAppWindow) {
-                            wasTargetVisible = true
-                            continue
-                        }
-                    }
-
                     // While Roblox is still cold-starting from a recent launch request
                     // (it hasn't become visible yet), give it up to COLD_LAUNCH_GRACE_MS
                     // so Fast mode never double-launches mid-startup.
@@ -906,34 +899,27 @@ class RejoinAccessibilityService : AccessibilityService() {
                             if (recoveryCount == null) {
                                 stoppedByLimit = true
                             } else {
-                                val boundsToUse = lastFloatingBounds
-                                val modeTag = if (boundsToUse != null || latestCfg.keepFloatingWindow) {
-                                    "floating"
-                                } else {
-                                    "normal"
-                                }
                                 Log.i(
                                     TAG,
-                                    "Target ${latestCfg.packageName} absent (check $requiredChecks/$requiredChecks) - relaunching ($modeTag, $recoveryCount/$MAX_RECOVERIES_IN_WINDOW in 15m)"
+                                    "Target ${latestCfg.packageName} absent (check $requiredChecks/$requiredChecks) - relaunching ($recoveryCount/$MAX_RECOVERIES_IN_WINDOW in 15m)"
                                 )
                                 updateStatusBadge(
                                     StatusOverlayManager.State.RECOVERING,
                                     "Roblox closed — relaunching ($recoveryCount/$MAX_RECOVERIES_IN_WINDOW)",
                                 )
                                 EventLogStore.record(
-                                    fullMessage = "Roblox closed — relaunching ($modeTag, $recoveryCount/$MAX_RECOVERIES_IN_WINDOW in 15m)",
+                                    fullMessage = "Roblox closed — relaunching ($recoveryCount/$MAX_RECOVERIES_IN_WINDOW in 15m)",
                                     hudMessage = "Closed ($recoveryCount/$MAX_RECOVERIES_IN_WINDOW) -> launch",
                                 )
                                 val launched = RejoinEngine.launchDeeplink(
                                     ctx = this@RejoinAccessibilityService,
                                     cfg = latestCfg,
-                                    launchBounds = boundsToUse,
                                     clearTask = true,
-                                    webhookMessage = "Roblox closed — relaunched ${latestCfg.packageName} ($modeTag, $recoveryCount/$MAX_RECOVERIES_IN_WINDOW in 15m)",
+                                    webhookMessage = "Roblox closed — relaunched ${latestCfg.packageName} ($recoveryCount/$MAX_RECOVERIES_IN_WINDOW in 15m)",
                                 )
                                 if (launched) {
                                     EventLogStore.record(
-                                        fullMessage = "Relaunched ${latestCfg.packageName} ($modeTag)",
+                                        fullMessage = "Relaunched ${latestCfg.packageName}",
                                         hudMessage = "Relaunched Roblox (OK)",
                                     )
                                     updateStatusBadge(
@@ -970,15 +956,10 @@ class RejoinAccessibilityService : AccessibilityService() {
                     continue
                 }
 
-                // Target Roblox window is visible (fullscreen OR floating window!).
+                // Target Roblox window is visible.
                 wasTargetVisible = true
                 consecutiveAbsent = 0
                 consecutiveUnreadable = 0
-                if (targetWin.isFloating) {
-                    lastFloatingBounds = Rect(targetWin.bounds)
-                } else {
-                    lastFloatingBounds = null
-                }
 
                 if (recoveryInProgress || !RejoinEngine.canRejoinNow(cfg.rejoinCooldownSeconds)) {
                     waitOrWake(suspectDelayMs)
@@ -990,11 +971,7 @@ class RejoinAccessibilityService : AccessibilityService() {
                     loadingScreenSinceMs = 0L
                     consecutiveLoadingScans = 0
                     ScreenOcrHelper.release()
-                    if (targetWin.isFloating) {
-                        updateStatusBadge(StatusOverlayManager.State.FLOATING, "Roblox floating · OK (OCR off)")
-                    } else {
-                        updateStatusBadge(StatusOverlayManager.State.RUNNING, "Roblox running · OK (OCR off)")
-                    }
+                    updateStatusBadge(StatusOverlayManager.State.RUNNING, "Roblox running · OK (OCR off)")
                     waitOrWake(healthyDelayMs)
                     continue
                 }
@@ -1004,13 +981,12 @@ class RejoinAccessibilityService : AccessibilityService() {
                     service = this@RejoinAccessibilityService,
                     displayId = targetWin.displayId,
                     allowRootFallback = cfg.useRoot,
-                    windowId = targetWin.windowId,
-                    windowBounds = targetWin.bounds,
-                    isFloating = targetWin.isFloating,
                     centerCrop = cfg.ocrCenterCrop,
                 )
 
-                val banMatch = ocr?.fullText?.let { detectExplicitBan(it) }
+                val ocrText = ocr?.fullText.orEmpty()
+                val ocrCodes = if (ocrText.isNotBlank()) extractErrorCodes(ocrText) else emptyList()
+                val banMatch = if (ocrText.isNotBlank()) detectExplicitBan(ocrText, ocrCodes) else null
                 if (banMatch != null) {
                     consecutiveOcrBad = 0
                     handleExperienceBanDetected(cfg, banMatch, "OCR")
@@ -1018,16 +994,17 @@ class RejoinAccessibilityService : AccessibilityService() {
                     continue
                 }
 
-                val kickMatch = ocr?.fullText?.let { detectExplicitKick(it) }
+                val kickMatch = if (ocrText.isNotBlank()) detectExplicitKick(ocrText, ocrCodes) else null
                 val matchedRule = kickMatch
-                    ?: ocr?.fullText?.let { detectDisconnectCode(it) }
-                    ?: ocr?.fullText?.let { text ->
-                        rules.badText.firstOrNull { containsRuleWithBoundary(text, it) }
+                    ?: if (ocrText.isNotBlank()) detectDisconnectCode(ocrText, ocrCodes) else null
+                    ?: if (ocrText.isNotBlank()) {
+                        rules.badText.firstOrNull { containsRuleWithBoundary(ocrText, it) }
+                    } else {
+                        null
                     }
 
                 if (matchedRule == null) {
                     consecutiveOcrBad = 0
-                    val ocrText = ocr?.fullText.orEmpty()
                     val isLoadingScreen = ocrText.isNotBlank() &&
                         LOADING_STALL_MARKERS.any { ocrText.contains(it) }
                     if (isLoadingScreen) {
@@ -1052,7 +1029,6 @@ class RejoinAccessibilityService : AccessibilityService() {
                                         cfg = latestCfg,
                                         matchedRule = "loading stall (${elapsedMs / 1000L}s)",
                                         sourceLabel = "OCR",
-                                        launchBounds = lastFloatingBounds,
                                     )
                                 }
                             } catch (e: Exception) {
@@ -1078,11 +1054,7 @@ class RejoinAccessibilityService : AccessibilityService() {
                         consecutiveLoadingScans = 0
                     }
 
-                    if (targetWin.isFloating) {
-                        updateStatusBadge(StatusOverlayManager.State.FLOATING, "Roblox floating · OK")
-                    } else {
-                        updateStatusBadge(StatusOverlayManager.State.RUNNING, "Roblox running · OK")
-                    }
+                    updateStatusBadge(StatusOverlayManager.State.RUNNING, "Roblox running · OK")
                     waitOrWake(healthyDelayMs)
                     continue
                 }
@@ -1093,7 +1065,7 @@ class RejoinAccessibilityService : AccessibilityService() {
                 consecutiveOcrBad++
                 Log.i(
                     TAG,
-                    "Screen OCR detected '$matchedRule' on display=${targetWin.displayId} floating=${targetWin.isFloating} (check $consecutiveOcrBad/$requiredChecks)"
+                    "Screen OCR detected '$matchedRule' on display=${targetWin.displayId} (check $consecutiveOcrBad/$requiredChecks)"
                 )
 
                 if (consecutiveOcrBad < requiredChecks) {
@@ -1119,7 +1091,6 @@ class RejoinAccessibilityService : AccessibilityService() {
                             cfg = latestCfg,
                             matchedRule = matchedRule,
                             sourceLabel = "OCR",
-                            launchBounds = lastFloatingBounds,
                             isKick = kickMatch != null,
                         )
                     }
@@ -1148,7 +1119,6 @@ class RejoinAccessibilityService : AccessibilityService() {
         cfg: RejoinConfig,
         matchedRule: String,
         sourceLabel: String,
-        launchBounds: Rect?,
         isKick: Boolean = false,
     ) {
         val recoveryCount = consumeRecoveryBudgetOrStop(
@@ -1231,26 +1201,20 @@ class RejoinAccessibilityService : AccessibilityService() {
         val latestCfg = ConfigStore.load(this)
         if (!latestCfg.enabled) return
 
-        val modeTag = if (launchBounds != null || latestCfg.keepFloatingWindow) {
-            "floating"
-        } else {
-            "normal"
-        }
         val resetDetail = if (forceStopped) "force-stopped" else "fresh launch"
 
         val launched = RejoinEngine.launchDeeplink(
             ctx = this,
             cfg = latestCfg,
-            launchBounds = launchBounds,
             skipRootForceStop = true,
             clearTask = true,
             webhookMessage = "Detected '$matchedRule' ($sourceLabel) -> $resetDetail -> relaunched ${latestCfg.packageName}",
         )
         if (launched) {
             wasTargetVisible = false
-            Log.i(TAG, "Relaunched ${latestCfg.packageName} ($resetDetail, $modeTag)")
+            Log.i(TAG, "Relaunched ${latestCfg.packageName} ($resetDetail)")
             EventLogStore.record(
-                fullMessage = "Relaunched ${latestCfg.packageName} ($resetDetail, $modeTag)",
+                fullMessage = "Relaunched ${latestCfg.packageName} ($resetDetail)",
                 hudMessage = "Relaunched Roblox (OK)",
             )
             updateStatusBadge(StatusOverlayManager.State.STARTING, "Relaunched Roblox")
@@ -1265,18 +1229,16 @@ class RejoinAccessibilityService : AccessibilityService() {
     }
 
     private fun extractSafeRuleTag(matchedRule: String): String {
-        val code = Regex("\\b([0-9]{3,4})\\b").find(matchedRule)?.groupValues?.getOrNull(1)
+        val code = RULE_CODE_REGEX.find(matchedRule)?.groupValues?.getOrNull(1)
         if (code != null) return "#$code"
         return "popup"
     }
 
     /**
-     * Locates the visible application window hosting [targetPackage] across all displays,
-     * including floating / pop-up windows while another app has focus.
+     * Locates the visible application window hosting [targetPackage] across all displays.
      * Filters out non-application and tiny/zero-size zombie windows.
      */
     private fun findTargetWindow(targetPackage: String): WindowLookupResult {
-        val (screenW, screenH) = fullScreenDimensions()
         var sawAnyWindow = false
         var sawUnreadableAppWindow = false
 
@@ -1302,17 +1264,10 @@ class RejoinAccessibilityService : AccessibilityService() {
                         win.getBoundsInScreen(bounds)
                         if (bounds.width() < 50 || bounds.height() < 50) continue
 
-                        val isFloating = isWindowFloating(bounds, screenW, screenH, displayId)
                         activePackage = targetPackage
                         activeDisplayId = displayId
                         return WindowLookupResult(
-                            window = TargetWindowInfo(
-                                displayId = displayId,
-                                windowId = win.id,
-                                bounds = bounds,
-                                isFloating = isFloating,
-                                isFocused = win.isFocused,
-                            ),
+                            window = TargetWindowInfo(displayId = displayId),
                             sawUnreadableAppWindow = false,
                         )
                     }
@@ -1334,16 +1289,9 @@ class RejoinAccessibilityService : AccessibilityService() {
                     win.getBoundsInScreen(bounds)
                     if (bounds.width() < 50 || bounds.height() < 50) continue
 
-                    val isFloating = isWindowFloating(bounds, screenW, screenH, Display.DEFAULT_DISPLAY)
                     activePackage = targetPackage
                     return WindowLookupResult(
-                        window = TargetWindowInfo(
-                            displayId = Display.DEFAULT_DISPLAY,
-                            windowId = win.id,
-                            bounds = bounds,
-                            isFloating = isFloating,
-                            isFocused = win.isFocused,
-                        ),
+                        window = TargetWindowInfo(displayId = Display.DEFAULT_DISPLAY),
                         sawUnreadableAppWindow = false,
                     )
                 }
@@ -1360,32 +1308,6 @@ class RejoinAccessibilityService : AccessibilityService() {
             window = null,
             sawUnreadableAppWindow = sawUnreadableAppWindow,
         )
-    }
-
-    private fun fullScreenDimensions(): Pair<Int, Int> {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            try {
-                val wm = getSystemService(WindowManager::class.java)
-                val bounds = wm?.currentWindowMetrics?.bounds
-                if (bounds != null && bounds.width() >= 320 && bounds.height() >= 320) {
-                    return Pair(bounds.width(), bounds.height())
-                }
-            } catch (_: Exception) {
-            }
-        }
-        val dm = resources.displayMetrics
-        return Pair(dm.widthPixels.coerceAtLeast(320), dm.heightPixels.coerceAtLeast(480))
-    }
-
-    private fun isWindowFloating(bounds: Rect, screenW: Int, screenH: Int, displayId: Int): Boolean {
-        if (displayId != Display.DEFAULT_DISPLAY && bounds.left == 0 && bounds.top == 0) {
-            return false
-        }
-        val maxDim = maxOf(screenW, screenH).toFloat()
-        val minDim = minOf(screenW, screenH).toFloat()
-        val winMax = maxOf(bounds.width(), bounds.height()).toFloat()
-        val winMin = minOf(bounds.width(), bounds.height()).toFloat()
-        return winMax < maxDim * 0.85f || winMin < minDim * 0.85f
     }
 
     private fun isPausedForSetupOrEdit(): Boolean {
@@ -1448,14 +1370,21 @@ class RejoinAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun collectText(
+    private fun collectText(node: AccessibilityNodeInfo?): String {
+        if (node == null) return ""
+        val sb = StringBuilder(256)
+        collectTextInto(node, sb, depth = 0, budget = intArrayOf(0))
+        return if (sb.length > 3000) sb.substring(0, 3000) else sb.toString()
+    }
+
+    private fun collectTextInto(
         node: AccessibilityNodeInfo?,
-        depth: Int = 0,
-        budget: IntArray = intArrayOf(0)
-    ): String {
-        if (node == null || depth > 10 || budget[0] >= 150) return ""
+        sb: StringBuilder,
+        depth: Int,
+        budget: IntArray,
+    ) {
+        if (node == null || depth > 10 || budget[0] >= 150 || sb.length >= 3000) return
         budget[0]++
-        val sb = StringBuilder()
         try {
             node.text?.let { sb.append(it).append(' ') }
             node.contentDescription?.let { sb.append(it).append(' ') }
@@ -1463,7 +1392,7 @@ class RejoinAccessibilityService : AccessibilityService() {
                 if (budget[0] >= 150 || sb.length >= 3000) break
                 val child = node.getChild(i) ?: continue
                 try {
-                    sb.append(collectText(child, depth + 1, budget))
+                    collectTextInto(child, sb, depth + 1, budget)
                 } catch (e: Exception) {
                     Log.d(TAG, "Accessibility node changed during text scan", e)
                 } finally {
@@ -1473,7 +1402,6 @@ class RejoinAccessibilityService : AccessibilityService() {
         } catch (e: Exception) {
             Log.d(TAG, "Accessibility tree unavailable", e)
         }
-        return sb.toString().take(3000)
     }
 
     private fun startOrUpdateForegroundNotification(statusLine: String) {

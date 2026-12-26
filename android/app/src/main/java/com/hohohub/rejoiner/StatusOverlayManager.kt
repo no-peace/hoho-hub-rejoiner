@@ -39,7 +39,6 @@ class StatusOverlayManager(
     enum class State(val label: String, val dotColor: Int) {
         STARTING("Starting", Color.parseColor("#F59E0B")),
         RUNNING("Running", Color.parseColor("#22C55E")),
-        FLOATING("Floating", Color.parseColor("#38BDF8")),
         RECOVERING("Working", Color.parseColor("#F59E0B")),
         WAITING("Waiting", Color.parseColor("#94A3B8")),
         ISSUE("Check app", Color.parseColor("#EF4444")),

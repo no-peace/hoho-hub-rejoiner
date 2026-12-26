@@ -388,20 +388,6 @@
             android:text="Show on-screen status HUD (live logs, Minimize &amp; Stop)"
             android:checked="true" />
 
-        <CheckBox
-            android:id="@+id/checkKeepFloating"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="Prefer launching Roblox in a floating window (Freeform devices)"
-            android:checked="false" />
-
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="Tip: If you put Roblox into a floating/pop-up window manually, Hoho Rejoiner automatically scans only Roblox's window so you can use other apps undisturbed."
-            android:textSize="12sp"
-            android:paddingBottom="8dp" />
-
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"

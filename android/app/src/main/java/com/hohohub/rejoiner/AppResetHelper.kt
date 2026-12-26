@@ -309,15 +309,22 @@ object AppResetHelper {
         includeSystemDialogs: Boolean,
     ): List<AccessibilityNodeInfo> {
         val result = ArrayList<AccessibilityNodeInfo>()
+        val seenWindowIds = HashSet<Int>()
+        fun addIfAllowed(root: AccessibilityNodeInfo?, windowId: Int) {
+            if (root == null) return
+            val pkg = root.packageName?.toString().orEmpty()
+            if (isAllowedResetPackage(pkg, includeSystemDialogs) &&
+                (windowId < 0 || seenWindowIds.add(windowId))
+            ) {
+                result.add(root)
+            } else {
+                root.recycleCompat()
+            }
+        }
         try {
             val active = service.rootInActiveWindow
             if (active != null) {
-                val pkg = active.packageName?.toString().orEmpty()
-                if (isAllowedResetPackage(pkg, includeSystemDialogs)) {
-                    result.add(active)
-                } else {
-                    active.recycleCompat()
-                }
+                addIfAllowed(active, active.windowId)
             }
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -328,13 +335,9 @@ object AppResetHelper {
                         if (win.type != AccessibilityWindowInfo.TYPE_APPLICATION &&
                             !(includeSystemDialogs && win.type == AccessibilityWindowInfo.TYPE_SYSTEM)
                         ) continue
+                        if (win.id >= 0 && win.id in seenWindowIds) continue
                         val root = try { win.root } catch (_: Exception) { null } ?: continue
-                        val pkg = root.packageName?.toString().orEmpty()
-                        if (isAllowedResetPackage(pkg, includeSystemDialogs)) {
-                            result.add(root)
-                        } else {
-                            root.recycleCompat()
-                        }
+                        addIfAllowed(root, win.id)
                     }
                 }
             } else {
@@ -342,13 +345,9 @@ object AppResetHelper {
                     if (win.type != AccessibilityWindowInfo.TYPE_APPLICATION &&
                         !(includeSystemDialogs && win.type == AccessibilityWindowInfo.TYPE_SYSTEM)
                     ) continue
+                    if (win.id >= 0 && win.id in seenWindowIds) continue
                     val root = try { win.root } catch (_: Exception) { null } ?: continue
-                    val pkg = root.packageName?.toString().orEmpty()
-                    if (isAllowedResetPackage(pkg, includeSystemDialogs)) {
-                        result.add(root)
-                    } else {
-                        root.recycleCompat()
-                    }
+                    addIfAllowed(root, win.id)
                 }
             }
         } catch (_: Exception) {

@@ -1,10 +1,11 @@
 package com.hohohub.rejoiner
 
 import android.content.Context
-import com.scottyab.rootbeer.RootBeer
+import android.os.Build
 import com.topjohnwu.superuser.Shell
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -15,6 +16,17 @@ import java.util.concurrent.atomic.AtomicBoolean
 object RootHelper {
     private val configured = AtomicBoolean(false)
     private val packagePattern = Regex("^[A-Za-z][A-Za-z0-9_]*(?:\\.[A-Za-z][A-Za-z0-9_]*)+$")
+    private val safeFileNamePattern = Regex("^[A-Za-z0-9._-]+$")
+    private val commonSuPaths = arrayOf(
+        "/system/bin/su",
+        "/system/xbin/su",
+        "/sbin/su",
+        "/su/bin/su",
+        "/vendor/bin/su",
+        "/data/local/su",
+        "/data/local/bin/su",
+        "/data/local/xbin/su",
+    )
 
     private fun configureShell() {
         if (configured.compareAndSet(false, true)) {
@@ -36,16 +48,20 @@ object RootHelper {
     }
 
     /**
-     * Heuristic device-level root indicator check. A positive result suggests
+     * Lightweight, pure-Kotlin device-level root indicator check (zero native JNI
+     * libraries and zero root-manager package queries). A positive result suggests
      * common root traces; a negative result does not prove the device is unrooted.
      */
-    suspend fun checkDeviceRootIndicators(context: Context): Boolean =
+    suspend fun checkDeviceRootIndicators(@Suppress("UNUSED_PARAMETER") context: Context): Boolean =
         withContext(Dispatchers.IO) {
             try {
-                RootBeer(context.applicationContext).apply { setLogging(false) }.isRooted()
+                if (commonSuPaths.any { File(it).exists() }) return@withContext true
+                val pathDirs = System.getenv("PATH")?.split(':').orEmpty()
+                if (pathDirs.any { dir -> dir.isNotBlank() && File(dir, "su").exists() }) {
+                    return@withContext true
+                }
+                Build.TAGS?.contains("test-keys") == true
             } catch (_: Exception) {
-                false
-            } catch (_: LinkageError) {
                 false
             }
         }
@@ -95,7 +111,7 @@ object RootHelper {
                 val canonical = stagedFile.canonicalFile
                 if (!canonical.toPath().startsWith(cacheRoot)) return@withContext false
                 val safeName = canonical.name
-                if (!Regex("^[A-Za-z0-9._-]+$").matches(safeName)) return@withContext false
+                if (!safeFileNamePattern.matches(safeName)) return@withContext false
 
                 val shell = Shell.getCachedShell() ?: obtainShellBlocking() ?: return@withContext false
                 if (!shell.isRoot) return@withContext false
@@ -133,7 +149,7 @@ object RootHelper {
                 val cacheRoot = context.cacheDir.canonicalFile.toPath()
                 val canonical = destFile.canonicalFile
                 if (!canonical.toPath().startsWith(cacheRoot)) return@withContext false
-                if (!Regex("^[A-Za-z0-9._-]+$").matches(canonical.name)) return@withContext false
+                if (!safeFileNamePattern.matches(canonical.name)) return@withContext false
 
                 val shell = Shell.getCachedShell() ?: obtainShellBlocking() ?: return@withContext false
                 if (!shell.isRoot) return@withContext false

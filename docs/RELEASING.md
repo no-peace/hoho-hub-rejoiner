@@ -50,7 +50,7 @@ Releases, installers (`install-windows.ps1`, `install.sh`, `uninstall.sh`), and 
 2. Create and push the matching Git tag (e.g. `v0.1.7`) on `no-peace/hoho-hub-rejoiner`.
 3. Create a GitHub Release for that tag on `no-peace/hoho-hub-rejoiner` (not draft, not pre-release), upload all 6 binaries + unified `SHA256SUMS.txt`, and publish.
 4. Verify all 7 uploaded assets and SHA-256 digests on GitHub.
-5. Update `updates/stable.json` and `updates/stable.env` with `"enabled": true` and matching `version`, `tag`, and `apk_version`, push to `no-peace/hoho-hub-rejoiner` `main` (and keep the source repo's copy in sync + verified with `cargo test --locked`).
+5. Update `updates/stable.json` and `updates/stable.env` with `"enabled": true` and matching `version`, `tag`, and `apk_version`, verify with `cargo test --locked`, and push to `no-peace/hoho-hub-rejoiner` `main`.
 
 ## Zero-APK Live Rules Updates (Android App)
 
