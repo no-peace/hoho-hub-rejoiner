@@ -263,8 +263,26 @@ impl AdbBackend {
     }
 
     /// Return the package owning the active display's focused root task or activity.
-    /// MuMu Android 15 may report several displays in one activity dump.
+    /// MuMu Android 15 may report several displays in one activity dump, and long
+    /// sessions (e.g. heavy server-hopping) can bloat unfiltered `dumpsys` beyond
+    /// the stdout capture limit, so filter with `grep` first.
     pub fn foreground_package(&self) -> Result<Option<String>> {
+        if let Ok(activity) = self.shell(&["dumpsys activity activities | grep -E 'topDisplayFocusedRootTask|topResumedActivity|mResumedActivity|resumedActivity'"]) {
+            if !activity.timed_out && !activity.stdout.trim().is_empty() {
+                if let Some(package) = parse_foreground_package(&activity.stdout) {
+                    return Ok(Some(package));
+                }
+            }
+        }
+
+        if let Ok(window) = self.shell(&["dumpsys window | grep -E 'mCurrentFocus|mFocusedApp'"]) {
+            if !window.timed_out && !window.stdout.trim().is_empty() {
+                if let Some(package) = parse_foreground_package(&window.stdout) {
+                    return Ok(Some(package));
+                }
+            }
+        }
+
         if let Ok(activity) = self.run(
             &["shell", "dumpsys", "activity", "activities"],
             Duration::from_secs(5),
@@ -284,23 +302,22 @@ impl AdbBackend {
         Ok(None)
     }
 
-    /// Capture the display hosting Roblox, run local OCR, and discard the image.
-    /// The logical Android display is mapped to its physical SurfaceFlinger ID when
-    /// available (required for multi-display MuMu 15), falling back to the default
-    /// display on standard single-display phones when Roblox is confirmed foreground.
-    fn capture_foreground_screenshot_text(&self, package: &str) -> Result<Zeroizing<String>> {
-        if !platform::valid_package(package) {
-            bail!("Invalid Android package identifier for screenshot inspection.");
-        }
-        if !crate::ocr::is_available() {
-            bail!("Local OCR is unavailable on this device.");
-        }
-
-        let logical_display = self
-            .shell(&["dumpsys activity activities | grep -E 'Display #|topResumedActivity|mResumedActivity|resumedActivity'"])
+    /// Locate the logical Android display currently hosting a resumed or focused
+    /// activity/window for `package` (supports multi-display MuMu Android 15).
+    fn find_active_display(&self, package: &str) -> Option<u32> {
+        self.shell(&["dumpsys activity activities | grep -E 'Display #|topResumedActivity|mResumedActivity|resumedActivity'"])
             .ok()
             .filter(|out| !out.timed_out && !out.stdout.trim().is_empty())
             .and_then(|out| parse_resumed_display_id(&out.stdout, package))
+            .or_else(|| {
+                let windows = self
+                    .shell(&["dumpsys window displays | grep -E 'Display:|mCurrentFocus|mFocusedApp'"])
+                    .ok()?;
+                if windows.timed_out || windows.stdout.trim().is_empty() {
+                    return None;
+                }
+                parse_focused_display_id(&windows.stdout, package)
+            })
             .or_else(|| {
                 let act = self
                     .run_idempotent(
@@ -319,7 +336,24 @@ impl AdbBackend {
                     return None;
                 }
                 parse_focused_display_id(&windows.stdout, package)
-            });
+            })
+    }
+
+    /// Capture the display hosting Roblox, run local OCR, and discard the image.
+    /// The logical Android display is mapped to its physical SurfaceFlinger ID when
+    /// available (required for multi-display MuMu 15), falling back to the default
+    /// display on standard single-display phones when Roblox is confirmed foreground.
+    fn capture_foreground_screenshot_text(
+        &self,
+        package: &str,
+        logical_display: Option<u32>,
+    ) -> Result<Zeroizing<String>> {
+        if !platform::valid_package(package) {
+            bail!("Invalid Android package identifier for screenshot inspection.");
+        }
+        if !crate::ocr::is_available() {
+            bail!("Local OCR is unavailable on this device.");
+        }
 
         let physical_display = if let Some(logical) = logical_display {
             let mapped = (|| -> Option<String> {
@@ -420,15 +454,29 @@ impl AdbBackend {
     }
 
     /// Inspect the selected Roblox screen without retaining or printing its contents.
-    /// Screenshot OCR is preferred because Roblox renders experience UI in a native
-    /// surface that UIAutomator may expose without any readable text. On Windows, the
-    /// UI hierarchy remains a fallback for login/challenge controls exposed by Android.
+    /// First verifies via Android ActivityManager whether the package actually has an
+    /// active/resumed window on any display (catching crashes that leave a zombie or
+    /// cached background process behind even when OCR is disabled). When active and OCR
+    /// is available, screenshot OCR is preferred because Roblox renders experience UI in
+    /// a native surface that UIAutomator may expose without readable text.
     pub fn login_state(&self, package: &str) -> Result<crate::login_state::LoginState> {
         if !platform::valid_package(package) {
             bail!("Invalid Android package identifier for login state inspection.");
         }
 
-        if let Ok(text) = self.capture_foreground_screenshot_text(package) {
+        let active_display = self.find_active_display(package);
+        if active_display.is_none() {
+            let fg = self.foreground_package().ok().flatten();
+            if let Some(state) = classify_display_presence(package, None, fg.as_deref()) {
+                return Ok(state);
+            }
+        }
+
+        if !crate::ocr::is_available() {
+            return Ok(crate::login_state::LoginState::Unknown);
+        }
+
+        if let Ok(text) = self.capture_foreground_screenshot_text(package, active_display) {
             let state = crate::login_state::classify_ocr(&text);
             // Return OCR classification directly whenever it produced non-empty text
             // or a concrete state. On Windows, only fall through to UIAutomator when
@@ -874,6 +922,44 @@ pub(crate) fn is_transport_error_message(message: &str) -> bool {
         || lower.contains("broken pipe")
         || lower.contains("could not execute adb")
         || lower.contains("is not connected and ready")
+}
+
+/// Packages representing transient Android system dialogs/Settings that should
+/// never be mistaken for a Roblox crash to launcher.
+pub(crate) fn is_transient_system_package(package: &str) -> bool {
+    package == "com.android.settings"
+        || package.starts_with("com.android.settings.")
+        || matches!(
+            package,
+            "com.android.permissioncontroller"
+                | "com.google.android.permissioncontroller"
+                | "com.android.packageinstaller"
+                | "com.google.android.packageinstaller"
+                | "com.android.systemui"
+                | "com.hohohub.rejoiner"
+        )
+}
+
+/// Decide whether `package` is actively displayed or crashed/backgrounded.
+/// Returns `None` when `package` is confirmed active on a display (caller may
+/// proceed with OCR), `Some(LoginState::Backgrounded)` when Android positively
+/// reports a different non-system foreground app with no resumed Roblox display,
+/// or `Some(LoginState::Unknown)` fail-closed when foreground state is unreadable
+/// or a transient system dialog is open.
+pub(crate) fn classify_display_presence(
+    package: &str,
+    active_display: Option<u32>,
+    foreground: Option<&str>,
+) -> Option<crate::login_state::LoginState> {
+    if active_display.is_some() || foreground == Some(package) {
+        return None;
+    }
+    match foreground {
+        Some(other) if !is_transient_system_package(other) => {
+            Some(crate::login_state::LoginState::Backgrounded)
+        }
+        _ => Some(crate::login_state::LoginState::Unknown),
+    }
 }
 
 #[cfg(windows)]
@@ -1530,5 +1616,52 @@ Display #0 (activities from top to bottom):
         assert!(!is_transport_error_message(
             "Android rejected the launch request (Android Permission Denial / SecurityException)."
         ));
+    }
+
+    #[test]
+    fn display_presence_catches_crashed_background_process_and_ignores_transient_system_ui() {
+        use crate::login_state::LoginState;
+
+        // Active on a MuMu secondary display even if another package is reported foreground.
+        assert_eq!(
+            classify_display_presence("com.roblox.client", Some(2), Some("com.mumu.launcher")),
+            None
+        );
+        // Active on single-display phone foreground.
+        assert_eq!(
+            classify_display_presence("com.roblox.client", None, Some("com.roblox.client")),
+            None
+        );
+        // Zombie/cached process after crash: no resumed display and launcher is foreground.
+        assert_eq!(
+            classify_display_presence("com.roblox.client", None, Some("com.mumu.launcher")),
+            Some(LoginState::Backgrounded)
+        );
+        assert_eq!(
+            classify_display_presence("com.roblox.client", None, Some("com.android.launcher3")),
+            Some(LoginState::Backgrounded)
+        );
+        // Transient Android Settings / permission dialog stays Unknown (no false relaunch).
+        assert_eq!(
+            classify_display_presence("com.roblox.client", None, Some("com.android.settings")),
+            Some(LoginState::Unknown)
+        );
+        assert_eq!(
+            classify_display_presence("com.roblox.client", None, Some("com.android.settings.root")),
+            Some(LoginState::Unknown)
+        );
+        assert_eq!(
+            classify_display_presence(
+                "com.roblox.client",
+                None,
+                Some("com.google.android.permissioncontroller")
+            ),
+            Some(LoginState::Unknown)
+        );
+        // Unreadable/indeterminate foreground fails closed to Unknown.
+        assert_eq!(
+            classify_display_presence("com.roblox.client", None, None),
+            Some(LoginState::Unknown)
+        );
     }
 }

@@ -372,16 +372,13 @@ pub(super) fn manage_login_status(paths: &AppPaths, command: LoginCommands) -> R
 
             let process_running = backend.is_process_running(&target.package)?;
             let foreground = backend.foreground_package()?;
-            let capture_skipped = foreground.as_deref() != Some(target.package.as_str());
-            let state = if capture_skipped {
-                login_state::LoginState::Unknown
-            } else {
+            let state = if process_running {
                 backend.login_state(&target.package)?
+            } else {
+                login_state::LoginState::Unknown
             };
             let experience_state = if !process_running {
                 "Process absent"
-            } else if capture_skipped {
-                "Unknown (Roblox is not confirmed foreground)"
             } else {
                 match state {
                     login_state::LoginState::ExperienceDisconnected => {
@@ -394,6 +391,9 @@ pub(super) fn manage_login_status(paths: &AppPaths, command: LoginCommands) -> R
                     }
                     login_state::LoginState::HomeScreen => {
                         "Roblox Home screen (not inside experience)"
+                    }
+                    login_state::LoginState::Backgrounded => {
+                        "Not in foreground (process alive in background, no active window)"
                     }
                     login_state::LoginState::LoggedOut => "Not in experience (login required)",
                     login_state::LoginState::ChallengeRequired => {
@@ -421,10 +421,8 @@ pub(super) fn manage_login_status(paths: &AppPaths, command: LoginCommands) -> R
             );
             println!("Screen state    : {}", state.label());
             println!("Experience state: {experience_state}");
-            if capture_skipped {
-                ui::warning(
-                    "Screen inspection skipped because Rejoiner could not verify Roblox is the foreground package.",
-                );
+            if !process_running {
+                ui::warning("Roblox process is not running on the assigned device.");
             } else {
                 match state {
                     login_state::LoginState::LikelyLoggedIn => ui::warning(
@@ -444,6 +442,9 @@ pub(super) fn manage_login_status(paths: &AppPaths, command: LoginCommands) -> R
                     ),
                     login_state::LoginState::HomeScreen => ui::warning(
                         "Roblox appears to be sitting on the Home/Charts screen instead of inside an experience.",
+                    ),
+                    login_state::LoginState::Backgrounded => ui::warning(
+                        "Roblox process is running in the background with no active window (likely crashed to launcher).",
                     ),
                     _ => {}
                 }

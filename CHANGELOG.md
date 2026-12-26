@@ -1,5 +1,18 @@
 # Changelog
 
+## Hoho Rejoiner v0.1.9 (CLI v0.1.9 + Android APK v0.6.12) — 2026-12-26
+
+- **OS-Level Zombie / Backgrounded Crash Detection (`src/login_state.rs`, `src/adb.rs`, `src/platform.rs`, `src/monitor.rs`, `src/commands.rs`, `src/process.rs`):**
+  - Added `LoginState::Backgrounded` (`"Not in foreground (crashed or backgrounded)"`) and Android `ActivityManager` / `WindowManager` display-presence verification (`find_active_display` + `classify_display_presence`) before OCR — catching crashes (e.g., after repeated server-hopping on MuMu) that destroy the Roblox window while leaving a cached/background PID alive, even when OCR is disabled.
+  - Fails closed to `Unknown` when `dumpsys` is unreadable or a transient Android system UI (`com.android.settings`, `com.android.settings.*` such as MuMu 15's `com.android.settings.root`, permission controller, package installer, `systemui`) is in the foreground.
+  - Wired 2-scan confirmation (`required.max(2)`) past a 20s startup grace window (`BACKGROUNDED_STARTUP_GRACE`) in `src/monitor.rs` to cleanly force-stop the zombie PID and relaunch fresh (bounded by the rolling `>5` recoveries in 15m cap, without resetting `consecutive_failures` while `Backgrounded`).
+  - Added `grep`-filtered `dumpsys activity activities` / `dumpsys window` queries first in `AdbBackend` and `platform.rs` so bloated activity histories after long server-hopping sessions never exceed the stdout capture limit.
+  - Updated `process_list_contains()` in `src/process.rs` to ignore `Z` (zombie/defunct) and `X` (dead) processes in `ps -A`, and updated `rejoiner login status` to inspect running multi-display MuMu targets directly.
+- **Automatic MuMu VM Reopen on VM Crash / Close (`src/mumu.rs`, `src/monitor.rs`):**
+  - Fixed `ensure_instance_ready()` to detect `!current.player_started` inside the polling loop and automatically invoke `mumu-cli.exe control --vmindex <id> launch` (retrying every 30s if still stopped) whenever a MuMu VM crashes or is closed mid-session.
+  - Upgraded `MumuBackend::with_backend()` background reconnects to the full `STARTUP_TIMEOUT` (300s) with an explicit `reopening` state (`◌ REOPENING VM` in the live HUD, one-time activity log + Discord webhook alert, no false `consecutive_failures` burn during VM boot), and immediately launches Roblox as soon as the reopened VM finishes booting.
+- **Android APK:** Carries forward release-signed **`v0.6.12`** (`versionCode = 18`, non-root only).
+
 ## Hoho Rejoiner v0.1.8 / Android APK v0.6.12 — 2026-12-26
 
 - **Android APK `v0.6.12` (`versionCode = 18`) — Non-Root Only & Detection Parity:**

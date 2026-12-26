@@ -3,9 +3,9 @@
 | Mode | Runtime | Crash / Exit Recovery | Disconnect-Screen OCR | Root Needed |
 | :--- | :--- | :--- | :--- | :--- |
 | **1. Android APK (`v0.6.12`)** | Standalone Android app (`com.hohohub.rejoiner`) | Yes (event-driven wake-up) | Yes — bundled ML Kit OCR (Android 11+, optional center-crop) | No (non-root only) |
-| **2. Windows + MuMuPlayer (`v0.1.8`)** | Rust CLI host controller | Yes (per-VM ADB + auto-restart on 3 launch fails) | Yes — native Windows OCR (`Windows.Media.Ocr` + dark-modal 2× retry) + UIAutomator fallback | No |
-| **3. Android Termux — Non-Root (`v0.1.8`)** | Rust CLI + Wireless Debugging (`adb`) | Yes (ADB over localhost/Wi-Fi) | Optional — local `tesseract` (`pkg install -y tesseract`) | No |
-| **4. Android Termux — Rooted (`v0.1.8`)** | Rust CLI local backend (`su`) | Yes (`pidof`/`ps` + `am`) | Optional — local `tesseract` (`pkg install -y tesseract`) | Yes |
+| **2. Windows + MuMuPlayer (`v0.1.9`)** | Rust CLI host controller | Yes (per-VM ADB + auto-reopen on VM crash/close + auto-restart on 3 launch fails) | Yes — native Windows OCR (`Windows.Media.Ocr` + dark-modal 2× retry) + UIAutomator fallback | No |
+| **3. Android Termux — Non-Root (`v0.1.9`)** | Rust CLI + Wireless Debugging (`adb`) | Yes (ADB over localhost/Wi-Fi + OS-level backgrounded crash check) | Optional — local `tesseract` (`pkg install -y tesseract`) | No |
+| **4. Android Termux — Rooted (`v0.1.9`)** | Rust CLI local backend (`su`) | Yes (`pidof`/`ps` + `am` + OS-level backgrounded crash check) | Optional — local `tesseract` (`pkg install -y tesseract`) | Yes |
 
 macOS and desktop Linux are not supported device-controller runtimes.
 

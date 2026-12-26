@@ -213,6 +213,7 @@ enum MumuConnectionState {
     Disconnected,
     Connecting {
         restarting: bool,
+        reopening: bool,
         receiver: std::sync::mpsc::Receiver<Result<crate::adb::AdbBackend, String>>,
     },
     Connected(crate::adb::AdbBackend),
@@ -335,10 +336,12 @@ impl MumuBackend {
 
         if let MumuConnectionState::Connecting {
             restarting,
+            reopening,
             receiver,
         } = &*guard
         {
             let is_restarting = *restarting;
+            let is_reopening = *reopening;
             match receiver.try_recv() {
                 Ok(Ok(backend)) => {
                     *guard = MumuConnectionState::Connected(backend.clone());
@@ -352,6 +355,12 @@ impl MumuBackend {
                     if is_restarting {
                         bail!(
                             "MuMu VM {} is restarting in the background...",
+                            self.vm_index
+                        );
+                    }
+                    if is_reopening {
+                        bail!(
+                            "MuMu VM {} connection lost; reopening/reconnecting in the background...",
                             self.vm_index
                         );
                     }
@@ -374,6 +383,7 @@ impl MumuBackend {
             let rx = Self::spawn_connect_worker(self.vm_index, self.auto_start, timeout);
             *guard = MumuConnectionState::Connecting {
                 restarting: false,
+                reopening: false,
                 receiver: rx,
             };
             bail!(
@@ -399,20 +409,22 @@ impl MumuBackend {
 
         // Read-only probes and force-stop are safe to retry after refreshing
         // the ADB transport. In monitor mode, kick off a non-blocking reconnect
-        // so other MuMu VMs and Ctrl+C are never stalled for 45+ seconds.
+        // with the full startup deadline so a crashed or closed MuMu VM can be
+        // automatically reopened and booted without stalling other VMs or Ctrl+C.
         if self.non_blocking_connect {
             if let Ok(mut guard) = self.state.lock() {
-                let rx = Self::spawn_connect_worker(
-                    self.vm_index,
-                    self.auto_start,
-                    Duration::from_secs(45),
-                );
+                let rx =
+                    Self::spawn_connect_worker(self.vm_index, self.auto_start, STARTUP_TIMEOUT);
                 *guard = MumuConnectionState::Connecting {
                     restarting: false,
+                    reopening: true,
                     receiver: rx,
                 };
             }
-            return first.context("MuMu ADB operation failed; reconnecting in the background");
+            return first.context(format!(
+                "MuMu VM {} connection lost; reopening/reconnecting in the background...",
+                self.vm_index
+            ));
         }
 
         let reconnected = {
@@ -512,10 +524,61 @@ impl crate::device::DeviceBackend for MumuBackend {
         let rx = Self::spawn_restart_worker(self.vm_index, STARTUP_TIMEOUT);
         *guard = MumuConnectionState::Connecting {
             restarting: true,
+            reopening: false,
             receiver: rx,
         };
         Ok(true)
     }
+}
+
+#[cfg(any(windows, test))]
+const VM_LAUNCH_RETRY_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Returns true when the VM player is stopped and we should issue a MuMu
+/// `control --vmindex <id> launch` request (either the first time it is seen
+/// stopped, or again after `VM_LAUNCH_RETRY_INTERVAL` if it remained stopped).
+#[cfg(any(windows, test))]
+fn should_request_vm_launch(
+    player_started: bool,
+    last_launch_request: Option<std::time::Instant>,
+    now: std::time::Instant,
+) -> bool {
+    !player_started
+        && last_launch_request
+            .is_none_or(|last| now.saturating_duration_since(last) >= VM_LAUNCH_RETRY_INTERVAL)
+}
+
+#[cfg(windows)]
+fn request_vm_launch(vm_index: u32, deadline: std::time::Instant) -> Result<()> {
+    let remaining = remaining_timeout(deadline)?;
+    let index = vm_index.to_string();
+    let cli = find_cli()?;
+    let launch = command::run_bounded(
+        &cli.to_string_lossy(),
+        &["control", "--vmindex", &index, "launch"],
+        remaining.min(Duration::from_secs(60)),
+        16 * 1024,
+        16 * 1024,
+    )
+    .with_context(|| format!("Could not request startup for MuMu VM {vm_index}"))?;
+
+    // A timeout is ambiguous: MuMu may have accepted the request before
+    // its CLI stopped responding. Continue observing the VM instead of
+    // treating the timeout as proof that startup failed.
+    if !launch.output.success() && !launch.output.timed_out {
+        let detail = if !launch.output.stderr.trim().is_empty() {
+            launch.output.stderr.trim()
+        } else if !launch.output.stdout.trim().is_empty() {
+            launch.output.stdout.trim()
+        } else {
+            "MuMu CLI rejected the startup request"
+        };
+        if launch.stdout_truncated || launch.stderr_truncated {
+            bail!("Could not start MuMu VM {vm_index}: {detail} (CLI output was truncated)");
+        }
+        bail!("Could not start MuMu VM {vm_index}: {detail}");
+    }
+    Ok(())
 }
 
 #[cfg(windows)]
@@ -546,40 +609,15 @@ pub fn ensure_instance_ready(vm_index: u32, auto_start: bool, timeout: Duration)
         }
     };
 
+    let mut last_launch_request: Option<std::time::Instant> = None;
     if !initial.player_started {
         if !auto_start {
             bail!(
                 "MuMu VM {vm_index} is stopped and automatic start is disabled for this account."
             );
         }
-        let remaining = remaining_timeout(deadline)?;
-        let index = vm_index.to_string();
-        let cli = find_cli()?;
-        let launch = command::run_bounded(
-            &cli.to_string_lossy(),
-            &["control", "--vmindex", &index, "launch"],
-            remaining.min(Duration::from_secs(60)),
-            16 * 1024,
-            16 * 1024,
-        )
-        .with_context(|| format!("Could not request startup for MuMu VM {vm_index}"))?;
-
-        // A timeout is ambiguous: MuMu may have accepted the request before
-        // its CLI stopped responding. Continue observing the VM instead of
-        // treating the timeout as proof that startup failed.
-        if !launch.output.success() && !launch.output.timed_out {
-            let detail = if !launch.output.stderr.trim().is_empty() {
-                launch.output.stderr.trim()
-            } else if !launch.output.stdout.trim().is_empty() {
-                launch.output.stdout.trim()
-            } else {
-                "MuMu CLI rejected the startup request"
-            };
-            if launch.stdout_truncated || launch.stderr_truncated {
-                bail!("Could not start MuMu VM {vm_index}: {detail} (CLI output was truncated)");
-            }
-            bail!("Could not start MuMu VM {vm_index}: {detail}");
-        }
+        request_vm_launch(vm_index, deadline)?;
+        last_launch_request = Some(std::time::Instant::now());
     }
 
     let mut last_state = format!(
@@ -634,6 +672,25 @@ pub fn ensure_instance_ready(vm_index: u32, auto_start: bool, timeout: Duration)
             },
             current.player_state.as_deref().unwrap_or("unknown")
         );
+
+        // If the VM finished crashing/closing after our initial inventory check
+        // (or remained stopped past the retry interval), request launch now so
+        // closed/crashed VMs are always reopened automatically.
+        let now = std::time::Instant::now();
+        if !current.player_started {
+            if !auto_start {
+                bail!(
+                    "MuMu VM {vm_index} is stopped and automatic start is disabled for this account."
+                );
+            }
+            if should_request_vm_launch(current.player_started, last_launch_request, now) {
+                if let Some(ref endpoint) = current.adb_endpoint() {
+                    let _ = crate::adb::AdbBackend::disconnect(endpoint);
+                }
+                request_vm_launch(vm_index, deadline)?;
+                last_launch_request = Some(std::time::Instant::now());
+            }
+        }
 
         let last_adb_error = if current.player_started && current.android_started {
             if let Some(endpoint) = current.adb_endpoint() {
@@ -829,5 +886,26 @@ mod adb_inventory_tests {
     #[test]
     fn rejects_unknown_mumu_inventory_shapes_instead_of_guessing() {
         assert!(super::parse_instances(r#"{"message":"not an inventory"}"#).is_err());
+    }
+
+    #[test]
+    fn reopens_stopped_vm_immediately_and_retries_after_thirty_seconds() {
+        let now = std::time::Instant::now();
+        // Running VM never requests launch.
+        assert!(!super::should_request_vm_launch(true, None, now));
+        // Stopped VM (e.g. after crash/close) requests launch immediately.
+        assert!(super::should_request_vm_launch(false, None, now));
+        // Avoid spamming launch while MuMu is starting up.
+        assert!(!super::should_request_vm_launch(
+            false,
+            Some(now),
+            now + std::time::Duration::from_secs(29)
+        ));
+        // Retry if still stopped after 30s.
+        assert!(super::should_request_vm_launch(
+            false,
+            Some(now),
+            now + std::time::Duration::from_secs(30)
+        ));
     }
 }

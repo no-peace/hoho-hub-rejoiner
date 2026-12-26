@@ -559,6 +559,16 @@ fn local_foreground_package() -> Option<String> {
             }
         }
     }
+    if let Ok(window) = run_privileged(
+        "dumpsys window | grep -E 'mCurrentFocus|mFocusedApp'",
+        Duration::from_secs(5),
+    ) {
+        if window.success() && !window.stdout.trim().is_empty() {
+            if let Some(pkg) = crate::adb::parse_foreground_package(&window.stdout) {
+                return Some(pkg);
+            }
+        }
+    }
     if let Ok(window) = run_privileged("dumpsys window", Duration::from_secs(5)) {
         if window.success() {
             return crate::adb::parse_foreground_package(&window.stdout);
@@ -569,7 +579,7 @@ fn local_foreground_package() -> Option<String> {
 
 #[cfg(not(windows))]
 pub fn probe_local_login_state(package: &str) -> Result<crate::login_state::LoginState> {
-    if !valid_package(package) || !crate::ocr::is_available() {
+    if !valid_package(package) {
         return Ok(crate::login_state::LoginState::Unknown);
     }
 
@@ -588,6 +598,17 @@ pub fn probe_local_login_state(package: &str) -> Result<crate::login_state::Logi
         }
         crate::adb::parse_focused_display_id(&windows.stdout, package)
     });
+
+    if logical_display.is_none() {
+        let fg = local_foreground_package();
+        if let Some(state) = crate::adb::classify_display_presence(package, None, fg.as_deref()) {
+            return Ok(state);
+        }
+    }
+
+    if !crate::ocr::is_available() {
+        return Ok(crate::login_state::LoginState::Unknown);
+    }
 
     let physical_display = if let Some(logical) = logical_display {
         let mapped = (|| -> Option<String> {
@@ -615,10 +636,6 @@ pub fn probe_local_login_state(package: &str) -> Result<crate::login_state::Logi
         }
         mapped
     } else {
-        // Confirm Roblox is actually foreground on Display 0 before screenshotting.
-        if local_foreground_package().as_deref() != Some(package) {
-            return Ok(crate::login_state::LoginState::Unknown);
-        }
         None
     };
 

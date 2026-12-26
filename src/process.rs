@@ -27,9 +27,23 @@ pub(crate) fn process_list_contains(output: &str, package: &str) -> bool {
                 .position(|column| column.eq_ignore_ascii_case("ARGS"))
         })
         .unwrap_or_else(|| header.len().saturating_sub(1));
+    let state_column = header
+        .iter()
+        .position(|column| column.eq_ignore_ascii_case("S") || column.eq_ignore_ascii_case("STAT"));
 
     lines.any(|line| {
         let columns: Vec<&str> = line.split_whitespace().collect();
+        if let Some(state_idx) = state_column {
+            if let Some(state) = columns.get(state_idx) {
+                if state
+                    .chars()
+                    .next()
+                    .is_some_and(|ch| matches!(ch, 'Z' | 'z' | 'X' | 'x'))
+                {
+                    return false;
+                }
+            }
+        }
         columns
             .get(name_column)
             .is_some_and(|column| column.rsplit('/').next().unwrap_or(column) == package)
@@ -44,6 +58,17 @@ mod tests {
     fn matches_primary_process_in_name_column_only() {
         let output = "USER PID NAME ARGS\nu0_a60 100 com.roblox.client com.roblox.client\nu0_a60 101 com.example.other com.roblox.client\n";
         assert!(process_list_contains(output, "com.roblox.client"));
+    }
+
+    #[test]
+    fn ignores_zombie_and_dead_processes() {
+        let zombie =
+            "USER PID PPID VSZ RSS WCHAN ADDR S NAME\nu0_a60 100 1 0 0 0 0 Z com.roblox.client\n";
+        let dead = "USER PID PPID VSZ RSS WCHAN ADDR STAT NAME\nu0_a60 101 1 0 0 0 0 X com.roblox.client\n";
+        let alive = "USER PID PPID VSZ RSS WCHAN ADDR S NAME\nu0_a60 102 1 1000 500 0 0 S com.roblox.client\n";
+        assert!(!process_list_contains(zombie, "com.roblox.client"));
+        assert!(!process_list_contains(dead, "com.roblox.client"));
+        assert!(process_list_contains(alive, "com.roblox.client"));
     }
 
     #[test]
