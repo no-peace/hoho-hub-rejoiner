@@ -1,15 +1,15 @@
 # Changelog
 
-## Hoho Rejoiner v0.1.9 (CLI v0.1.9 + Android APK v0.6.12) — 2026-12-26
+## Hoho Rejoiner v0.1.9 (CLI v0.1.9 + Android APK v0.6.12) - 2026-12-26
 
-### Rust CLI (`v0.1.9` — Windows x64 + Android/Termux)
+### Rust CLI (`v0.1.9` - Windows x64 + Android/Termux)
 
 - **OS-Level Zombie / Backgrounded Crash Detection (Zero OCR Hardcoding):**
   - Added explicit `LoginState::Backgrounded` (`"Not in foreground (crashed or backgrounded)"`) in `src/login_state.rs` and wired its status/warning output into `rejoiner login status` (`src/commands.rs`).
-  - Added `AdbBackend::find_active_display()` and `classify_display_presence()` (`src/adb.rs`, shared with rooted local mode in `src/platform.rs`) so `login_state()` verifies Android `ActivityManager` / `WindowManager` foreground presence **before** running OCR — catching crashes (such as native crashes after repeated server-hopping on MuMu) that destroy the Roblox Activity/Window while leaving a cached or zombie background PID alive.
+  - Added `AdbBackend::find_active_display()` and `classify_display_presence()` (`src/adb.rs`, shared with rooted local mode in `src/platform.rs`) so `login_state()` verifies Android `ActivityManager` / `WindowManager` foreground presence **before** running OCR - catching crashes (such as native crashes after repeated server-hopping on MuMu) that destroy the Roblox Activity/Window while leaving a cached or zombie background PID alive.
   - Runs the lightweight OS-level display check on every session probe interval **even when OCR is disabled** (`ocr_engine = "off"`), while keeping `experience = "not checked"` on normal `Unknown` states when OCR is off.
   - **Fail-closed false-positive guards:** Returns `LoginState::Unknown` (never triggering a relaunch) when `dumpsys` is unreadable/empty or when a transient Android system UI is in the foreground (`com.android.settings`, `com.android.settings.*` including MuMu Android 15's `com.android.settings.root`, permission controllers, package installers, `com.android.systemui`, or `com.hohohub.rejoiner`).
-  - **Monitor recovery & safety limits (`src/monitor.rs`):** Added `backgrounded_checks` tracking with a `20s` startup grace window (`BACKGROUNDED_STARTUP_GRACE`) and `2`-scan confirmation (`required.max(2)`). Once confirmed, performs a clean `am force-stop` (killing the stale/zombie PID) followed by a fresh package-scoped launch, emits an activity log entry + Discord webhook alert (`"Roblox background crash — restarted"`), stays bounded by the rolling `>5` recoveries in 15 minutes cap, never resets `consecutive_failures` while `Backgrounded`, and resets `backgrounded_checks` across kick recovery, VM transitions/restarts, and device errors.
+  - **Monitor recovery & safety limits (`src/monitor.rs`):** Added `backgrounded_checks` tracking with a `20s` startup grace window (`BACKGROUNDED_STARTUP_GRACE`) and `2`-scan confirmation (`required.max(2)`). Once confirmed, performs a clean `am force-stop` (killing the stale/zombie PID) followed by a fresh package-scoped launch, emits an activity log entry + Discord webhook alert (`"Roblox background crash - restarted"`), stays bounded by the rolling `>5` recoveries in 15 minutes cap, never resets `consecutive_failures` while `Backgrounded`, and resets `backgrounded_checks` across kick recovery, VM transitions/restarts, and device errors.
   - **Long-session `dumpsys` truncation protection (`src/adb.rs`, `src/platform.rs`):** Updated `foreground_package()`, `find_active_display()`, and `local_foreground_package()` to run `grep`-filtered `dumpsys activity activities` and `dumpsys window` queries first (falling back to unfiltered `dumpsys` only if needed), preventing bloated activity stacks after heavy server-hopping from exceeding stdout capture caps.
   - **Zombie / dead process filtering (`src/process.rs`):** Updated `process_list_contains()` to inspect `ps -A`'s `S` / `STAT` column when present and ignore `Z` (zombie/defunct) and `X` (dead) processes.
   - **Multi-display `rejoiner login status` fix (`src/commands.rs`):** Removed the redundant foreground pre-skip so `rejoiner login status` accurately reports `Backgrounded` on crashes and still inspects Roblox on secondary MuMu Android 15 displays when another tab (such as Settings) is focused.
@@ -17,30 +17,30 @@
 - **Automatic MuMu VM Reopen on VM Crash / Close (`src/mumu.rs`, `src/monitor.rs`):**
   - Fixed a mid-shutdown race in `ensure_instance_ready()` where a VM that finished closing after the initial `mumu-cli info` check was never relaunched: the polling loop now checks `!current.player_started` on every iteration, disconnects any stale ADB endpoint, and invokes `mumu-cli.exe control --vmindex <id> launch` immediately (retrying every `30s` via `should_request_vm_launch()` if the VM stays stopped, while respecting `mumu_auto_start = false`).
   - Upgraded `MumuBackend::with_backend()` background reconnect workers from `45s` to the full `STARTUP_TIMEOUT` (`300s`) and added an explicit `reopening: bool` state in `MumuConnectionState::Connecting` (`"MuMu VM <id> connection lost; reopening/reconnecting in the background..."`).
-  - Added the `"reopening VM"` (`◌ REOPENING VM`) HUD badge, one-time activity log + `rejoiner.log` entry, and Discord webhook alert (`"MuMu VM closed/crashed — reopening"`) without burning `consecutive_failures` during VM boot.
-  - Once a reopened or restarted MuMu VM comes back online (`is_process_running` succeeds with `alive == false`), the monitor logs `"MuMu VM is back online — resuming monitoring"`, clears stale loading/recovery timers, and sets `launch_on_start = true` so Roblox launches **immediately** on the first tick with zero absence hysteresis delay.
+  - Added the `"reopening VM"` (`◌ REOPENING VM`) HUD badge, one-time activity log + `rejoiner.log` entry, and Discord webhook alert (`"MuMu VM closed/crashed - reopening"`) without burning `consecutive_failures` during VM boot.
+  - Once a reopened or restarted MuMu VM comes back online (`is_process_running` succeeds with `alive == false`), the monitor logs `"MuMu VM is back online - resuming monitoring"`, clears stale loading/recovery timers, and sets `launch_on_start = true` so Roblox launches **immediately** on the first tick with zero absence hysteresis delay.
 
 - **Verification & Live Testing:**
   - Passed `cargo fmt --check`, Windows & WSL `aarch64-linux-android` `cargo clippy --locked --all-targets -- -D warnings`, and `cargo test --locked` (**181 passed, 0 failed**, including unit tests for `classify_display_presence`, `com.android.settings.root`, `ignores_zombie_and_dead_processes`, `backgrounded_auto_rejoin_requires_two_scans_past_startup_grace`, `should_request_vm_launch`, and `reopening VM` transitions).
   - Live-verified end-to-end on MuMu Android 15 (VM 0): cached/zombie Roblox PID detection (`Backgrounded` on launcher vs. fail-closed `Unknown` on `com.android.settings.root`), live zombie auto-recovery (`force_stop` + fresh PID), live hard-crash recovery (`am force-stop`), and live mid-session VM close (`mumu-cli shutdown`) → automatic VM reopen → immediate Roblox relaunch in 18 seconds.
 
-### Android APK (`v0.6.12`, `versionCode = 18`) — Carried Forward
+### Android APK (`v0.6.12`, `versionCode = 18`) - Carried Forward
 - Non-root only release-signed APK (persistent cert `9c7e6079...`), carrying forward `v0.6.12` with `REQUEST_INSTALL_PACKAGES` SHA-256 verified in-app updates, draggable Floating Status HUD, R8 shrinking + `-dontobfuscate`, and `updates/rules.json` (`rules_version: 6`).
 
-## Hoho Rejoiner v0.1.8 / Android APK v0.6.12 — 2026-12-26
+## Hoho Rejoiner v0.1.8 / Android APK v0.6.12 - 2026-12-26
 
-- **Android APK `v0.6.12` (`versionCode = 18`) — Non-Root Only & Detection Parity:**
+- **Android APK `v0.6.12` (`versionCode = 18`) - Non-Root Only & Detection Parity:**
   - **Removed all root support:** Deleted `RootHelper.kt` and stripped `libsu`, `jitpack.io`, root UI controls/checkboxes, root force-stop, root screencap fallback, silent root installs, and legacy root references across `android/` (`ConfigStore.kt` automatically removes any legacy `use_root` preference). Kept `REQUEST_INSTALL_PACKAGES` SHA-256 verified in-app updates, the draggable Floating Status HUD, and Hoho Hub branding/logo intact.
   - **R8 & Play Protect transparency:** Updated `android/app/proguard-rules.pro` with `-dontobfuscate` while keeping R8 code and resource shrinking active.
   - **Expanded disconnect rules (`updates/rules.json`, `rules_version: 6`):** Added Error Code `256` and expanded disconnect codes (`257`, `260–262`, `269`, `271`, `274`, `276`, `291`, `292`, `769`, `772`), `"lost connection due to"`, short-modal `"disconnected"` + `"leave"` / `"unknown error"` matching, and corresponding `EventLogStore` OCR-unsafe token guards.
   - **Home-screen & Roblox-VNG auto-rejoin:** Added 2-scan confirmation (`required.max(2)`) recovery when Roblox drops back to the Home/Charts screen or displays Roblox-VNG migration prompts past cold-launch grace (bounded by the rolling `>5` recoveries in 15 minutes cap).
-- **Rust CLI `v0.1.8` — Tester Feedback Fixes:**
+- **Rust CLI `v0.1.8` - Tester Feedback Fixes:**
   - **Disconnect detection & Windows dark-modal OCR (`src/login_state.rs`, `src/ocr.rs`):** Expanded `DISCONNECT_CODES` (`256`, `257`, `260–262`, `269`, `271`, `274`, `276`, `291`, `292`, `769`, `772`), added `"lost connection due to"` and word-bounded short-modal `"disconnected"` + `"leave"` / `"unknown error"` matching, and added a center-cropped 2× upscaled contrast-inverted retry pass (`prepare_dark_modal_bgra` + `recognize_dark_modal_retry`) whenever raw WinRT OCR classifies as `Unknown`.
   - **Home-screen auto-rejoin (`src/login_state.rs`, `src/commands.rs`, `src/monitor.rs`):** Added `LoginState::HomeScreen` with word-bounded `"charts"` and Roblox-VNG popup guards, plus 2-scan auto-rejoin past the 20s startup grace window (never resetting `consecutive_failures` while on Home).
   - **Launch reliability & non-blocking MuMu VM auto-restart (`src/adb.rs`, `src/mumu.rs`, `src/device.rs`, `src/monitor.rs`):** Raised ADB launch timeout to `20s`, added explicit `ActivityProtocolLaunch` fallback for cloned packages on `unable to resolve intent`, surfaced safe sanitized failure reasons without leaking private links, cleared cached ADB transports only on actual transport/timeout errors, and added non-blocking background MuMu VM auto-restart (`mumu-cli.exe control --vmindex <id> restart`, with `stop_quiet` + `ensure_instance_ready` fallback) after 3 consecutive launch failures (max 1 auto-restart per 30 minutes per VM).
   - **Windows binary metadata:** Updated `Cargo.toml`, `Cargo.lock`, and `assets/windows/hoho_rejoiner.rc` to `0.1.8`.
 
-## Android APK v0.6.11 — 2026-12-26
+## Android APK v0.6.11 - 2026-12-26
 
 - **Removed Floating-Window Roblox / Freeform Launch Mode (`versionCode = 17`):**
   - Removed the `Prefer launching Roblox in a floating window (Freeform devices)` checkbox, `ActivityOptions.setLaunchBounds()` / `defaultFloatingBounds()` launch logic, `isWindowFloating()` tracking, `State.FLOATING`, and floating-window-specific `takeScreenshotOfWindow` / window-bounds OCR cropping (`activity_main.xml`, `ConfigStore.kt`, `MainActivity.kt`, `RejoinEngine.kt`, `RejoinAccessibilityService.kt`, `ScreenOcrHelper.kt`, `StatusOverlayManager.kt`).
@@ -52,7 +52,7 @@
   - Added volatile in-memory caching in `ConfigStore`, single-pass error-code extraction, shared `StringBuilder` tree collection, and state-change-gated display IPC in `RejoinAccessibilityService.kt`, deduplicated `AppResetHelper.collectSettingsRoots()` by window ID, reused `SimpleDateFormat` in `EventLogStore.kt`, and precompiled hot-path regexes.
   - Added `[profile.release]` (`lto = "thin"`, `codegen-units = 1`, `strip = "symbols"`) to `Cargo.toml` for leaner future CLI release binaries.
 
-## Hoho Rejoiner v0.1.7 / Android APK v0.6.10 — 2026-12-26
+## Hoho Rejoiner v0.1.7 / Android APK v0.6.10 - 2026-12-26
 
 - **License (`MITNC-1.0`):**
   - Updated `LICENSE` (and `README.md`) to the **MIT + NO CLAUDE License (`MITNC-1.0` / `LicenseRef-MITNC-1.0`)**.
@@ -61,7 +61,7 @@
   - **Windows CLI (`rejoiner.exe`):** Added `build.rs` + `assets/windows/hoho-hub-rejoiner.rc` (supporting both MinGW `windres` and MSVC `rc.exe`) to embed the Hoho Hub application icon and Windows `VERSIONINFO` metadata directly into `rejoiner.exe`.
   - **Android APK (`v0.6.10`, `versionCode = 16`):** Replaced launcher icons across all 5 densities (`mdpi`–`xxxhdpi`) with Hoho Hub adaptive (`ic_launcher_foreground.png` + `#1B1926` background), legacy rounded-square (`ic_launcher.png`), and round (`ic_launcher_round.png`) icons; added the Hoho Hub logo to the `MainActivity` header, the Floating Status HUD header & minimized draggable pill, and active/update notifications (`ic_stat_hoho.xml` small status-bar icon + full-color `hoho_logo` large icon).
 
-## Hoho Rejoiner v0.1.6 / Android APK v0.6.9 — 2026-12-25
+## Hoho Rejoiner v0.1.6 / Android APK v0.6.9 - 2026-12-25
 
 - **Language-Agnostic, Error-Code-First OCR (`src/login_state.rs`, `src/ocr.rs`, `RejoinAccessibilityService.kt`):**
   - Recognizes official Roblox error codes across locales (`267`/`600` → Ban, `268` → Kick, `264`/`266`/`270`/`272`/`273`/`275`/`277`/`278`/`279`/`517`/`529`/`1026` → Disconnect, `610` → Network Error) with localized label prefixes, universal `: <code>)` modal-footer matching, and a sparse non-Latin `<code>)` fallback (`< 3` ASCII words) for CJK/Thai/Arabic modals even with English-only OCR.
@@ -79,7 +79,7 @@
 - **CLI 0.1.5:** recovery-limit terminal stop, Windows control.json PID liveness, Zeroizing tokens, OnceLock root shell, multi-display and RGBA screencap OCR, HTTPS-only updater, Place ID validation, and installer script hardening.
 - **Android APK 0.6.8 (versionCode 14):** minify and resource shrink on, package-scoped launches, HUD clamp, cancellation-safe updater, live rule sync, and signing-verified release APK.
 
-## Hoho Rejoiner v0.1.4 / Android APK v0.6.7 — 2026-12-23
+## Hoho Rejoiner v0.1.4 / Android APK v0.6.7 - 2026-12-23
 
 - **Rust CLI Audit Hardening & Bug Fixes:**
   - `monitor.rs`: Set `terminal_stopped = true` and included `"stopped (recovery limit)"` in `needs_attention()` and `process_alive_state()` so rolling 15-minute recovery stops stay stopped; prevented `session_recovery_until` from overwriting failed-recovery `"cooldown"` with `"rejoining"`; added `backend.force_stop()` fallback for Windows non-MuMu ADB terminal stops; cleared non-terminal `"paused"` after 25s healthy stability when OCR is disabled.
@@ -93,7 +93,7 @@
 - **Installers, Build Scripts & Docs:**
   - Fixed literal `` `n `` syntax error in `install-windows.ps1`, hardened `install.sh` / `uninstall.sh` / `scripts/build-*-wsl.sh` / `scripts/build-release.ps1`, removed stale `VERSION` and `docs/ROADMAP.md`, and synced all documentation.
 
-## Android APK v0.6.6 + CLI recovery parity — 2026-12-22
+## Android APK v0.6.6 + CLI recovery parity - 2026-12-22
 
 - **CLI-Aligned Safety Limits & Auto-Stop (`RejoinAccessibilityService.kt`):**
   - Stops monitoring automatically, logs to `EventLogStore`, and sends a Discord webhook alert if Roblox relaunches **more than 5 times within 15 minutes** (across disconnects, kicks, loading stalls, and crashes) or is **kicked 3 times within 10 minutes** (`Error Code 268` / explicit kick text), in addition to immediate stop on explicit bans (`267` / `600`).
@@ -103,7 +103,7 @@
 - **Automatic Post-Update APK Cache Cleanup (`GitHubUpdater.kt`, `RootHelper.kt`, `UpdateInstallReceiver.kt`, `MainActivity.kt`):**
   - Ensures downloaded update APKs in `cacheDir/updates/` are always deleted immediately after install (including inside the root `pm install -r -S` shell command before process restart, in `try/finally` around `PackageInstaller.Session`, on `UpdateInstallReceiver` completion, and on app startup for any already-installed or stale APKs) so updates never waste device storage.
 
-## Hoho Rejoiner v0.1.3 / Android APK v0.6.5 — 2026-12-22
+## Hoho Rejoiner v0.1.3 / Android APK v0.6.5 - 2026-12-22
 
 - **Roblox Public API Game Search & Place ID Verification (`src/roblox_api.rs`, `RobloxApi.kt`, `src/config/wizard.rs`, `src/cli.rs`, `MainActivity.kt`):**
   - Search Roblox experiences by name without cookies or authentication (backed by Roblox's public Omni-Search API with a built-in offline popular-games fallback catalog).
@@ -116,7 +116,7 @@
   - **Android APK:** Android 11+ cloned Roblox package visibility via `roblox://` intent fallback, persisted pending updates across process restarts, Error Code `278` rule (`rules_version: 4`), automatic monitoring stop on explicit experience bans (`267`/`600`), `WindowManager.currentWindowMetrics` floating detection, streamed root APK upgrades (`pm install -r -S`), notification fallback when BAL blocks install confirmation, and HUD rotation re-clamping.
   - **Installers & Docs:** Fixed duplicate asset validation in `install-windows.ps1`, added `*filename` checksum compatibility in `install.sh` and `install-windows.ps1`, respected `$XDG_*` in `uninstall.sh`, and cleaned UTF-8 BOM/mojibake encoding across documentation.
 
-## Hoho Rejoiner v0.1.2 / Android APK v0.6.4 — 2026-12-22
+## Hoho Rejoiner v0.1.2 / Android APK v0.6.4 - 2026-12-22
 - Docs: Clarify MuMu Root ≠ Termux/Magisk su; Windows recovery uses ADB `am force-stop` only (verified on MuMu Android 15).
 
 - Login-state classification: Share one `DISCONNECT_MARKERS` list between Windows UI hierarchy and OCR paths (adds missing codes 266/272/278/279/529/1026 on UI dumps).
@@ -126,7 +126,7 @@
 - Docs: Sync ARCHITECTURE versions; clarify `HOHO_MUMU_CLI` points at `mumu-cli.exe` only.
 - Version file: Keep `VERSION` aligned with Cargo.toml (`0.1.2`).
 
-## Hoho Rejoiner v0.1.1 / Android APK v0.6.4 — 2026-12-22
+## Hoho Rejoiner v0.1.1 / Android APK v0.6.4 - 2026-12-22
 
 - Windows installer hardening: Validate required GitHub release assets before reading their download URLs.
 - Windows self-updater lifecycle: Keep staged update files available until the detached replacement helper completes; the helper owns cleanup.
@@ -136,26 +136,26 @@
 
 All notable changes to Hoho Rejoiner are documented here.
 
-## Android APK [0.6.3] — 2026-12-22
+## Android APK [0.6.3] - 2026-12-22
 
 - **Full Force-Stop + Fresh Relaunch on Disconnect (`AppResetHelper.kt`, `RejoinAccessibilityService.kt`, `RejoinEngine.kt`):** Completely removed flaky in-game **Reconnect** button tapping. On confirmed disconnect (via OCR or native dialog), Hoho Rejoiner now force-stops Roblox cleanly (via root `am force-stop` when root mode is enabled, or automated Android **App Info → Force stop → OK** on non-root devices, never opening Storage or touching app data/login), exits Settings, and launches your saved experience fresh with `FLAG_ACTIVITY_NEW_TASK | FLAG_ACTIVITY_CLEAR_TASK`. Includes a fast Home + fresh-task fallback if an OEM Settings screen differs and aborts immediately if monitoring is stopped.
 - **Accurate, Shared Activity Logging (`EventLogStore.kt`, `StatusOverlayManager.kt`, `MainActivity.kt`):** Replaced the separate HUD and `MainActivity` logs with a single thread-safe `EventLogStore` ring buffer (last 60 timestamped events) subscribed to by both the Floating Status HUD (latest 4 events, OCR-safe wording) and `MainActivity` (live scrollable log). Routine loop heartbeats now update only the HUD's top status badge/dot so real disconnect, force-stop, and relaunch entries are never overwritten.
 - **Cold-Start Double-Launch Protection (`RejoinAccessibilityService.kt`, `RejoinEngine.kt`):** Added a 15-second cold-launch grace window before declaring an unappeared Roblox window "closed," preventing **Fast** mode from firing a duplicate launch while Roblox is still opening while keeping real crash relaunches instant.
 
-## Android APK [0.6.2] — 2026-12-22
+## Android APK [0.6.2] - 2026-12-22
 
 - **In-app update progress bar & live download readout (`activity_main.xml`, `GitHubUpdater.kt`, `MainActivity.kt`):** Shows an indeterminate horizontal progress bar while checking GitHub release metadata, verifying SHA-256, and preparing installation; switches to a determinate percentage bar with live MB progress (e.g., `Downloading v0.6.2… 18.4 / 43.4 MB (42%)`) during APK downloads; hides automatically when idle.
 - **Instant cache-free update checks (`GitHubUpdater.kt`):** Disables Android HTTP caching (`useCaches = false`, `Cache-Control: no-cache, no-store, max-age=0`) and appends a cache-busting query parameter on manual **Check & install update now** taps so newly published releases are detected immediately instead of waiting on `raw.githubusercontent.com`'s 5-minute CDN cache.
 
-## Android APK [0.6.1] — 2026-12-21
+## Android APK [0.6.1] - 2026-12-21
 
-- **Draggable, minimizable Floating Status HUD (`StatusOverlayManager.kt`):** Lightweight native-View overlay (`TYPE_APPLICATION_OVERLAY` with `TYPE_ACCESSIBILITY_OVERLAY` fallback, ~1–2 MB RAM) displaying live status (`Running`, `Floating`, `Working`, `Waiting`), the last 4 timestamped events, a **Minimize (`—`)** pill toggle, and a one-tap **Stop (`■`)** button.
+- **Draggable, minimizable Floating Status HUD (`StatusOverlayManager.kt`):** Lightweight native-View overlay (`TYPE_APPLICATION_OVERLAY` with `TYPE_ACCESSIBILITY_OVERLAY` fallback, ~1–2 MB RAM) displaying live status (`Running`, `Floating`, `Working`, `Waiting`), the last 4 timestamped events, a **Minimize (`-`)** pill toggle, and a one-tap **Stop (`■`)** button.
 - **Clean notification lifecycle (`RejoinAccessibilityService.kt`, `MonitorActionReceiver.kt`):** Starts the foreground notification (with a built-in **Stop monitoring** action) **only** while monitoring is enabled and removes both the notification and HUD immediately on Stop (`stopForeground(STOP_FOREGROUND_REMOVE)`).
 - **Fast crash relaunch & Android 10–15 BAL reliability:** Declared `SYSTEM_ALERT_WINDOW` with a new **Step 3 · Allow Display Over Other Apps** button in `MainActivity`, added event-driven wake-up when Roblox leaves the screen (2–5s Fast crash relaunch vs. ~50–60s in `v0.6.0`), and prevented back-stack reveal of `MainActivity` from pausing automatic crash recovery unless the user actively interacted with the app.
 - **Floating-window Roblox support:** Detects floating/pop-up Roblox windows while the user continues using other apps, switches OCR to **window-scoped capture** (`AccessibilityService.takeScreenshotOfWindow` on Android 14+, bounds-cropped capture on Android 11–13) with screen-coordinate offset mapping for **Reconnect** taps, and preserves floating bounds via `ActivityOptions.setLaunchBounds()` on crash relaunches.
 - **Build hygiene:** Trimmed trailing `\r` in `scripts/build-apk-wsl.sh` output arguments and auto-detected local `.hoho-rejoiner-signing/signing.env`.
 
-## [0.1.0] — 2026-12-21
+## [0.1.0] - 2026-12-21
 
 Initial public release: **Rust CLI `v0.1.0`** (Windows x64 + Android/Termux ARM64, ARMv7, x86, x86_64) and **Android APK `v0.6.0`**.
 
