@@ -1,9 +1,21 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.HohoRejoiner" parent="Theme.MaterialComponents.DayNight.DarkActionBar">
-        <item name="colorPrimary">#5865F2</item>
-        <item name="colorPrimaryVariant">#4752C4</item>
-        <item name="colorOnPrimary">#FFFFFF</item>
-        <item name="colorSecondary">#57F287</item>
+    <style name="Theme.HohoRejoiner" parent="Theme.MaterialComponents.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/hoho_accent</item>
+        <item name="colorPrimaryVariant">@color/hoho_accent_dark</item>
+        <item name="colorOnPrimary">@color/hoho_text_on_accent</item>
+        <item name="colorSecondary">@color/hoho_accent_bright</item>
+        <item name="colorOnSecondary">@color/hoho_text_on_accent</item>
+        <item name="android:colorBackground">@color/hoho_canvas</item>
+        <item name="colorSurface">@color/hoho_surface</item>
+        <item name="colorOnSurface">@color/hoho_text_primary</item>
+        <item name="android:windowBackground">@color/hoho_canvas</item>
+        <item name="android:statusBarColor">@color/hoho_canvas</item>
+        <item name="android:navigationBarColor">@color/hoho_canvas</item>
+        <item name="android:textColorPrimary">@color/hoho_text_primary</item>
+        <item name="android:textColorSecondary">@color/hoho_text_secondary</item>
+        <item name="android:textColorHint">@color/hoho_text_muted</item>
+        <item name="colorControlActivated">@color/hoho_accent_bright</item>
+        <item name="colorControlHighlight">@color/hoho_accent_tint</item>
     </style>
 </resources>

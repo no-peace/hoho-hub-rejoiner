@@ -1,6 +1,6 @@
 # Changelog
 
-## Hoho Rejoiner v0.1.9 (CLI v0.1.9 + Android APK v0.6.12) - 2026-12-26
+## Hoho Rejoiner v0.1.9 (CLI v0.1.9 + Android APK v0.6.13) - 2026-12-26
 
 ### Rust CLI (`v0.1.9` - Windows x64 + Android/Termux)
 
@@ -24,8 +24,19 @@
   - Passed `cargo fmt --check`, Windows & WSL `aarch64-linux-android` `cargo clippy --locked --all-targets -- -D warnings`, and `cargo test --locked` (**181 passed, 0 failed**, including unit tests for `classify_display_presence`, `com.android.settings.root`, `ignores_zombie_and_dead_processes`, `backgrounded_auto_rejoin_requires_two_scans_past_startup_grace`, `should_request_vm_launch`, and `reopening VM` transitions).
   - Live-verified end-to-end on MuMu Android 15 (VM 0): cached/zombie Roblox PID detection (`Backgrounded` on launcher vs. fail-closed `Unknown` on `com.android.settings.root`), live zombie auto-recovery (`force_stop` + fresh PID), live hard-crash recovery (`am force-stop`), and live mid-session VM close (`mumu-cli shutdown`) → automatic VM reopen → immediate Roblox relaunch in 18 seconds.
 
-### Android APK (`v0.6.12`, `versionCode = 18`) - Carried Forward
-- Non-root only release-signed APK (persistent cert `9c7e6079...`), carrying forward `v0.6.12` with `REQUEST_INSTALL_PACKAGES` SHA-256 verified in-app updates, draggable Floating Status HUD, R8 shrinking + `-dontobfuscate`, and `updates/rules.json` (`rules_version: 6`).
+### Android APK (`v0.6.13`, `versionCode = 19`) - Full Obsidian UI Redesign
+- **Obsidian Instrument Panel UI (`colors.xml`, `themes.xml`, `activity_main.xml`, `MainActivity.kt`, 12 custom drawables):**
+  - Replaced stock `DarkActionBar` + purple styling with a `NoActionBar` Obsidian dark theme (`#0A0D14` canvas, `#111622` cards, `#171E2E` inputs, `#080B10` recessed console wells, single `#0EA5E9` / `#38BDF8` Hoho Cyan accent, matched dark status and navigation bars) with zero new dependencies.
+  - Added a top Hero Control Card featuring the Hoho logo squircle badge, live status pill (`● ACTIVE` / `◌ WAITING` / `○ PAUSED`), compact monospace target/speed summary, and a full-width primary **Start / Stop monitoring** button (cyan ↔ crimson).
+  - Upgraded System Readiness with a status badge (`ALL READY` / `READY` / `SETUP NEEDED`), clean monospace status panel, color-tinted next-step callout, dynamic `✓` permission buttons, and auto-hiding Android 13–15 restricted-setting hint once Accessibility is enabled.
+  - Replaced plain preset buttons with a segmented **Fast / Balanced / Low RAM** selector + compact **2×2 monospace metric grid**, replaced raw checkboxes with `SwitchMaterial` toggles, paired **Save settings** and **Test rejoin now** side-by-side, and moved logs into a recessed dark Activity Console.
+- **In-App Hoho-Branded Toast Banner (Zero System Android-Icon Toasts):**
+  - Replaced all 17 system `Toast.makeText(...)` calls in `MainActivity.kt` (such as `"Loaded Fast preset - tap Save settings to apply."`) with an animated in-app floating banner (`inAppToastCard`) showing `@drawable/hoho_logo`, semantic border/surface tinting (`INFO`, `SUCCESS`, `WARN`, `ERROR`), slide/fade animation, and tap-to-dismiss.
+- **Redesigned Floating Status HUD (`StatusOverlayManager.kt`):**
+  - Upgraded the expanded HUD card (`248dp`) to an Obsidian translucent glass panel (`#EB0E1420`) with a live state-tinted border, Hoho logo badge, colored uppercase state pill (`LIVE` / `FIX` / `BOOT` / `WAIT` / `ALERT`), crisp Minimize/Stop buttons, and a recessed dark monospace log well; upgraded the minimized pill to a sleek Obsidian capsule with state-colored glow and uppercase tag.
+- **Branded System Notifications (`RejoinAccessibilityService.kt`, `UpdateInstallReceiver.kt`, `ic_stop_square.xml`):**
+  - Added Hoho Cyan accenting (`#0EA5E9`), `Hoho Hub` subtext, `ic_stat_hoho` small icon, `hoho_logo` large icon, and a custom vector square stop icon (`ic_stop_square.xml`).
+- **Release-Signed & Verified Live:** Built with persistent release keystore (`9c7e6079...`), non-root only, `-dontobfuscate`, `updates/rules.json` (`rules_version: 6`), and live-verified on MuMu Android 15 (`versionCode=19`, 25.4 MB Total PSS, zero `AndroidRuntime` errors).
 
 ## Hoho Rejoiner v0.1.8 / Android APK v0.6.12 - 2026-12-26
 

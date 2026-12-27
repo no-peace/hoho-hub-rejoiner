@@ -7,7 +7,7 @@
 The Android APK provides graphical setup, an on-screen floating status HUD, and automatic recovery based on Android Accessibility + on-device OCR. It supports any Roblox experience through a configurable Place ID or Roblox game / share / private-server link.
 
 **Platform:** Android 7.0+ (API 24; Android 11+ for screen OCR)
-**APK version:** `0.6.12`
+**APK version:** `0.6.13`
 **Package:** `com.hohohub.rejoiner`
 
 ## What is required
@@ -36,9 +36,9 @@ You do not need Termux, a terminal emulator, Android Studio, or root access to u
 9. Tap **Step 3 · Allow Display Over Other Apps** so the floating HUD and Android 10–15 background relaunches work reliably.
 10. Tap **Start monitoring** — the app saves your settings, attaches the floating status HUD and active notification, and immediately opens Roblox into your target experience.
 
-## Key Features (`v0.6.12`)
+## Key Features (`v0.6.13`)
 
-- **Hoho Hub Branding & Icons:** Adaptive and legacy launcher icons (rounded-square and round across `mdpi`–`xxxhdpi`), monochrome status-bar notification icon, in-app header logo, and branded Floating Status HUD + minimized pill.
+- **Obsidian Instrument Panel UI & In-App Hoho Toasts:** Custom dark `NoActionBar` interface (`#0A0D14` canvas, Hoho Cyan `#0EA5E9` accents, Hero control card with live status pill, segmented **Fast / Balanced / Low RAM** preset track + 2×2 timing grid, `SwitchMaterial` toggles, recessed monospace Activity Console) and animated in-app Hoho-branded feedback banners (replacing system Android-icon Toasts), plus Hoho-branded notifications and adaptive/legacy launcher icons.
 - **Language-Agnostic OCR & Modal Center-Crop:** Recognizes Roblox error codes across locales (including Error Code 256, expanded 2xx/7xx disconnect codes, `"lost connection due to"`, and sparse non-Latin `277)` footers) with word-boundary and timestamp guards, an **Enable disconnect-screen OCR** toggle (turn off for crash-only mode), and a **Scan center modal area only** option (enabled by default, cropping to the middle 70% × 60% to ignore corner chat and side HUDs).
 - **Home-Screen Auto-Rejoin:** Detects when Roblox drops back to the Home/Charts screen (including Roblox-VNG prompts) across consecutive OCR scans and automatically relaunches your saved experience within the rolling recovery limit.
 - **Rolling Safety Limits:** Automatically stops monitoring and alerts via Discord webhook + activity log on an explicit experience ban (Error 267/600), 3 kicks within 10 minutes, or more than 5 automatic recoveries within 15 minutes.

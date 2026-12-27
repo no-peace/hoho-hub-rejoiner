@@ -3,7 +3,7 @@
 Hoho Rejoiner uses Semantic Versioning (`MAJOR.MINOR.PATCH`).
 
 - **Rust CLI (`rejoiner`):** Currently `0.1.9`. The compile-time source of truth is `Cargo.toml` (`[package].version`).
-- **Android APK (`com.hohohub.rejoiner`):** Independently versioned in `android/app/build.gradle.kts` (`versionCode` / `versionName`, currently `18` / `0.6.12`).
+- **Android APK (`com.hohohub.rejoiner`):** Independently versioned in `android/app/build.gradle.kts` (`versionCode` / `versionName`, currently `19` / `0.6.13`).
 - **Live APK rules (`updates/rules.json`):** Independently versioned integer `rules_version` (currently `6`). Incrementing `rules_version` delivers updated disconnect, kick, ban, and loading detection rules to existing APKs without a new release.
 
 ## Files to Update for a Release

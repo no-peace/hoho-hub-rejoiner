@@ -7,6 +7,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
+import android.graphics.BitmapFactory
 import android.os.Build
 import android.util.Log
 import android.widget.Toast
@@ -107,8 +108,16 @@ class UpdateInstallReceiver : BroadcastReceiver() {
                 confirmIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
+            val largeIcon = try {
+                BitmapFactory.decodeResource(context.resources, R.drawable.hoho_logo)
+            } catch (_: Exception) {
+                null
+            }
             val notif = NotificationCompat.Builder(context, UPDATE_CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_stat_hoho)
+                .setLargeIcon(largeIcon)
+                .setColor(0xFF0EA5E9.toInt())
+                .setSubText("Hoho Hub")
                 .setContentTitle("Hoho Rejoiner update ready")
                 .setContentText("Tap to confirm installing the verified update.")
                 .setContentIntent(pi)

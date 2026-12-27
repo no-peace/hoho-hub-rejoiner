@@ -36,12 +36,42 @@ class StatusOverlayManager(
     private val service: AccessibilityService,
     private val onStopRequested: () -> Unit,
 ) {
-    enum class State(val label: String, val dotColor: Int) {
-        STARTING("Starting", Color.parseColor("#F59E0B")),
-        RUNNING("Running", Color.parseColor("#22C55E")),
-        RECOVERING("Working", Color.parseColor("#F59E0B")),
-        WAITING("Waiting", Color.parseColor("#94A3B8")),
-        ISSUE("Check app", Color.parseColor("#EF4444")),
+    enum class State(val label: String, val shortLabel: String, val dotColor: Int, val borderColor: Int, val pillBgColor: Int) {
+        STARTING(
+            "Starting",
+            "BOOT",
+            Color.parseColor("#F59E0B"),
+            Color.parseColor("#66F59E0B"),
+            Color.parseColor("#29F59E0B"),
+        ),
+        RUNNING(
+            "Running",
+            "LIVE",
+            Color.parseColor("#22C55E"),
+            Color.parseColor("#6622C55E"),
+            Color.parseColor("#2922C55E"),
+        ),
+        RECOVERING(
+            "Working",
+            "FIX",
+            Color.parseColor("#38BDF8"),
+            Color.parseColor("#7738BDF8"),
+            Color.parseColor("#290EA5E9"),
+        ),
+        WAITING(
+            "Waiting",
+            "WAIT",
+            Color.parseColor("#94A3B8"),
+            Color.parseColor("#5594A3B8"),
+            Color.parseColor("#2494A3B8"),
+        ),
+        ISSUE(
+            "Check app",
+            "ALERT",
+            Color.parseColor("#EF4444"),
+            Color.parseColor("#88EF4444"),
+            Color.parseColor("#2EEF4444"),
+        ),
     }
 
     companion object {
@@ -57,9 +87,13 @@ class StatusOverlayManager(
     private var layoutParams: WindowManager.LayoutParams? = null
     private var expandedCard: LinearLayout? = null
     private var minimizedPill: LinearLayout? = null
+    private var expandedCardBg: GradientDrawable? = null
+    private var minimizedPillBg: GradientDrawable? = null
+    private var statusBadgeBg: GradientDrawable? = null
     private var expandedDotDrawable: GradientDrawable? = null
     private var minimizedDotDrawable: GradientDrawable? = null
     private var statusTitleView: TextView? = null
+    private var minimizedTagView: TextView? = null
     private var logBodyView: TextView? = null
 
     private var isShowing = false
@@ -93,7 +127,7 @@ class StatusOverlayManager(
                 ).apply {
                     gravity = Gravity.TOP or Gravity.START
                     val metrics = service.resources.displayMetrics
-                    val minVisibleW = if (isMinimized) dp(64) else dp(236)
+                    val minVisibleW = if (isMinimized) dp(64) else dp(248)
                     val maxX = (metrics.widthPixels - minVisibleW).coerceAtLeast(0)
                     val maxY = (metrics.heightPixels - dp(64)).coerceAtLeast(0)
                     x = savedX.coerceIn(0, maxX)
@@ -154,7 +188,7 @@ class StatusOverlayManager(
             val params = layoutParams ?: return@runOnMain
             if (!isShowing) return@runOnMain
             val metrics = service.resources.displayMetrics
-            val visibleW = view.width.takeIf { it > 0 } ?: if (isMinimized) dp(64) else dp(236)
+            val visibleW = view.width.takeIf { it > 0 } ?: if (isMinimized) dp(64) else dp(248)
             val visibleH = view.height.takeIf { it > 0 } ?: dp(64)
             val maxX = (metrics.widthPixels - visibleW).coerceAtLeast(0)
             val maxY = (metrics.heightPixels - visibleH).coerceAtLeast(0)
@@ -183,9 +217,13 @@ class StatusOverlayManager(
         layoutParams = null
         expandedCard = null
         minimizedPill = null
+        expandedCardBg = null
+        minimizedPillBg = null
+        statusBadgeBg = null
         expandedDotDrawable = null
         minimizedDotDrawable = null
         statusTitleView = null
+        minimizedTagView = null
         logBodyView = null
         isShowing = false
     }
@@ -193,7 +231,13 @@ class StatusOverlayManager(
     private fun refreshViews() {
         expandedDotDrawable?.setColor(currentState.dotColor)
         minimizedDotDrawable?.setColor(currentState.dotColor)
-        statusTitleView?.text = "Hoho · ${currentState.label}"
+        expandedCardBg?.setStroke(dp(1), currentState.borderColor)
+        minimizedPillBg?.setStroke(dp(1), currentState.borderColor)
+        statusBadgeBg?.setColor(currentState.pillBgColor)
+        statusTitleView?.text = currentState.label.uppercase()
+        statusTitleView?.setTextColor(currentState.dotColor)
+        minimizedTagView?.text = currentState.shortLabel
+        minimizedTagView?.setTextColor(currentState.dotColor)
         val recent = EventLogStore.recentForHud(MAX_LINES)
         logBodyView?.text = if (recent.isEmpty()) {
             "Monitoring active"
@@ -208,16 +252,17 @@ class StatusOverlayManager(
     private fun buildViews(params: WindowManager.LayoutParams): FrameLayout {
         val container = FrameLayout(service)
 
-        // --- Expanded compact dark translucent card ---
+        // --- Expanded Obsidian glass HUD card ---
+        val cardBg = GradientDrawable().apply {
+            setColor(Color.parseColor("#EB0E1420"))
+            cornerRadius = dp(14).toFloat()
+            setStroke(dp(1), currentState.borderColor)
+        }
         val card = LinearLayout(service).apply {
             orientation = LinearLayout.VERTICAL
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor("#E0111622"))
-                cornerRadius = dp(10).toFloat()
-                setStroke(dp(1), Color.parseColor("#66475569"))
-            }
-            setPadding(dp(8), dp(6), dp(8), dp(7))
-            layoutParams = FrameLayout.LayoutParams(dp(236), FrameLayout.LayoutParams.WRAP_CONTENT)
+            background = cardBg
+            setPadding(dp(10), dp(8), dp(10), dp(9))
+            layoutParams = FrameLayout.LayoutParams(dp(248), FrameLayout.LayoutParams.WRAP_CONTENT)
         }
 
         val header = LinearLayout(service).apply {
@@ -229,48 +274,82 @@ class StatusOverlayManager(
             )
         }
 
+        val logoWrap = FrameLayout(service).apply {
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#2238BDF8"))
+                cornerRadius = dp(7).toFloat()
+                setStroke(dp(1), Color.parseColor("#4438BDF8"))
+            }
+            setPadding(dp(3), dp(3), dp(3), dp(3))
+            layoutParams = LinearLayout.LayoutParams(dp(24), dp(24)).apply {
+                marginEnd = dp(7)
+            }
+        }
         val headerLogo = ImageView(service).apply {
             setImageResource(R.drawable.hoho_logo)
             scaleType = ImageView.ScaleType.FIT_CENTER
             contentDescription = "Hoho Hub"
-            layoutParams = LinearLayout.LayoutParams(dp(18), dp(18)).apply {
-                marginEnd = dp(5)
-            }
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT,
+            )
+        }
+        logoWrap.addView(headerLogo)
+
+        val badgeBg = GradientDrawable().apply {
+            setColor(currentState.pillBgColor)
+            cornerRadius = dp(999).toFloat()
+        }
+        val statusBadge = LinearLayout(service).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = badgeBg
+            setPadding(dp(7), dp(3), dp(8), dp(3))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            )
         }
 
         val expDotDrawable = makeCircle(currentState.dotColor)
         val dot = View(service).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(8), dp(8)).apply {
-                marginEnd = dp(6)
+            layoutParams = LinearLayout.LayoutParams(dp(7), dp(7)).apply {
+                marginEnd = dp(5)
             }
             background = expDotDrawable
         }
 
         val title = TextView(service).apply {
-            text = "Hoho · ${currentState.label}"
-            setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-            setTypeface(Typeface.DEFAULT_BOLD)
+            text = currentState.label.uppercase()
+            setTextColor(currentState.dotColor)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
+            typeface = Typeface.MONOSPACE
+            setTypeface(typeface, Typeface.BOLD)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        statusBadge.addView(dot)
+        statusBadge.addView(title)
+
+        val spacer = View(service).apply {
+            layoutParams = LinearLayout.LayoutParams(0, dp(1), 1f)
         }
 
-        val btnMin = makeHeaderButton("—", Color.parseColor("#33FFFFFF")) {
+        val btnMin = makeHeaderButton("—", Color.parseColor("#243044"), Color.parseColor("#CBD5E1")) {
             isMinimized = true
             ConfigStore.saveOverlayMinimized(service, true)
             refreshViews()
         }
 
-        val btnStop = makeHeaderButton("■", Color.parseColor("#CCDC2626")) {
+        val btnStop = makeHeaderButton("■", Color.parseColor("#D9DC2626"), Color.WHITE) {
             onStopRequested()
         }.apply {
             (layoutParams as LinearLayout.LayoutParams).marginStart = dp(5)
         }
 
-        header.addView(headerLogo)
-        header.addView(dot)
-        header.addView(title)
+        header.addView(logoWrap)
+        header.addView(statusBadge)
+        header.addView(spacer)
         header.addView(btnMin)
         header.addView(btnStop)
 
@@ -281,28 +360,35 @@ class StatusOverlayManager(
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
             typeface = Typeface.MONOSPACE
             maxLines = MAX_LINES + 1
-            setLineSpacing(dp(1).toFloat(), 1f)
+            setLineSpacing(dp(2).toFloat(), 1f)
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#CC080B10"))
+                cornerRadius = dp(9).toFloat()
+                setStroke(dp(1), Color.parseColor("#33223047"))
+            }
+            setPadding(dp(8), dp(6), dp(8), dp(6))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             ).apply {
-                topMargin = dp(4)
+                topMargin = dp(7)
             }
         }
 
         card.addView(header)
         card.addView(logView)
 
-        // --- Minimized compact draggable pill ---
+        // --- Minimized compact draggable Obsidian capsule pill ---
+        val pillBg = GradientDrawable().apply {
+            setColor(Color.parseColor("#F00E1420"))
+            cornerRadius = dp(999).toFloat()
+            setStroke(dp(1), currentState.borderColor)
+        }
         val pill = LinearLayout(service).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor("#E6111622"))
-                cornerRadius = dp(16).toFloat()
-                setStroke(dp(1), Color.parseColor("#8838BDF8"))
-            }
-            setPadding(dp(9), dp(6), dp(9), dp(6))
+            background = pillBg
+            setPadding(dp(8), dp(6), dp(10), dp(6))
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.WRAP_CONTENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT,
@@ -314,18 +400,30 @@ class StatusOverlayManager(
             scaleType = ImageView.ScaleType.FIT_CENTER
             contentDescription = "Hoho Hub"
             layoutParams = LinearLayout.LayoutParams(dp(20), dp(20)).apply {
-                marginEnd = dp(5)
+                marginEnd = dp(6)
             }
         }
 
         val minDotDrawable = makeCircle(currentState.dotColor)
         val minDot = View(service).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(8), dp(8))
+            layoutParams = LinearLayout.LayoutParams(dp(7), dp(7)).apply {
+                marginEnd = dp(5)
+            }
             background = minDotDrawable
+        }
+
+        val minTag = TextView(service).apply {
+            text = currentState.shortLabel
+            setTextColor(currentState.dotColor)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
+            typeface = Typeface.MONOSPACE
+            setTypeface(typeface, Typeface.BOLD)
+            maxLines = 1
         }
 
         pill.addView(minLogo)
         pill.addView(minDot)
+        pill.addView(minTag)
 
         attachDragTouchListener(pill, params) {
             isMinimized = false
@@ -338,9 +436,13 @@ class StatusOverlayManager(
 
         expandedCard = card
         minimizedPill = pill
+        expandedCardBg = cardBg
+        minimizedPillBg = pillBg
+        statusBadgeBg = badgeBg
         expandedDotDrawable = expDotDrawable
         minimizedDotDrawable = minDotDrawable
         statusTitleView = title
+        minimizedTagView = minTag
         logBodyView = logView
 
         return container
@@ -349,19 +451,20 @@ class StatusOverlayManager(
     private fun makeHeaderButton(
         symbol: String,
         bgColor: Int,
+        fgColor: Int,
         onClick: () -> Unit,
     ): TextView {
         return TextView(service).apply {
             text = symbol
-            setTextColor(Color.WHITE)
+            setTextColor(fgColor)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
             setTypeface(Typeface.DEFAULT_BOLD)
             gravity = Gravity.CENTER
             background = GradientDrawable().apply {
                 setColor(bgColor)
-                cornerRadius = dp(6).toFloat()
+                cornerRadius = dp(7).toFloat()
             }
-            layoutParams = LinearLayout.LayoutParams(dp(24), dp(22))
+            layoutParams = LinearLayout.LayoutParams(dp(26), dp(24))
             setOnClickListener { onClick() }
         }
     }
@@ -398,7 +501,7 @@ class StatusOverlayManager(
                     if (dragged) {
                         val metrics = service.resources.displayMetrics
                         val view = rootView
-                        val visibleW = view?.width?.takeIf { it > 0 } ?: if (isMinimized) dp(64) else dp(236)
+                        val visibleW = view?.width?.takeIf { it > 0 } ?: if (isMinimized) dp(64) else dp(248)
                         val visibleH = view?.height?.takeIf { it > 0 } ?: dp(64)
                         val maxX = (metrics.widthPixels - visibleW).coerceAtLeast(0)
                         val maxY = (metrics.heightPixels - visibleH).coerceAtLeast(0)

@@ -1,12 +1,41 @@
-<p align="center">
-  <img src="assets/hoho_logo.png" alt="Hoho Hub Rejoiner Logo" width="128" />
-</p>
+<div align="center">
+  <img src="assets/hoho_logo.png" alt="Hoho Hub Rejoiner Logo" width="120" />
+  <h1>◈ Hoho Rejoiner</h1>
+  <p><strong>Automatic Roblox crash, zombie-process, loading-stall, and disconnect recovery for Android &amp; Windows.</strong><br/>Works with any Roblox experience via Place ID, game URL, share link, private-server link, or access code — with built-in game search and verification.</p>
 
-# Hoho Rejoiner
+  <p>
+    <a href="https://github.com/no-peace/hoho-hub-rejoiner/releases/latest">
+      <img src="https://img.shields.io/github/v/release/=for-the-badge&label=RELEASE&color=0EA5E9&labelColor=0A0D14&logo=github&logoColor=38BDF8" alt="Latest Release" />
+    </a>
+    <a href="https://github.com/no-peace/hoho-hub-rejoiner/releases">
+      <img src="https://img.shields.io/github/downloads/no-peace/hoho-hub-rejoiner/total?style=for-the-badge&label=TOTAL%20DOWNLOADS&color=22C55E&labelColor=0A0D14&logo=github&logoColor=4ADE80" alt="Total Downloads" />
+    </a>
+    <a href="https://github.com/no-peace/hoho-hub-rejoiner/stargazers">
+      <img src="https://img.shields.io/github/stars/=for-the-badge&label=STARS&color=F59E0B&labelColor=0A0D14&logo=github&logoColor=FBBF24" alt="GitHub Stars" />
+    </a>
+    <a href="https://github.com/no-peace/hoho-hub-rejoiner/network/members">
+      <img src="https://img.shields.io/github/forks/=for-the-badge&label=FORKS&color=38BDF8&labelColor=0A0D14" alt="GitHub Forks" />
+    </a>
+  </p>
 
-Automatic Roblox crash, exit, loading-stall, and disconnect-screen recovery for **Android** and **Windows**. Works with **any Roblox experience** using a numeric Place ID, public game URL, share link, private-server link, or access code — with built-in game search and Place ID verification.
+  <p>
+    <a href="https://github.com/no-peace/hoho-hub-rejoiner/releases/latest">
+      <img src="https://img.shields.io/github/downloads/no-peace/hoho-hub-rejoiner/latest/total?style=flat-square&label=Latest%20Downloads&color=0EA5E9&labelColor=111622" alt="Latest Release Downloads" />
+    </a>
+    <a href="https://github.com/no-peace/hoho-hub-rejoiner/commits/main">
+      <img src="https://img.shields.io/github/last-commit/=flat-square&label=Last%20Commit&color=38BDF8&labelColor=111622" alt="Last Commit" />
+    </a>
+    <a href="https://github.com/no-peace/hoho-hub-rejoiner/issues">
+      <img src="https://img.shields.io/github/issues/=flat-square&label=Issues&color=F59E0B&labelColor=111622" alt="Open Issues" />
+    </a>
+    <a href="LICENSE">
+      <img src="https://img.shields.io/badge/License-MITNC--1.0-22C55E?style=flat-square&labelColor=111622" alt="License MITNC-1.0" />
+    </a>
+    <img src="https://img.shields.io/badge/Platforms-Windows%20%C2%B7%20Android%20APK%20%C2%B7%20Termux-0EA5E9?style=flat-square&labelColor=111622" alt="Platforms" />
+  </p>
+</div>
 
-- **Latest Release:** [`v0.1.9`](https://github.com/no-peace/hoho-hub-rejoiner/releases/latest) — Rust CLI `v0.1.9` (Windows + Android/Termux) & Android APK `v0.6.12`
+- **Latest Release:** [`v0.1.9`](https://github.com/no-peace/hoho-hub-rejoiner/releases/latest) — Rust CLI `v0.1.9` (Windows + Android/Termux) & Android APK `v0.6.13`
 - **License:** [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE)
 - **No compiler needed:** Prebuilt binaries and the signed Android APK are ready on the [Releases page](https://github.com/no-peace/hoho-hub-rejoiner/releases/latest).
 
@@ -16,7 +45,7 @@ Automatic Roblox crash, exit, loading-stall, and disconnect-screen recovery for 
 
 | Type | Best For | Requirements | Download / Install |
 | :--- | :--- | :--- | :--- |
-| **1. Android App (APK)** | Phone-only users — easiest setup, no PC or terminal | Android 7.0+ (Android 11+ for screen OCR), no root needed | `rejoiner-android-apk-v0.6.12.apk` from [Releases](https://github.com/no-peace/hoho-hub-rejoiner/releases/latest) |
+| **1. Android App (APK)** | Phone-only users — easiest setup, no PC or terminal | Android 7.0+ (Android 11+ for screen OCR), no root needed | `rejoiner-android-apk-v0.6.13.apk` from [Releases](https://github.com/no-peace/hoho-hub-rejoiner/releases/latest) |
 | **2. Windows PC + MuMuPlayer** | Running 1 or more Roblox accounts on PC | Windows 10/11 x64 + MuMuPlayer (or ADB device) | PowerShell one-liner or `rejoiner-windows-x86_64-v0.1.9.exe` |
 | **3. Android Termux (Non-Root)** | Low-RAM phone CLI without root | Termux + Android 11–15 Wireless Debugging (`android-tools`, optional `tesseract`) | Termux one-liner (`install.sh`) |
 | **4. Android Termux (Rooted)** | Rooted phones or rooted emulators (no reboot reconnects) | Termux + root manager (`su`, optional `tesseract`) | Termux one-liner (`install.sh`) |
@@ -41,7 +70,7 @@ Full step-by-step walkthroughs are in **[Installation & Setup Guide](docs/INSTAL
 
 ### 1. Android App (APK) — No PC, No Root, No Termux
 
-1. Download and install **`rejoiner-android-apk-v0.6.12.apk`** from [Releases](https://github.com/no-peace/hoho-hub-rejoiner/releases/latest).
+1. Download and install **`rejoiner-android-apk-v0.6.13.apk`** from [Releases](https://github.com/no-peace/hoho-hub-rejoiner/releases/latest).
 2. Open **Hoho Rejoiner**, keep Android package `com.roblox.client` (or enter your cloned Roblox package), and search for a game or enter a **Place ID** / Roblox game / share / private-server link.
 3. Pick a **Speed & Timing** preset (**Fast**, **Balanced**, or **Low RAM**), keep **Show on-screen status HUD** checked, and tap **Save settings**.
 4. Complete the 3 permission steps shown in the app:
@@ -172,6 +201,39 @@ Grant root when your root manager prompts. No Wireless Debugging or post-reboot 
   - Termux: `$HOME/.config/hoho-rejoiner/config.json`
   - Windows: `%APPDATA%\hoho-rejoiner\config.json`
   - Keep `config.json` private (it may contain private-server links or a Discord webhook URL).
+
+---
+
+## Live Telemetry &amp; Growth
+
+<div align="center">
+  <p>
+    <a href="https://github.com/no-peace/hoho-hub-rejoiner/releases">
+      <img src="https://img.shields.io/github/downloads/no-peace/hoho-hub-rejoiner/total?style=for-the-badge&label=ALL-TIME%20DOWNLOADS&color=22C55E&labelColor=0A0D14" alt="All-Time Downloads" />
+    </a>
+    <a href="https://github.com/no-peace/hoho-hub-rejoiner/releases/latest">
+      <img src="https://img.shields.io/github/downloads/no-peace/hoho-hub-rejoiner/latest/total?style=for-the-badge&label=LATEST%20RELEASE&color=0EA5E9&labelColor=0A0D14" alt="Latest Release Downloads" />
+    </a>
+    <a href="https://github.com/no-peace/hoho-hub-rejoiner/watchers">
+      <img src="https://img.shields.io/github/watchers/=for-the-badge&label=WATCHERS&color=38BDF8&labelColor=0A0D14" alt="Watchers" />
+    </a>
+    <img src="https://img.shields.io/github/repo-size/=for-the-badge&label=REPO%20SIZE&color=64748B&labelColor=0A0D14" alt="Repo Size" />
+  </p>
+
+  <a href="https://star-history.com/#no-peace/hoho-hub-rejoiner&Date">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=no-peace/hoho-hub-rejoiner&type=Date&theme=dark" />
+      <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=no-peace/hoho-hub-rejoiner&type=Date" />
+      <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=no-peace/hoho-hub-rejoiner&type=Date&theme=dark" width="760" />
+    </picture>
+  </a>
+
+  <br/>
+
+  <a href="https://github.com/no-peace/hoho-hub-rejoiner/graphs/commit-activity">
+    <img src="https://github-readme-activity-graph.vercel.app/graph?username=no-peace&repo=hoho-hub-rejoiner&bg_color=0A0D14&color=94A3B8&line=0EA5E9&point=22C55E&area=true&area_color=0EA5E9&title_color=38BDF8&border_color=223047&custom_title=Hoho%20Rejoiner%20%C2%B7%20Live%20Commit%20Activity" alt="Live Commit Activity Graph" width="760" />
+  </a>
+</div>
 
 ---
 

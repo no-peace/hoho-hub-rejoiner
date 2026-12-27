@@ -22,7 +22,6 @@ import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.widget.LinearLayout
 import android.widget.TextView
-import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
@@ -38,6 +37,13 @@ import java.io.File
 
 class MainActivity : AppCompatActivity() {
 
+    private enum class BannerTone(val borderColor: Int, val bgColor: Int) {
+        INFO(Color.parseColor("#6638BDF8"), Color.parseColor("#F5131B2A")),
+        SUCCESS(Color.parseColor("#7722C55E"), Color.parseColor("#F510231B")),
+        WARN(Color.parseColor("#77F59E0B"), Color.parseColor("#F5241C0E")),
+        ERROR(Color.parseColor("#88EF4444"), Color.parseColor("#F5261317")),
+    }
+
     companion object {
         // Application-scoped update coroutine prevents screen rotation from cancelling
         // an in-progress APK download and serializes auto-check vs pending-install.
@@ -49,6 +55,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var binding: ActivityMainBinding
     private var gameSearchJob: Job? = null
     private var placeVerifyJob: Job? = null
+    private var bannerDismissJob: Job? = null
     private var suppressPlaceVerifyWatcher = false
     private var pendingUpdateFile: File? = null
     private var pendingUpdateVersion: String? = null
@@ -57,11 +64,11 @@ class MainActivity : AppCompatActivity() {
     private val notificationPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
             if (!granted) {
-                Toast.makeText(
-                    this,
+                showBanner(
                     "Notifications disabled — monitoring still works, but the Stop notification will be hidden.",
-                    Toast.LENGTH_LONG
-                ).show()
+                    BannerTone.WARN,
+                    long = true,
+                )
             }
             refreshStatus()
         }
@@ -77,6 +84,8 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
+
+        binding.inAppToastCard.setOnClickListener { hideBanner() }
 
         loadIntoUi()
         setupRobloxGameSearchAndVerify()
@@ -113,31 +122,31 @@ class MainActivity : AppCompatActivity() {
             try {
                 ConfigStore.validate(next)
             } catch (e: IllegalArgumentException) {
-                Toast.makeText(this, e.message ?: "Save a valid target first", Toast.LENGTH_LONG).show()
+                showBanner(e.message ?: "Save a valid target first.", BannerTone.WARN, long = true)
                 return@setOnClickListener
             }
             if (!isPackageInstalled(next.packageName)) {
-                Toast.makeText(
-                    this,
+                showBanner(
                     "Roblox (${next.packageName}) is not installed on this device.",
-                    Toast.LENGTH_LONG
-                ).show()
+                    BannerTone.ERROR,
+                    long = true,
+                )
                 return@setOnClickListener
             }
             if (!isAccessibilityEnabled()) {
-                Toast.makeText(
-                    this,
+                showBanner(
                     "Enable Hoho Rejoiner in Step 1 · Accessibility first.",
-                    Toast.LENGTH_LONG
-                ).show()
+                    BannerTone.WARN,
+                    long = true,
+                )
                 return@setOnClickListener
             }
             if (RejoinAccessibilityService.instance == null) {
-                Toast.makeText(
-                    this,
+                showBanner(
                     "Toggle Hoho Rejoiner off and back on in Accessibility settings so the service connects.",
-                    Toast.LENGTH_LONG
-                ).show()
+                    BannerTone.WARN,
+                    long = true,
+                )
                 return@setOnClickListener
             }
 
@@ -181,11 +190,11 @@ class MainActivity : AppCompatActivity() {
                     )
                 }
                 if (!ok) {
-                    Toast.makeText(
-                        this@MainActivity,
+                    showBanner(
                         "Could not open Roblox. Check your target link or Place ID.",
-                        Toast.LENGTH_LONG
-                    ).show()
+                        BannerTone.ERROR,
+                        long = true,
+                    )
                 }
             }
         }
@@ -200,7 +209,7 @@ class MainActivity : AppCompatActivity() {
                 absenceS = 6,
                 cooldownS = 10,
                 confirms = 2,
-                label = "Balanced (default)"
+                label = "Balanced"
             )
         }
 
@@ -221,9 +230,9 @@ class MainActivity : AppCompatActivity() {
                 appendLog(
                     "Saved ${cfg.packageName} (OCR ${cfg.ocrIntervalSeconds}s, crash ${cfg.absenceCheckSeconds}s, cooldown ${cfg.rejoinCooldownSeconds}s, checks ${cfg.confirmChecks}, HUD ${if (cfg.showOverlay) "On" else "Off"})"
                 )
-                Toast.makeText(this, "Configuration saved", Toast.LENGTH_SHORT).show()
+                showBanner("Configuration saved.", BannerTone.SUCCESS)
             } catch (e: IllegalArgumentException) {
-                Toast.makeText(this, e.message ?: "Check your settings", Toast.LENGTH_LONG).show()
+                showBanner(e.message ?: "Check your settings.", BannerTone.ERROR, long = true)
             }
         }
 
@@ -244,13 +253,13 @@ class MainActivity : AppCompatActivity() {
             } catch (e: IllegalArgumentException) {
                 val msg = e.message ?: "Enter a valid Place ID or Roblox link first."
                 appendLog("Test launch blocked: $msg")
-                Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                showBanner(msg, BannerTone.WARN, long = true)
                 return@setOnClickListener
             }
             if (!isPackageInstalled(cfg.packageName)) {
                 val msg = "Roblox (${cfg.packageName}) is not installed on this device."
                 appendLog("Test launch blocked: $msg")
-                Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                showBanner(msg, BannerTone.ERROR, long = true)
                 return@setOnClickListener
             }
             binding.btnTestRejoin.isEnabled = false
@@ -263,11 +272,11 @@ class MainActivity : AppCompatActivity() {
                     if (ok) "Android accepted the launch request"
                     else "Test launch failed; check target and app installation"
                 )
-                Toast.makeText(
-                    this@MainActivity,
-                    if (ok) "Launch request sent" else "Could not launch. Check your settings.",
-                    Toast.LENGTH_LONG
-                ).show()
+                showBanner(
+                    if (ok) "Launch request sent." else "Could not launch. Check your settings.",
+                    if (ok) BannerTone.SUCCESS else BannerTone.ERROR,
+                    long = !ok,
+                )
             }
         }
 
@@ -309,11 +318,11 @@ class MainActivity : AppCompatActivity() {
         val cooldownS = binding.inputRejoinCooldown.text.toString().trim().toIntOrNull()
         val confirms = binding.inputConfirmChecks.text.toString().trim().toIntOrNull()
         if (ocrS == null || absenceS == null || cooldownS == null || confirms == null) {
-            Toast.makeText(
-                this,
+            showBanner(
                 "Enter whole numbers for all Speed & Timing fields.",
-                Toast.LENGTH_LONG
-            ).show()
+                BannerTone.WARN,
+                long = true,
+            )
             return null
         }
         return RejoinConfig(
@@ -344,11 +353,35 @@ class MainActivity : AppCompatActivity() {
         binding.inputAbsenceInterval.setText(absenceS.toString())
         binding.inputRejoinCooldown.setText(cooldownS.toString())
         binding.inputConfirmChecks.setText(confirms.toString())
-        Toast.makeText(
-            this,
-            "Loaded $label preset — tap Save settings to apply",
-            Toast.LENGTH_SHORT
-        ).show()
+        syncPresetHighlights(ocrS, absenceS, cooldownS, confirms)
+        showBanner("Loaded $label preset — tap Save settings to apply.", BannerTone.INFO)
+    }
+
+    private fun syncPresetHighlights(
+        ocrS: Int,
+        absenceS: Int,
+        cooldownS: Int,
+        confirms: Int,
+    ) {
+        val isFast = ocrS == 6 && absenceS == 3 && cooldownS == 5 && confirms == 1
+        val isBalanced = ocrS == 12 && absenceS == 6 && cooldownS == 10 && confirms == 2
+        val isLowRam = ocrS == 20 && absenceS == 10 && cooldownS == 20 && confirms == 2
+
+        fun stylePreset(btn: android.widget.Button, selected: Boolean) {
+            btn.setBackgroundResource(
+                if (selected) R.drawable.bg_preset_selected else R.drawable.bg_preset_unselected
+            )
+            btn.setTextColor(
+                ContextCompat.getColor(
+                    this,
+                    if (selected) R.color.hoho_accent_bright else R.color.hoho_text_secondary
+                )
+            )
+        }
+
+        stylePreset(binding.btnPresetFast, isFast)
+        stylePreset(binding.btnPresetBalanced, isBalanced)
+        stylePreset(binding.btnPresetLowRam, isLowRam)
     }
 
     private fun loadIntoUi() {
@@ -363,6 +396,12 @@ class MainActivity : AppCompatActivity() {
         binding.inputAbsenceInterval.setText(cfg.absenceCheckSeconds.toString())
         binding.inputRejoinCooldown.setText(cfg.rejoinCooldownSeconds.toString())
         binding.inputConfirmChecks.setText(cfg.confirmChecks.toString())
+        syncPresetHighlights(
+            cfg.ocrIntervalSeconds,
+            cfg.absenceCheckSeconds,
+            cfg.rejoinCooldownSeconds,
+            cfg.confirmChecks,
+        )
         binding.checkAutoUpdate.isChecked = cfg.autoUpdate
         binding.checkShowOverlay.isChecked = cfg.showOverlay
         binding.checkOcrEnabled.isChecked = cfg.ocrEnabled
@@ -411,7 +450,7 @@ class MainActivity : AppCompatActivity() {
         binding.btnVerifyPlaceId.setOnClickListener {
             val raw = binding.inputPlaceId.text.toString().trim()
             if (raw.isEmpty()) {
-                Toast.makeText(this, "Enter a numeric Place ID first.", Toast.LENGTH_SHORT).show()
+                showBanner("Enter a numeric Place ID first.", BannerTone.WARN)
                 return@setOnClickListener
             }
             triggerPlaceVerification(raw, debounceMs = 0L)
@@ -486,8 +525,9 @@ class MainActivity : AppCompatActivity() {
                 isClickable = true
                 isFocusable = true
                 background = GradientDrawable().apply {
-                    setColor(Color.parseColor("#18808080"))
-                    cornerRadius = dp(8).toFloat()
+                    setColor(Color.parseColor("#171E2E"))
+                    cornerRadius = dp(10).toFloat()
+                    setStroke(dp(1), Color.parseColor("#223047"))
                 }
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
@@ -499,6 +539,7 @@ class MainActivity : AppCompatActivity() {
 
             val titleView = TextView(this).apply {
                 text = item.name
+                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.hoho_text_primary))
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
                 setTypeface(Typeface.DEFAULT_BOLD)
                 maxLines = 1
@@ -520,7 +561,9 @@ class MainActivity : AppCompatActivity() {
             }
             val subView = TextView(this).apply {
                 text = subText
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.hoho_text_secondary))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                typeface = Typeface.MONOSPACE
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
             }
@@ -550,13 +593,9 @@ class MainActivity : AppCompatActivity() {
         val players = RobloxApi.formatPlayerCount(item.playing)
         val suffix = if (players.isNotEmpty()) " · $players" else ""
         binding.placeVerifyStatus.visibility = View.VISIBLE
-        binding.placeVerifyStatus.setTextColor(Color.parseColor("#16A34A"))
+        binding.placeVerifyStatus.setTextColor(Color.parseColor("#22C55E"))
         binding.placeVerifyStatus.text = "✓ Verified: ${item.name} (ID ${item.placeId}$suffix)"
-        Toast.makeText(
-            this,
-            "Selected ${item.name} (${item.placeId}) — tap Save settings",
-            Toast.LENGTH_SHORT
-        ).show()
+        showBanner("Selected ${item.name} (${item.placeId}) — tap Save settings.", BannerTone.SUCCESS)
     }
 
     private fun triggerPlaceVerification(placeId: String, debounceMs: Long) {
@@ -629,37 +668,170 @@ class MainActivity : AppCompatActivity() {
             else ->
                 "All requirements met. Monitoring is active."
         }
-        binding.statusText.text = buildString {
-            append("Monitoring: ")
-            append(monitoringLabel)
-            append("\nRoblox app: ")
-            append(if (robloxInstalled) "Installed (${cfg.packageName})" else "Not found (${cfg.packageName})")
-            append("\nTarget saved: ")
-            append(if (hasValidTarget) "Ready" else "Missing Place ID or link")
-            append("\nAccessibility: ")
-            append(if (a11yEnabled) "Enabled" else "Needs setup")
-            append("\nMonitoring service: ")
-            append(if (serviceConnected) "Connected" else "Not connected")
-            append("\nBattery: ")
-            append(if (batteryUnrestricted) "Unrestricted" else "Optimized (recommended to allow unrestricted)")
-            append("\nDisplay over other apps: ")
-            append(if (overlayAllowed) "Allowed" else "Not granted (recommended for HUD & relaunch)")
-            append("\nNotifications: ")
-            append(if (notificationsAllowed) "Allowed" else "Disabled (recommended for Stop notification)")
-            append("\nSpeed: ")
-            val ocrSummary = if (!cfg.ocrEnabled) {
-                "OCR off"
-            } else if (cfg.ocrCenterCrop) {
-                "OCR ${cfg.ocrIntervalSeconds}s (center)"
-            } else {
-                "OCR ${cfg.ocrIntervalSeconds}s (full)"
-            }
-            append("$ocrSummary · Crash ${cfg.absenceCheckSeconds}s · Cooldown ${cfg.rejoinCooldownSeconds}s · Checks ${cfg.confirmChecks}")
-            append("\n\nNext step: ")
-            append(nextStep)
+        val ocrSummary = if (!cfg.ocrEnabled) {
+            "OCR off"
+        } else if (cfg.ocrCenterCrop) {
+            "OCR ${cfg.ocrIntervalSeconds}s (center)"
+        } else {
+            "OCR ${cfg.ocrIntervalSeconds}s (full)"
         }
-        binding.btnToggleMonitoring.text =
-            if (cfg.enabled) "Stop monitoring" else "Start monitoring"
+        val speedLine = "$ocrSummary · Crash ${cfg.absenceCheckSeconds}s · Cooldown ${cfg.rejoinCooldownSeconds}s · Checks ${cfg.confirmChecks}"
+
+        // Hero status badge + summary + primary CTA styling
+        when {
+            cfg.enabled && a11yEnabled && serviceConnected -> {
+                binding.heroStatusBadge.text = "● ACTIVE"
+                stylePill(
+                    binding.heroStatusBadge,
+                    bgColor = Color.parseColor("#2422C55E"),
+                    strokeColor = Color.parseColor("#6622C55E"),
+                    textColor = Color.parseColor("#4ADE80"),
+                )
+            }
+            cfg.enabled -> {
+                binding.heroStatusBadge.text = "◌ WAITING"
+                stylePill(
+                    binding.heroStatusBadge,
+                    bgColor = Color.parseColor("#24F59E0B"),
+                    strokeColor = Color.parseColor("#66F59E0B"),
+                    textColor = Color.parseColor("#FBBF24"),
+                )
+            }
+            else -> {
+                binding.heroStatusBadge.text = "○ PAUSED"
+                stylePill(
+                    binding.heroStatusBadge,
+                    bgColor = Color.parseColor("#2494A3B8"),
+                    strokeColor = Color.parseColor("#4494A3B8"),
+                    textColor = Color.parseColor("#94A3B8"),
+                )
+            }
+        }
+        binding.heroSummaryText.text = "${cfg.packageName} · $speedLine"
+
+        if (cfg.enabled) {
+            binding.btnToggleMonitoring.text = "Stop monitoring"
+            binding.btnToggleMonitoring.setBackgroundResource(R.drawable.bg_btn_danger)
+            binding.btnToggleMonitoring.setTextColor(Color.WHITE)
+        } else {
+            binding.btnToggleMonitoring.text = "Start monitoring"
+            binding.btnToggleMonitoring.setBackgroundResource(R.drawable.bg_btn_primary)
+            binding.btnToggleMonitoring.setTextColor(
+                ContextCompat.getColor(this, R.color.hoho_text_on_accent)
+            )
+        }
+
+        // Readiness badge & next-step callout
+        val coreReady = robloxInstalled && hasValidTarget && a11yEnabled && serviceConnected
+        val allRecommended = coreReady && batteryUnrestricted && overlayAllowed && notificationsAllowed
+        if (allRecommended) {
+            binding.readinessBadge.text = "ALL READY"
+            stylePill(
+                binding.readinessBadge,
+                bgColor = Color.parseColor("#2422C55E"),
+                strokeColor = Color.parseColor("#5522C55E"),
+                textColor = Color.parseColor("#4ADE80"),
+            )
+            styleBannerBox(
+                binding.nextStepBanner,
+                bgColor = Color.parseColor("#1A22C55E"),
+                strokeColor = Color.parseColor("#4422C55E"),
+            )
+        } else if (coreReady) {
+            binding.readinessBadge.text = "READY"
+            stylePill(
+                binding.readinessBadge,
+                bgColor = Color.parseColor("#240EA5E9"),
+                strokeColor = Color.parseColor("#5538BDF8"),
+                textColor = Color.parseColor("#38BDF8"),
+            )
+            styleBannerBox(
+                binding.nextStepBanner,
+                bgColor = Color.parseColor("#1A0EA5E9"),
+                strokeColor = Color.parseColor("#4438BDF8"),
+            )
+        } else {
+            binding.readinessBadge.text = "SETUP NEEDED"
+            stylePill(
+                binding.readinessBadge,
+                bgColor = Color.parseColor("#24F59E0B"),
+                strokeColor = Color.parseColor("#55F59E0B"),
+                textColor = Color.parseColor("#FBBF24"),
+            )
+            styleBannerBox(
+                binding.nextStepBanner,
+                bgColor = Color.parseColor("#1AF59E0B"),
+                strokeColor = Color.parseColor("#44F59E0B"),
+            )
+        }
+        binding.nextStepBanner.text = nextStep
+
+        // Dynamic permission button labels + auto-hide restricted-setting hint once enabled
+        binding.btnAccessibility.text = if (a11yEnabled && serviceConnected) {
+            "✓ 1 · Accessibility connected"
+        } else if (a11yEnabled) {
+            "◌ 1 · Accessibility enabled (reconnect)"
+        } else {
+            "1 · Enable Accessibility"
+        }
+        binding.btnAccessibility.setTextColor(
+            ContextCompat.getColor(
+                this,
+                if (a11yEnabled && serviceConnected) R.color.hoho_ok else R.color.hoho_text_primary
+            )
+        )
+        binding.restrictedSettingHint.visibility = if (a11yEnabled) View.GONE else View.VISIBLE
+
+        binding.btnBattery.text = if (batteryUnrestricted) "✓ 2 · Battery" else "2 · Battery"
+        binding.btnBattery.setTextColor(
+            ContextCompat.getColor(
+                this,
+                if (batteryUnrestricted) R.color.hoho_ok else R.color.hoho_text_primary
+            )
+        )
+
+        binding.btnOverlay.text = if (overlayAllowed) "✓ 3 · HUD" else "3 · Floating HUD"
+        binding.btnOverlay.setTextColor(
+            ContextCompat.getColor(
+                this,
+                if (overlayAllowed) R.color.hoho_ok else R.color.hoho_text_primary
+            )
+        )
+
+        binding.statusText.text = buildString {
+            append(if (robloxInstalled) "✓" else "✕")
+            append(" Roblox app     ")
+            append(if (robloxInstalled) "Installed (${cfg.packageName})" else "Not found (${cfg.packageName})")
+            append("\n")
+            append(if (hasValidTarget) "✓" else "✕")
+            append(" Target saved   ")
+            append(if (hasValidTarget) "Ready" else "Missing Place ID or link")
+            append("\n")
+            append(if (a11yEnabled && serviceConnected) "✓" else "!")
+            append(" Accessibility  ")
+            append(
+                when {
+                    a11yEnabled && serviceConnected -> "Enabled · Connected"
+                    a11yEnabled -> "Enabled · Not connected"
+                    else -> "Needs setup"
+                }
+            )
+            append("\n")
+            append(if (batteryUnrestricted) "✓" else "·")
+            append(" Battery        ")
+            append(if (batteryUnrestricted) "Unrestricted" else "Optimized (recommended)")
+            append("\n")
+            append(if (overlayAllowed) "✓" else "·")
+            append(" Floating HUD   ")
+            append(if (overlayAllowed) "Allowed" else "Not granted")
+            append("\n")
+            append(if (notificationsAllowed) "✓" else "·")
+            append(" Notifications  ")
+            append(if (notificationsAllowed) "Allowed" else "Disabled")
+            append("\n")
+            append("· State          ")
+            append(monitoringLabel)
+        }
     }
 
     private fun isAccessibilityEnabled(): Boolean {
@@ -757,7 +929,7 @@ class MainActivity : AppCompatActivity() {
     private fun requestOverlayPermission() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
         if (Settings.canDrawOverlays(this)) {
-            Toast.makeText(this, "Display over other apps is already allowed", Toast.LENGTH_SHORT).show()
+            showBanner("Display over other apps is already allowed.", BannerTone.SUCCESS)
             return
         }
         try {
@@ -781,7 +953,7 @@ class MainActivity : AppCompatActivity() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         if (pm.isIgnoringBatteryOptimizations(packageName)) {
-            Toast.makeText(this, "Battery optimization is already unrestricted", Toast.LENGTH_SHORT).show()
+            showBanner("Battery optimization is already unrestricted.", BannerTone.SUCCESS)
             return
         }
         try {
@@ -889,7 +1061,7 @@ class MainActivity : AppCompatActivity() {
                 refreshUpdateSummary(if (interactive || rulesNote.isNotEmpty()) msg else null)
                 if (interactive) {
                     appendLog(msg)
-                    Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+                    showBanner(msg, BannerTone.SUCCESS)
                 }
             }
             is GitHubUpdater.UpdateOutcome.Disabled -> {
@@ -897,7 +1069,7 @@ class MainActivity : AppCompatActivity() {
                 refreshUpdateSummary(if (interactive || rulesNote.isNotEmpty()) msg else null)
                 if (interactive) {
                     appendLog(msg)
-                    Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+                    showBanner(msg, BannerTone.WARN)
                 }
             }
             is GitHubUpdater.UpdateOutcome.InstallPrompted -> {
@@ -912,7 +1084,7 @@ class MainActivity : AppCompatActivity() {
                 val msg = "${rulesNote}Verified v${outcome.newVersion}. Allow 'Install unknown apps' once to finish."
                 refreshUpdateSummary(msg)
                 appendLog(msg)
-                Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                showBanner(msg, BannerTone.WARN, long = true)
                 openInstallPermissionSettings()
             }
             is GitHubUpdater.UpdateOutcome.Failed -> {
@@ -920,7 +1092,7 @@ class MainActivity : AppCompatActivity() {
                 refreshUpdateSummary(if (interactive || rulesNote.isNotEmpty()) msg else null)
                 if (interactive) {
                     appendLog("Update check: $msg")
-                    Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                    showBanner(msg, BannerTone.ERROR, long = true)
                 }
             }
         }
@@ -987,11 +1159,78 @@ class MainActivity : AppCompatActivity() {
             }
             startActivity(intent)
         } catch (_: Exception) {
-            Toast.makeText(
-                this,
+            showBanner(
                 "Enable 'Install unknown apps' for Hoho Rejoiner in Android Settings.",
-                Toast.LENGTH_LONG
-            ).show()
+                BannerTone.WARN,
+                long = true,
+            )
+        }
+    }
+
+    private fun showBanner(
+        message: String,
+        tone: BannerTone = BannerTone.INFO,
+        long: Boolean = false,
+    ) {
+        if (isFinishing || isDestroyed) return
+        bannerDismissJob?.cancel()
+        val density = resources.displayMetrics.density
+        val card = binding.inAppToastCard
+        card.background = GradientDrawable().apply {
+            setColor(tone.bgColor)
+            cornerRadius = 14f * density
+            setStroke((1.2f * density).toInt().coerceAtLeast(1), tone.borderColor)
+        }
+        binding.inAppToastText.text = message
+        card.animate().cancel()
+        if (card.visibility != View.VISIBLE) {
+            card.alpha = 0f
+            card.translationY = 24f * density
+            card.visibility = View.VISIBLE
+        }
+        card.animate()
+            .alpha(1f)
+            .translationY(0f)
+            .setDuration(190L)
+            .start()
+        bannerDismissJob = lifecycleScope.launch {
+            delay(if (long) 4_200L else 2_600L)
+            hideBanner()
+        }
+    }
+
+    private fun hideBanner() {
+        bannerDismissJob?.cancel()
+        val card = binding.inAppToastCard
+        if (card.visibility != View.VISIBLE) return
+        val density = resources.displayMetrics.density
+        card.animate().cancel()
+        card.animate()
+            .alpha(0f)
+            .translationY(16f * density)
+            .setDuration(150L)
+            .withEndAction {
+                card.visibility = View.GONE
+            }
+            .start()
+    }
+
+    private fun stylePill(view: TextView, bgColor: Int, strokeColor: Int, textColor: Int) {
+        val density = resources.displayMetrics.density
+        view.background = GradientDrawable().apply {
+            setColor(bgColor)
+            cornerRadius = 999f * density
+            setStroke((1f * density).toInt().coerceAtLeast(1), strokeColor)
+        }
+        view.setTextColor(textColor)
+    }
+
+    private fun styleBannerBox(view: TextView, bgColor: Int, strokeColor: Int) {
+        val density = resources.displayMetrics.density
+        view.background = GradientDrawable().apply {
+            setColor(bgColor)
+            cornerRadius = 11f * density
+            setStroke((1f * density).toInt().coerceAtLeast(1), strokeColor)
         }
     }
 

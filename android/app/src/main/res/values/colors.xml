@@ -1,4 +1,33 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="ic_launcher_background">#1B1926</color>
+
+    <!-- Obsidian Instrument Panel Palette -->
+    <color name="hoho_canvas">#0A0D14</color>
+    <color name="hoho_surface">#111622</color>
+    <color name="hoho_surface_elevated">#171E2E</color>
+    <color name="hoho_console_bg">#080B10</color>
+    <color name="hoho_border">#223047</color>
+    <color name="hoho_border_subtle">#1A2436</color>
+
+    <!-- Single Considered Brand Accent (Hoho Cyan) -->
+    <color name="hoho_accent">#0EA5E9</color>
+    <color name="hoho_accent_bright">#38BDF8</color>
+    <color name="hoho_accent_dark">#0284C7</color>
+    <color name="hoho_accent_tint">#240EA5E9</color>
+
+    <!-- Semantic Status Tokens -->
+    <color name="hoho_ok">#22C55E</color>
+    <color name="hoho_ok_bg">#1F22C55E</color>
+    <color name="hoho_warn">#F59E0B</color>
+    <color name="hoho_warn_bg">#1FF59E0B</color>
+    <color name="hoho_danger">#EF4444</color>
+    <color name="hoho_danger_dark">#DC2626</color>
+    <color name="hoho_danger_bg">#24EF4444</color>
+
+    <!-- Typography Tokens -->
+    <color name="hoho_text_primary">#F1F5F9</color>
+    <color name="hoho_text_secondary">#94A3B8</color>
+    <color name="hoho_text_muted">#64748B</color>
+    <color name="hoho_text_on_accent">#04111B</color>
 </resources>
