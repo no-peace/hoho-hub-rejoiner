@@ -184,3 +184,39 @@ Borrowed from proven multi-instance Roblox managers (`RobloxAccountManager`, `Au
   - Keep **error-code-first ML Kit OCR** (center-crop modal scan) + `updates/rules.json` + Accessibility window-absence crash recovery.
   - Ensure the APK never assumes game-specific HUD words to prove "in-game", and never restarts Roblox on `Unknown`.
   - Keep loading-stall detection conservative (reset on screen-off, never kill on generic in-game text).
+
+---
+
+## 6. Phased Implementation Plan
+
+### Phase 1 — Capture Remaining Live Disconnect/Leave `logcat` Markers (1 VM, ~2 min)
+- Boot VM 0 alone, join Blox Fruits, wait for `Replicator created`, block UID via `iptables` for 45–60s (ignoring `SignalRCoreError`) to record the exact live Error 277 `[FLog::Network]` / `RbxTransport` disconnect lines, plus test manually leaving to Home (`leaveUGCGameInternal`).
+- Shut down VM 0 cleanly before editing any code.
+
+### Phase 2 — Implement `src/roblox_logcat.rs` & Wire Into Backends
+- **New file `src/roblox_logcat.rs`:** Pure parser (`parse_roblox_logcat(&str) -> EngineSessionState`), zeroizing/in-memory only, plus unit tests using the exact live MuMu Android 15 captures (Joining, `Replicator created`, `onSessionHeartbeat`, `LuaApp` Home screen, `SignalRCoreError` non-disconnect guard, real game-server disconnect, empty/truncated logcat).
+- **`src/adb.rs` & `src/platform.rs`:** Add `probe_roblox_logcat(package)` (runs `logcat -d --pid=<pid> -v brief Roblox:V *:S`, bounded stdout cap & timeout).
+- **Merge order in `login_state()`:**
+  1. `Backgrounded` (OS ActivityManager) → return immediately.
+  2. `logcat` engine probe → gives authoritative `ExperienceActive` / `Loading` / `HomeScreen` / `ExperienceDisconnected`.
+  3. Visual OCR (only when enabled) → **always** overrides with `ExperienceBanned` / `ExperienceKicked` / `ExperienceDisconnected` / `LoggedOut` / `ChallengeRequired` if an error modal is on screen, but **cannot** downgrade a `logcat`-confirmed `ExperienceActive` to `Loading` or `Unknown`.
+
+### Phase 3 — Strip Hardcoded OCR Heuristics (`src/login_state.rs`)
+- Remove `gameplay_markers` and `generic_words` active-gameplay guessing from `classify_ocr()`.
+- Keep language-agnostic `extract_error_codes()`, explicit disconnect/kick/ban/login/challenge modals, and update unit tests cleanly.
+- Update `LoginState::ExperienceActive` label to `"Inside Roblox experience (engine verified)"` (no longer `"visual text evidence"`).
+
+### Phase 4 — Staggered Multi-VM Launch Queue & Network Guard (`src/monitor.rs`, `src/config/schema.rs`)
+- Add `global.launch_stagger_seconds` (default `15`, backwards-compatible serde default, configurable in `rejoiner config speed` and Cyber-HUD Settings).
+- Serialize cold launches across `--all` targets (releasing the slot early as soon as `ExperienceActive` / `Replicator created` is detected, or after `launch_stagger_seconds`).
+- Disable loading-stall kills once `ExperienceActive` is confirmed for the current PID.
+- Add lightweight pre-relaunch reachability check so brief local Wi-Fi drops pause in `waiting for network` instead of exhausting the `5-in-15m` cap.
+
+### Phase 5 — Static Verification, Live Multi-Game Tests & Release Prep
+- **Static checks (0 VMs running):** `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings` (Windows + WSL `aarch64-linux-android`), `cargo test --locked`, then `wsl --shutdown`.
+- **Live 1-VM tests:**
+  - *Steal An Egg* (`alt005`): confirms `ExperienceActive` within ~15s (never `Unknown`, never false `Loading` stall kill).
+  - *Blox Fruits* (`alt008`): confirms `ExperienceActive`, live Error 277 recovery, Home-screen (`stage:LuaApp`) auto-rejoin, and crash/zombie recovery.
+  - *Steal a Brainrot* (`alt006`): confirms `ExperienceActive` with zero game-specific code.
+- **Live 3-VM simultaneous startup test (`alt008` + `alt006` + `alt005`):** confirms staggered launch queue boots all 3 games cleanly without closing VMs or hitting loading-stall restart loops.
+- **Shutdown & Docs:** Shut down all VMs cleanly, sync `CHANGELOG.md` / `docs/ARCHITECTURE.md` / `docs/CONFIGURATION.md`, and stage release binaries only after user sign-off.
