@@ -16,6 +16,7 @@ mod paths;
 mod platform;
 mod process;
 mod roblox_api;
+mod roblox_logcat;
 mod tui;
 mod ui;
 mod uninstall;

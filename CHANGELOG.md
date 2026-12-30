@@ -1,5 +1,28 @@
 # Changelog
 
+## Hoho Rejoiner v0.2.0 (CLI v0.2.0 + Android APK v0.6.14) - 2026-12-30
+
+### Rust CLI (`v0.2.0` - Windows x64 + Android/Termux)
+
+- **Game-Agnostic Roblox Engine `logcat` Detection & Autonomous Live Game Title Display (`src/roblox_logcat.rs`, `src/roblox_api.rs`, `src/device.rs`, `src/adb.rs`, `src/platform.rs`, `src/mumu.rs`, `src/monitor.rs`, `src/commands.rs`):**
+  - Replaced game-specific OCR gameplay heuristics with authoritative Roblox engine `logcat` lifecycle parsing (`parse_roblox_logcat_info()`), confirming `InExperience` (`Replicator created`, `Assigned peer id`, `Connection accepted`, `onSessionHeartbeat`), `Joining` (`launchUGCGameInternal`, `stage:UGCGame`, `! Joining game`), `HomeScreen` (`stage:LuaApp`, `leaveUGCGameInternal`), and `Disconnected` (ignoring `CreatorOutput` and chat/presence `SignalR` sockets).
+  - Extracted the live `place_id` and `universe_id` directly from Roblox's native engine logs (`! Joining game '...' place <id>` and `GameJoinLoadTime`) and resolved real experience titles via Roblox's public Games API (`resolve_place_name_cached()`) — never copying saved config names into the live `EXPERIENCE` column.
+  - Added OS-level foreground classification (`classify_foreground_label()`) and `SessionProbe` across Windows MuMu/ADB, Non-Root Termux ADB, and Root Termux so the monitor `EXPERIENCE` column and `rejoiner login status` show the live progression cleanly: `VM starting...` -> `Home` -> `Roblox` / `Roblox (Home)` -> `Joining <Game>...` -> `<Live Detected Game>`.
+  - Visual OCR now serves strictly as an error/auth modal safety net (`Error 277/267/268`, Login, CAPTCHA) that can never downgrade an engine-verified live experience.
+- **Multi-VM Startup Queue, Live HUD Controls & Offline Network Guard (`src/monitor.rs`, `src/config/schema.rs`, `src/config/validate.rs`, `src/config/wizard.rs`):**
+  - Added configurable `launch_stagger_seconds` (Setup Step 7, default `15s`) with `LaunchQueue` so multi-VM cold starts stagger cleanly and release the slot early once `Replicator created` confirms entry.
+  - Added interactive live Monitor HUD controls (`↑/↓` select account, `P` pause/resume, `G` live game switcher, scrolling viewport for large account lists, `QUEUED` / `PAUSED` telemetry chips).
+  - Added `NetworkReachabilityCache` guard so host network outages pause recovery in `waiting for network` (`! NO NET`) without burning the 5-in-15m recovery budget.
+- **Verification & Live Testing:**
+  - Passed `cargo fmt --check`, Windows & WSL `aarch64-linux-android` `cargo clippy --locked --all-targets -- -D warnings`, and `cargo test --locked` (**189 passed, 0 failed**).
+  - Live-verified on MuMu Android 15 (VM 0 & VM 3): cold VM boot (`VM starting...` -> `Home` -> `Roblox` -> live-detected `[FREE 🎁] Blox Fruits` and `Steal An Egg`), `Roblox (Home)` (`stage:LuaApp`), backgrounded crash (`Home`), hard crash (`am force-stop`, 2s relaunch), and live Error 277 disconnect recovery (`iptables DROP`, 36s relaunch).
+
+### Android APK (`v0.6.14`, `versionCode = 20`)
+
+- **Offline Network Guard (`AndroidManifest.xml`, `RejoinAccessibilityService.kt`):**
+  - Added `android.permission.ACCESS_NETWORK_STATE` and `isNetworkAvailable()` (`ConnectivityManager` `NET_CAPABILITY_INTERNET` + `NET_CAPABILITY_VALIDATED`) before `performDisconnectRecovery()` so offline devices pause in `"Waiting for network…"` instead of burning the 5-in-15m recovery budget.
+- **Release-Signed & Verified Live:** Built with persistent release keystore (`9c7e6079...`), non-root only, `-dontobfuscate`, live-verified on MuMu Android 15 (auto-launch in 3s, Obsidian Floating HUD + notification, 38.3 MB Total PSS).
+
 ## Hoho Rejoiner v0.1.9 (CLI v0.1.9 + Android APK v0.6.13) - 2026-12-26
 
 ### Rust CLI (`v0.1.9` - Windows x64 + Android/Termux)

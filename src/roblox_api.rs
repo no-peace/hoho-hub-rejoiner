@@ -6,7 +6,9 @@
 
 use serde::Deserialize;
 use std::{
+    collections::HashMap,
     io::Read,
+    sync::{Mutex, OnceLock},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -181,6 +183,58 @@ pub fn verify_place_id(raw_place_id: &str) -> PlaceLookup {
             creator: String::new(),
         }),
     }
+}
+
+/// Resolve a live-detected Roblox Place ID (and optional Universe ID from engine logs)
+/// to the experience's real title using Roblox's public Games API, cached in memory
+/// so each Place ID is only queried once per process. Never reads config names.
+pub fn resolve_place_name_cached(place_id: &str, universe_id: Option<u64>) -> Option<String> {
+    let place_id = place_id.trim();
+    if place_id.is_empty()
+        || place_id.len() > 20
+        || !place_id.bytes().all(|b| b.is_ascii_digit())
+        || place_id.bytes().all(|b| b == b'0')
+    {
+        return None;
+    }
+
+    static PLACE_NAME_CACHE: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
+    let cache = PLACE_NAME_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(guard) = cache.lock() {
+        if let Some(cached) = guard.get(place_id) {
+            return Some(cached.clone());
+        }
+    }
+
+    // Fast path: when engine logs already provided universe_id, query games API directly.
+    let resolved = if let Some(uid) = universe_id.filter(|&id| id > 0) {
+        let agent = build_agent();
+        let games_url = format!("https://{ROBLOX_GAMES_HOST}/v1/games?universeIds={uid}");
+        fetch_json_text(&agent, &games_url)
+            .ok()
+            .and_then(|body| parse_game_detail(&body, place_id, uid))
+            .map(|info| info.name)
+            .filter(|name| !name.trim().is_empty())
+    } else {
+        None
+    }
+    .or_else(|| match verify_place_id(place_id) {
+        PlaceLookup::Valid(info)
+            if !info.name.trim().is_empty() && !info.name.starts_with("Experience ") =>
+        {
+            Some(info.name)
+        }
+        _ => None,
+    });
+
+    if let Some(ref name) = resolved {
+        if let Ok(mut guard) = cache.lock() {
+            if guard.len() < 256 {
+                guard.insert(place_id.to_owned(), name.clone());
+            }
+        }
+    }
+    resolved
 }
 
 /// Search Roblox experiences by name via Roblox's public Omni-Search API,

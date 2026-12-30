@@ -1,6 +1,6 @@
 # Windows / MuMuPlayer Controller
 
-The Windows build (`rejoiner-windows-x86_64-v0.1.9.exe`) discovers MuMuPlayer VMs via `mumu-cli.exe`, resolves live ADB endpoints from inventory, and monitors each assigned account independently (using non-blocking background VM connection workers so a booting, reopening, or stalled VM does not freeze other VMs or `Ctrl+C`).
+The Windows build (`rejoiner-windows-x86_64-v0.2.0.exe`) discovers MuMuPlayer VMs via `mumu-cli.exe`, resolves live ADB endpoints from inventory, and monitors each assigned account independently (using non-blocking background VM connection workers so a booting, reopening, or stalled VM does not freeze other VMs or `Ctrl+C`).
 
 ## Commands
 

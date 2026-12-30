@@ -79,6 +79,11 @@ enum MonitorInput {
     None,
     Resize,
     Stop,
+    SelectPrev,
+    SelectNext,
+    SelectIndex(usize),
+    TogglePause,
+    ChangeGame,
 }
 
 fn poll_monitor_input(timeout: Duration, running: &Arc<AtomicBool>) -> MonitorInput {
@@ -87,7 +92,7 @@ fn poll_monitor_input(timeout: Duration, running: &Arc<AtomicBool>) -> MonitorIn
         while event::poll(Duration::ZERO).unwrap_or(false) {
             match event::read() {
                 Ok(Event::Resize(_, _)) => {
-                    if signal != MonitorInput::Stop {
+                    if signal == MonitorInput::None {
                         signal = MonitorInput::Resize;
                     }
                 }
@@ -104,12 +109,30 @@ fn poll_monitor_input(timeout: Duration, running: &Arc<AtomicBool>) -> MonitorIn
                                 | KeyCode::Char('q')
                                 | KeyCode::Char('Q')
                                 | KeyCode::Esc
-                                | KeyCode::Enter
-                                | KeyCode::Char(' ')
                         );
                     if is_ctrl_c || is_stop_key {
                         running.store(false, Ordering::SeqCst);
-                        signal = MonitorInput::Stop;
+                        return MonitorInput::Stop;
+                    }
+                    if !key.modifiers.contains(KeyModifiers::CONTROL) {
+                        match key.code {
+                            KeyCode::Up | KeyCode::Char('k') | KeyCode::Char('K') => {
+                                return MonitorInput::SelectPrev;
+                            }
+                            KeyCode::Down | KeyCode::Char('j') | KeyCode::Char('J') => {
+                                return MonitorInput::SelectNext;
+                            }
+                            KeyCode::Char('p') | KeyCode::Char('P') => {
+                                return MonitorInput::TogglePause;
+                            }
+                            KeyCode::Char('g') | KeyCode::Char('G') => {
+                                return MonitorInput::ChangeGame;
+                            }
+                            KeyCode::Char(c @ '1'..='9') => {
+                                return MonitorInput::SelectIndex((c as usize) - ('1' as usize));
+                            }
+                            _ => {}
+                        }
                     }
                 }
                 _ => {}
@@ -117,6 +140,328 @@ fn poll_monitor_input(timeout: Duration, running: &Arc<AtomicBool>) -> MonitorIn
         }
     }
     signal
+}
+
+/// Serializes multi-VM cold launches so 3-4 Android VMs do not starve each other
+/// during startup. Releases early as soon as the launching target enters a live game.
+#[derive(Default)]
+struct LaunchQueue {
+    holder: Option<(String, Instant)>,
+}
+
+impl LaunchQueue {
+    fn try_acquire(&mut self, name: &str, now: Instant, stagger: Duration) -> bool {
+        if stagger.is_zero() {
+            return true;
+        }
+        if let Some((ref current, started_at)) = self.holder {
+            if current == name {
+                return true;
+            }
+            if now.saturating_duration_since(started_at) < stagger {
+                return false;
+            }
+        }
+        self.holder = Some((name.to_owned(), now));
+        true
+    }
+
+    fn release_if_holder(&mut self, name: &str) {
+        if self
+            .holder
+            .as_ref()
+            .is_some_and(|(current, _)| current == name)
+        {
+            self.holder = None;
+        }
+    }
+}
+
+/// Lightweight cached TCP reachability probe to avoid burning the 5-in-15m recovery
+/// budget during brief host Wi-Fi / ISP outages.
+struct NetworkReachabilityCache {
+    last_checked: Option<Instant>,
+    last_result: bool,
+}
+
+impl NetworkReachabilityCache {
+    fn new() -> Self {
+        Self {
+            last_checked: None,
+            last_result: true,
+        }
+    }
+
+    fn is_roblox_reachable(&mut self, now: Instant) -> bool {
+        const TTL: Duration = Duration::from_secs(10);
+        if let Some(checked) = self.last_checked {
+            if now.saturating_duration_since(checked) < TTL {
+                return self.last_result;
+            }
+        }
+        let reachable = std::net::ToSocketAddrs::to_socket_addrs(&("www.roblox.com", 443))
+            .ok()
+            .and_then(|mut addrs| addrs.next())
+            .is_some_and(|addr| {
+                std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(3)).is_ok()
+            });
+        self.last_checked = Some(now);
+        self.last_result = reachable;
+        reachable
+    }
+}
+
+fn target_game_display(target: &TargetConfig) -> String {
+    let trimmed = target.game.trim();
+    if !trimmed.is_empty() {
+        trimmed.to_owned()
+    } else if !target.private_link.is_empty() {
+        "Private Server".to_owned()
+    } else if !target.place_id.is_empty() {
+        format!("Place {}", target.place_id)
+    } else {
+        "Roblox".to_owned()
+    }
+}
+
+/// Format the live OS/engine-detected EXPERIENCE column text without ever copying config names.
+/// Progression: `VM starting...` -> `Home` -> `Roblox` / `Roblox (Home)` -> `Joining <Game>...` -> `<Detected Game>`.
+fn format_live_experience(
+    probe: &crate::device::SessionProbe,
+    cached_place_id: Option<&str>,
+    cached_game_name: Option<&str>,
+) -> String {
+    use crate::login_state::LoginState;
+
+    let live_name = probe.detected_game_name.as_deref().or(cached_game_name);
+    let live_place = probe.detected_place_id.as_deref().or(cached_place_id);
+
+    match probe.state {
+        LoginState::ExperienceActive => match (live_name, live_place) {
+            (Some(name), _) => name.to_owned(),
+            (None, Some(pid)) => format!("Place {pid}"),
+            (None, None) => "In Roblox experience".to_owned(),
+        },
+        LoginState::Loading => match (live_name, live_place) {
+            (Some(name), _) => format!("Joining {name}..."),
+            (None, Some(pid)) => format!("Joining Place {pid}..."),
+            (None, None) => "Roblox".to_owned(),
+        },
+        LoginState::HomeScreen => "Roblox (Home)".to_owned(),
+        LoginState::Backgrounded => probe
+            .foreground_label
+            .clone()
+            .unwrap_or_else(|| "Home".to_owned()),
+        LoginState::ExperienceDisconnected => "Disconnected".to_owned(),
+        LoginState::ExperienceKicked => "Kicked".to_owned(),
+        LoginState::ExperienceBanned => "Banned".to_owned(),
+        LoginState::LoggedOut => "Logged out".to_owned(),
+        LoginState::ChallengeRequired => "Verification / CAPTCHA".to_owned(),
+        LoginState::NetworkError => "Network error".to_owned(),
+        LoginState::LikelyLoggedIn | LoginState::Unknown => "Roblox".to_owned(),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn handle_monitor_input(
+    sig: MonitorInput,
+    targets: &mut [Runtime],
+    selected_enabled_idx: &mut usize,
+    config_games: &mut std::collections::BTreeMap<String, String>,
+    global: &GlobalConfig,
+    paths: &AppPaths,
+    launch_queue: &mut LaunchQueue,
+    webhook: &mut WebhookClient,
+    started_at: Instant,
+    in_hud: bool,
+    activity: &mut VecDeque<(ui::Tone, String)>,
+) {
+    let enabled_positions: Vec<usize> = targets
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, rt)| rt.target.enabled.then_some(idx))
+        .collect();
+    if enabled_positions.is_empty() {
+        *selected_enabled_idx = 0;
+        return;
+    }
+    let count = enabled_positions.len();
+    if *selected_enabled_idx >= count {
+        *selected_enabled_idx = count - 1;
+    }
+
+    match sig {
+        MonitorInput::SelectPrev => {
+            *selected_enabled_idx = if *selected_enabled_idx == 0 {
+                count - 1
+            } else {
+                *selected_enabled_idx - 1
+            };
+        }
+        MonitorInput::SelectNext => {
+            *selected_enabled_idx = (*selected_enabled_idx + 1) % count;
+        }
+        MonitorInput::SelectIndex(idx) => {
+            if idx < count {
+                *selected_enabled_idx = idx;
+            }
+        }
+        MonitorInput::TogglePause => {
+            let target_pos = enabled_positions[*selected_enabled_idx];
+            let runtime = &mut targets[target_pos];
+            if runtime.user_paused {
+                runtime.user_paused = false;
+                runtime.terminal_stopped = false;
+                runtime.state.consecutive_failures = 0;
+                runtime.consecutive_launch_failures = 0;
+                runtime.recent_recovery_timestamps.clear();
+                runtime.state.last_error.clear();
+                runtime.cooldown_until = None;
+                runtime.session_recovery_until = None;
+                runtime.state.state = "starting".into();
+                let msg = format!("{} · Resumed monitoring", runtime.target.name);
+                push_activity(activity, started_at, in_hud, ui::Tone::Green, msg.clone());
+                let _ = append_event(paths, &msg);
+            } else {
+                runtime.user_paused = true;
+                launch_queue.release_if_holder(&runtime.target.name);
+                runtime.state.state = "paused (manual)".into();
+                runtime.state.last_error.clear();
+                let msg = format!(
+                    "{} · Paused manually (press P to resume)",
+                    runtime.target.name
+                );
+                push_activity(activity, started_at, in_hud, ui::Tone::Amber, msg.clone());
+                let _ = append_event(paths, &msg);
+            }
+        }
+        MonitorInput::ChangeGame => {
+            let target_pos = enabled_positions[*selected_enabled_idx];
+            let account_name = targets[target_pos].target.name.clone();
+            let current_game = targets[target_pos].state.game.clone();
+            match crate::config::prompt_live_game_change(&account_name, &current_game, config_games)
+            {
+                Ok(Some(dest)) => {
+                    let runtime = &mut targets[target_pos];
+                    dest.apply_to(&mut runtime.target);
+                    runtime.state.game = target_game_display(&runtime.target);
+                    if !dest.place_id.is_empty() && !dest.game.trim().is_empty() {
+                        config_games.insert(dest.game.clone(), dest.place_id.clone());
+                    }
+
+                    // Persist the new destination to config.json without interrupting other accounts.
+                    if let Ok(mut disk_cfg) = AppConfig::load(&paths.config_file) {
+                        if let Some(saved) = disk_cfg
+                            .targets
+                            .iter_mut()
+                            .find(|t| t.name == runtime.target.name)
+                        {
+                            dest.apply_to(saved);
+                        }
+                        if !dest.place_id.is_empty() && !dest.game.trim().is_empty() {
+                            disk_cfg
+                                .games
+                                .insert(dest.game.clone(), dest.place_id.clone());
+                        }
+                        if let Err(err) = disk_cfg.save(&paths.config_file) {
+                            push_activity(
+                                activity,
+                                started_at,
+                                in_hud,
+                                ui::Tone::Amber,
+                                format!(
+                                    "{} · Switched live, but config save failed: {err:#}",
+                                    runtime.target.name
+                                ),
+                            );
+                        }
+                    }
+
+                    // Reset recovery/pause counters and launch the newly confirmed game immediately.
+                    runtime.user_paused = false;
+                    runtime.terminal_stopped = false;
+                    runtime.state.consecutive_failures = 0;
+                    runtime.consecutive_launch_failures = 0;
+                    runtime.recent_recovery_timestamps.clear();
+                    runtime.session_disconnect_checks = 0;
+                    runtime.home_screen_checks = 0;
+                    runtime.backgrounded_checks = 0;
+                    runtime.loading_screen_since = None;
+                    runtime.loading_stall_detected = false;
+                    runtime.session_verified_active = false;
+                    runtime.session_probe_invalidated |= runtime.session_probe.is_some();
+                    runtime.last_session_observation = None;
+                    runtime.last_session_observation_at = None;
+                    runtime.cooldown_until = None;
+                    runtime.session_recovery_until = None;
+                    runtime.missed_checks = 0;
+                    runtime.launch_on_start = false;
+
+                    let _ = runtime.backend.force_stop(&runtime.target.package);
+                    let now = Instant::now();
+                    match runtime.backend.launch(&runtime.target) {
+                        Ok(()) => {
+                            runtime.pending_launch_accepted = true;
+                            runtime.pending_launch_was_cold = true;
+                            runtime.loading_until =
+                                Some(now + Duration::from_secs(global.loading_timeout_seconds));
+                            runtime.state.state = "launching".into();
+                            runtime.state.experience = "Launching new game...".into();
+                            runtime.state.last_error.clear();
+                            let detail = format!(
+                                "{} · Switched game to {} and launched",
+                                runtime.target.name,
+                                dest.summary()
+                            );
+                            push_activity(
+                                activity,
+                                started_at,
+                                in_hud,
+                                ui::Tone::Green,
+                                detail.clone(),
+                            );
+                            let _ = webhook.notify(
+                                "Switched Roblox game",
+                                &detail,
+                                &format!("game-switch:{}", runtime.target.name),
+                            );
+                            let _ = append_event(paths, &detail);
+                        }
+                        Err(err) => {
+                            runtime.state.state = "cooldown".into();
+                            runtime.state.last_error =
+                                format!("Game switch launch failed: {err:#}");
+                            runtime.cooldown_until = Some(now + retry_delay(global, 1));
+                            let detail = format!(
+                                "{} · Saved {} but launch failed: {err:#}",
+                                runtime.target.name,
+                                dest.summary()
+                            );
+                            push_activity(
+                                activity,
+                                started_at,
+                                in_hud,
+                                ui::Tone::Amber,
+                                detail.clone(),
+                            );
+                            let _ = append_event(paths, &detail);
+                        }
+                    }
+                }
+                Ok(None) => {}
+                Err(err) => {
+                    push_activity(
+                        activity,
+                        started_at,
+                        in_hud,
+                        ui::Tone::Amber,
+                        format!("{account_name} · Game switch error: {err:#}"),
+                    );
+                }
+            }
+        }
+        MonitorInput::None | MonitorInput::Resize | MonitorInput::Stop => {}
+    }
 }
 
 fn push_activity(
@@ -146,6 +491,7 @@ fn push_activity(
 struct TargetStatus {
     name: String,
     package: String,
+    game: String,
     experience: String,
     enabled: bool,
     state: String,
@@ -169,14 +515,23 @@ struct Runtime {
     target: TargetConfig,
     backend: Arc<dyn DeviceBackend>,
     state: TargetStatus,
-    session_probe: Option<Receiver<Result<crate::login_state::LoginState, String>>>,
+    session_probe: Option<Receiver<Result<crate::device::SessionProbe, String>>>,
     last_session_probe: Option<Instant>,
     session_probe_started_at: Option<Instant>,
     session_probe_invalidated: bool,
     last_session_observation: Option<crate::login_state::LoginState>,
     last_session_observation_at: Option<Instant>,
+    /// Live Place ID detected from Roblox engine `logcat` for the current session (never config).
+    detected_place_id: Option<String>,
+    /// Live experience title resolved from `detected_place_id` via Roblox API (never config).
+    detected_game_name: Option<String>,
     loading_screen_since: Option<Instant>,
     loading_stall_detected: bool,
+    /// True once `logcat` confirms `ExperienceActive` for the current running process.
+    /// Prevents false loading-stall kills while already connected to a live server.
+    session_verified_active: bool,
+    /// True when the user manually paused this account inside the live Monitor HUD (`P`).
+    user_paused: bool,
     session_disconnect_checks: u32,
     home_screen_checks: u32,
     backgrounded_checks: u32,
@@ -235,6 +590,7 @@ pub fn run(
     // The control server acquires the single-instance lock before monitoring.
     // A selected launch is queued for the monitor loop instead of performing
     // device I/O here, so a temporary startup disconnect cannot abort monitoring.
+    let mut config_games = config.games.clone();
     let mut targets: Vec<Runtime> = config
         .targets
         .into_iter()
@@ -244,11 +600,13 @@ pub fn run(
             let launch_on_start = initial_target
                 .as_ref()
                 .is_some_and(|initial| initial.name == target.name);
+            let game_label = target_game_display(&target);
             Runtime {
                 backend: Arc::from(backend),
                 state: TargetStatus {
                     name: target.name.clone(),
                     package: target.package.clone(),
+                    game: game_label,
                     experience: "not checked".into(),
                     enabled,
                     state: if !enabled { "disabled" } else { "starting" }.into(),
@@ -264,8 +622,12 @@ pub fn run(
                 session_probe_invalidated: false,
                 last_session_observation: None,
                 last_session_observation_at: None,
+                detected_place_id: None,
+                detected_game_name: None,
                 loading_screen_since: None,
                 loading_stall_detected: false,
+                session_verified_active: false,
+                user_paused: false,
                 session_disconnect_checks: 0,
                 home_screen_checks: 0,
                 backgrounded_checks: 0,
@@ -349,9 +711,9 @@ pub fn run(
             format!(
                 "Monitoring {enabled_count} account(s) · {}",
                 if ocr_enabled {
-                    "Process + OCR active"
+                    "Engine logcat + OCR active"
                 } else {
-                    "Process checks active"
+                    "Engine logcat active"
                 }
             ),
         );
@@ -364,6 +726,7 @@ pub fn run(
             0,
             &activity,
             ocr_enabled,
+            Some(0),
         );
     }
 
@@ -443,6 +806,10 @@ pub fn run(
     let mut last_snapshot = Instant::now();
     let mut last_dashboard = String::new();
     let mut all_targets_stopped = false;
+    let mut selected_enabled_idx: usize = 0;
+    let mut launch_queue = LaunchQueue::default();
+    let mut net_cache = NetworkReachabilityCache::new();
+    let launch_stagger = Duration::from_secs(config.global.launch_stagger_seconds);
     let mut last_terminal_size = if io::stdout().is_terminal() {
         crossterm::terminal::size().ok()
     } else {
@@ -458,12 +825,44 @@ pub fn run(
             started_at.elapsed().as_secs(),
             &activity,
             ocr_enabled,
+            in_hud.then_some(selected_enabled_idx),
         );
         last_dashboard = dashboard;
     }
     while running.load(Ordering::SeqCst) {
-        if in_hud && poll_monitor_input(Duration::ZERO, &running) == MonitorInput::Stop {
-            break;
+        if in_hud {
+            let sig = poll_monitor_input(Duration::ZERO, &running);
+            if sig == MonitorInput::Stop {
+                break;
+            }
+            if sig != MonitorInput::None {
+                handle_monitor_input(
+                    sig,
+                    &mut targets,
+                    &mut selected_enabled_idx,
+                    &mut config_games,
+                    &config.global,
+                    paths,
+                    &mut launch_queue,
+                    &mut webhook,
+                    started_at,
+                    in_hud,
+                    &mut activity,
+                );
+                let dashboard = status_text(&targets);
+                render_status(
+                    hud_guard.as_mut(),
+                    &targets,
+                    &dashboard,
+                    &last_dashboard,
+                    started_at.elapsed().as_secs(),
+                    &activity,
+                    ocr_enabled,
+                    Some(selected_enabled_idx),
+                );
+                last_dashboard = dashboard;
+                last_status = Instant::now();
+            }
         }
         let now = Instant::now();
         let any_active_target = targets.iter().any(|runtime| {
@@ -490,6 +889,7 @@ pub fn run(
                     started_at.elapsed().as_secs(),
                     &activity,
                     ocr_enabled,
+                    in_hud.then_some(selected_enabled_idx),
                 );
             }
             let _ = append_event(
@@ -503,6 +903,12 @@ pub fn run(
                 continue;
             }
             if runtime.terminal_stopped {
+                launch_queue.release_if_holder(&runtime.target.name);
+                continue;
+            }
+            if runtime.user_paused {
+                launch_queue.release_if_holder(&runtime.target.name);
+                runtime.state.state = "paused (manual)".into();
                 continue;
             }
             if matches!(
@@ -516,7 +922,8 @@ pub fn run(
             }
             if let Some(receiver) = runtime.session_probe.take() {
                 match receiver.try_recv() {
-                    Ok(Ok(observation)) => {
+                    Ok(Ok(probe)) => {
+                        let observation = probe.state;
                         if !session_probe_result_is_usable(
                             runtime.session_probe_invalidated,
                             runtime.session_probe_started_at,
@@ -524,9 +931,9 @@ pub fn run(
                         ) {
                             // An interrupted or late result must not revive an expired observation.
                             runtime.state.experience = if runtime.session_probe_invalidated {
-                                "unknown (visual probe invalidated by device error)".into()
+                                "unknown (probe invalidated by device error)".into()
                             } else {
-                                "unknown (visual probe timed out)".into()
+                                "unknown (probe timed out)".into()
                             };
                             runtime.last_session_observation = None;
                             runtime.last_session_observation_at = None;
@@ -534,16 +941,35 @@ pub fn run(
                             runtime.home_screen_checks = 0;
                             runtime.backgrounded_checks = 0;
                         } else {
+                            // Update live engine-detected Place ID / game name (never copied from config).
+                            if matches!(
+                                observation,
+                                crate::login_state::LoginState::HomeScreen
+                                    | crate::login_state::LoginState::Backgrounded
+                                    | crate::login_state::LoginState::LoggedOut
+                            ) {
+                                runtime.detected_place_id = None;
+                                runtime.detected_game_name = None;
+                            } else {
+                                if let Some(pid) = probe.detected_place_id.clone() {
+                                    if runtime.detected_place_id.as_deref() != Some(pid.as_str()) {
+                                        runtime.detected_game_name = None;
+                                    }
+                                    runtime.detected_place_id = Some(pid);
+                                }
+                                if let Some(name) = probe.detected_game_name.clone() {
+                                    runtime.detected_game_name = Some(name);
+                                }
+                            }
+
                             let (new_kick_observation, kick_latched) =
                                 kick_screen_transition(runtime.session_kick_latched, observation);
                             runtime.session_kick_latched = kick_latched;
-                            runtime.state.experience = if !ocr_enabled
-                                && observation == crate::login_state::LoginState::Unknown
-                            {
-                                "not checked".into()
-                            } else {
-                                observation.label().to_owned()
-                            };
+                            runtime.state.experience = format_live_experience(
+                                &probe,
+                                runtime.detected_place_id.as_deref(),
+                                runtime.detected_game_name.as_deref(),
+                            );
                             if observation == crate::login_state::LoginState::ExperienceActive {
                                 if recovery_can_be_confirmed(
                                     &runtime.state.state,
@@ -577,6 +1003,8 @@ pub fn run(
                             runtime.last_session_observation_at = Some(now);
                             match observation {
                                 crate::login_state::LoginState::ExperienceActive => {
+                                    runtime.session_verified_active = true;
+                                    launch_queue.release_if_holder(&runtime.target.name);
                                     runtime.session_disconnect_checks = 0;
                                     runtime.home_screen_checks = 0;
                                     runtime.backgrounded_checks = 0;
@@ -587,10 +1015,16 @@ pub fn run(
                                     runtime.session_disconnect_checks = 0;
                                     runtime.home_screen_checks = 0;
                                     runtime.backgrounded_checks = 0;
-                                    let since = *runtime.loading_screen_since.get_or_insert(now);
-                                    let stall_limit = loading_stall_timeout(&config.global);
-                                    if now.duration_since(since) >= stall_limit {
-                                        runtime.loading_stall_detected = true;
+                                    if !runtime.session_verified_active {
+                                        let since =
+                                            *runtime.loading_screen_since.get_or_insert(now);
+                                        let stall_limit = loading_stall_timeout(&config.global);
+                                        if now.duration_since(since) >= stall_limit {
+                                            runtime.loading_stall_detected = true;
+                                        }
+                                    } else {
+                                        runtime.loading_screen_since = None;
+                                        runtime.loading_stall_detected = false;
                                     }
                                 }
                                 crate::login_state::LoginState::ExperienceDisconnected
@@ -1119,12 +1553,16 @@ pub fn run(
                 runtime.missed_checks = 0;
                 runtime.loading_until = None;
                 runtime.cooldown_until = None;
-                if runtime.state.experience == "not available (Roblox process absent)" {
-                    runtime.state.experience = if ocr_enabled {
-                        "checking Roblox screen".into()
-                    } else {
-                        "not checked".into()
-                    };
+                if matches!(
+                    runtime.state.experience.as_str(),
+                    "" | "not checked"
+                        | "Home"
+                        | "Settings"
+                        | "VM starting..."
+                        | "Waiting for launch slot"
+                        | "not available (Roblox process absent)"
+                ) {
+                    runtime.state.experience = "Roblox".into();
                 }
                 let session_recovery_paused = runtime.state.state.starts_with("paused");
                 {
@@ -1182,6 +1620,10 @@ pub fn run(
                                     ),
                                 );
                             }
+                        } else if !trigger_backgrounded && !net_cache.is_roblox_reachable(now) {
+                            runtime.state.state = "waiting for network".into();
+                            runtime.state.last_error =
+                                "Internet / Roblox unreachable; waiting before rejoining...".into();
                         } else if !try_record_recovery(&mut runtime.recent_recovery_timestamps, now)
                         {
                             let cause = if trigger_disconnect {
@@ -1207,6 +1649,7 @@ pub fn run(
                             };
                             match recovery {
                                 Ok(()) => {
+                                    runtime.session_verified_active = false;
                                     runtime.session_probe_invalidated |=
                                         runtime.session_probe.is_some();
                                     runtime.last_session_observation = None;
@@ -1399,7 +1842,7 @@ pub fn run(
                             .name(format!("session-probe-{}", runtime.target.name))
                             .spawn(move || {
                                 let result = backend
-                                    .login_state(&package)
+                                    .session_probe(&package)
                                     .map_err(|error| format!("{error:#}"));
                                 let _ = sender.send(result);
                             }) {
@@ -1422,7 +1865,15 @@ pub fn run(
             runtime.running_since = None;
             runtime.loading_screen_since = None;
             runtime.loading_stall_detected = false;
-            runtime.state.experience = "not available (Roblox process absent)".into();
+            runtime.session_verified_active = false;
+            runtime.detected_place_id = None;
+            runtime.detected_game_name = None;
+            let fg_pkg = runtime.backend.foreground_package().ok().flatten();
+            runtime.state.experience = crate::roblox_logcat::classify_foreground_label(
+                fg_pkg.as_deref(),
+                &runtime.target.package,
+            )
+            .unwrap_or_else(|| "Home".to_owned());
             {
                 runtime.last_session_observation = None;
                 runtime.last_session_observation_at = None;
@@ -1547,6 +1998,13 @@ pub fn run(
             if was_running {
                 runtime.state.state = "running".into();
                 runtime.missed_checks = 0;
+                continue;
+            }
+            if enabled_count > 1
+                && !launch_queue.try_acquire(&runtime.target.name, now, launch_stagger)
+            {
+                runtime.state.state = "queued".into();
+                runtime.state.experience = "Waiting for launch slot".into();
                 continue;
             }
             let is_initial_launch = runtime.launch_on_start;
@@ -1685,6 +2143,7 @@ pub fn run(
                     uptime_secs,
                     &activity,
                     ocr_enabled,
+                    in_hud.then_some(selected_enabled_idx),
                 );
             }
             if status_changed {
@@ -1730,12 +2189,42 @@ pub fn run(
                                 started_at.elapsed().as_secs(),
                                 &activity,
                                 ocr_enabled,
+                                Some(selected_enabled_idx),
                             );
                             last_dashboard = dashboard;
                             last_status = Instant::now();
                             continue;
                         }
                         MonitorInput::None => {}
+                        other => {
+                            handle_monitor_input(
+                                other,
+                                &mut targets,
+                                &mut selected_enabled_idx,
+                                &mut config_games,
+                                &config.global,
+                                paths,
+                                &mut launch_queue,
+                                &mut webhook,
+                                started_at,
+                                in_hud,
+                                &mut activity,
+                            );
+                            let dashboard = status_text(&targets);
+                            render_status(
+                                hud_guard.as_mut(),
+                                &targets,
+                                &dashboard,
+                                &last_dashboard,
+                                started_at.elapsed().as_secs(),
+                                &activity,
+                                ocr_enabled,
+                                Some(selected_enabled_idx),
+                            );
+                            last_dashboard = dashboard;
+                            last_status = Instant::now();
+                            continue;
+                        }
                     }
                 } else {
                     thread::park_timeout(step);
@@ -1758,6 +2247,7 @@ pub fn run(
                         started_at.elapsed().as_secs(),
                         &activity,
                         ocr_enabled,
+                        in_hud.then_some(selected_enabled_idx),
                     );
                     last_dashboard = dashboard;
                     last_status = Instant::now();
@@ -2051,6 +2541,9 @@ fn record_background_vm_transition(runtime: &mut Runtime, now: Instant, error: &
         "starting"
     }
     .into();
+    runtime.state.experience = "VM starting...".into();
+    runtime.detected_place_id = None;
+    runtime.detected_game_name = None;
     runtime.state.last_error = detail;
     runtime.session_probe_invalidated |= runtime.session_probe.is_some();
     runtime.last_session_observation = None;
@@ -2392,6 +2885,7 @@ fn status_dashboard_hud(
     uptime_secs: u64,
     activity: &VecDeque<(ui::Tone, String)>,
     ocr_enabled: bool,
+    selected_idx: Option<usize>,
 ) -> String {
     let (cols, rows) = crossterm::terminal::size().unwrap_or((84, 24));
     let enabled_states: Vec<&TargetStatus> = targets
@@ -2405,6 +2899,7 @@ fn status_dashboard_hud(
         uptime_secs,
         &activity_vec,
         ocr_enabled,
+        selected_idx,
         cols,
         rows,
     )
@@ -2415,6 +2910,7 @@ fn status_dashboard_hud_for_size(
     uptime_secs: u64,
     activity: &[(ui::Tone, String)],
     ocr_enabled: bool,
+    selected_idx: Option<usize>,
     cols: u16,
     rows: u16,
 ) -> String {
@@ -2436,9 +2932,14 @@ fn status_dashboard_hud_for_size(
         .filter(|s| {
             matches!(
                 s.state.as_str(),
-                "rejoining" | "launching" | "suspect" | "restarting VM"
+                "rejoining" | "launching" | "suspect" | "restarting VM" | "reopening VM"
             )
         })
+        .count();
+    let queued = targets.iter().filter(|s| s.state == "queued").count();
+    let manual_paused = targets
+        .iter()
+        .filter(|s| s.state == "paused (manual)")
         .count();
     let failed = targets.iter().filter(|s| needs_attention(&s.state)).count();
 
@@ -2479,15 +2980,26 @@ fn status_dashboard_hud_for_size(
     if recovering > 0 {
         chips.push((format!("RECOVERING {recovering}"), ui::Tone::Amber));
     }
+    if queued > 0 {
+        chips.push((format!("QUEUED {queued}"), ui::Tone::Cyan));
+    }
+    if manual_paused > 0 {
+        chips.push((format!("PAUSED {manual_paused}"), ui::Tone::Amber));
+    }
     if failed > 0 {
         chips.push((format!("ATTENTION {failed}"), ui::Tone::Red));
     }
     chips.push((
-        if ocr_enabled { "OCR ON" } else { "PROCESS" }.to_owned(),
+        if ocr_enabled {
+            "ENGINE + OCR"
+        } else {
+            "ENGINE"
+        }
+        .to_owned(),
         if ocr_enabled {
             ui::Tone::Violet
         } else {
-            ui::Tone::Muted
+            ui::Tone::Cyan
         },
     ));
     let mut chip_row = String::new();
@@ -2545,7 +3057,14 @@ fn status_dashboard_hud_for_size(
     lines.push(border_mid.clone());
 
     let mut body_rows: Vec<String> = Vec::new();
-    for state in targets {
+    let clamped_selected =
+        selected_idx.and_then(|idx| (!targets.is_empty()).then_some(idx.min(targets.len() - 1)));
+    let mut selected_body_row: usize = 0;
+    for (idx, state) in targets.iter().enumerate() {
+        let is_selected = clamped_selected == Some(idx);
+        if is_selected {
+            selected_body_row = body_rows.len();
+        }
         let (status_label, tone) = match state.state.as_str() {
             "running" => ("● RUNNING", ui::Tone::Green),
             "fixed" => ("✓ FIXED", ui::Tone::Green),
@@ -2553,10 +3072,13 @@ fn status_dashboard_hud_for_size(
             "restarting VM" => ("◌ RESTARTING", ui::Tone::Amber),
             "reopening VM" => ("◌ REOPENING VM", ui::Tone::Amber),
             "launching" => ("◌ LAUNCHING", ui::Tone::Cyan),
+            "queued" => ("◌ QUEUED", ui::Tone::Cyan),
             "suspect" => ("◌ CHECKING", ui::Tone::Amber),
             "cooldown" => ("! RETRY WAIT", ui::Tone::Amber),
+            "waiting for network" => ("! NO NET", ui::Tone::Amber),
             "recovery unconfirmed" => ("! UNCONFIRMED", ui::Tone::Amber),
             "unavailable" | "device unavailable" => ("! OFFLINE", ui::Tone::Red),
+            "paused (manual)" => ("⏸ PAUSED", ui::Tone::Amber),
             "paused" | "paused (VM stop failed)" | "paused (force-stop failed)" => {
                 ("✕ PAUSED", ui::Tone::Red)
             }
@@ -2565,19 +3087,26 @@ fn status_dashboard_hud_for_size(
             }
             _ => ("· WAITING", ui::Tone::Muted),
         };
-        let experience = if state.state == "fixed" {
-            "Active experience"
-        } else if state.state == "rejoining" {
+        let experience = if state.state == "rejoining" {
             "Verifying reconnect"
         } else if state.state == "recovery unconfirmed" {
             "Reconnect unconfirmed"
         } else if !state.experience.is_empty() {
             state.experience.as_str()
+        } else if state.state == "fixed" {
+            "In Roblox experience"
         } else {
             "Waiting for status"
         };
 
-        let acc_col = hud_pad_right(&state.name, name_w);
+        let acc_display = if is_selected {
+            format!("▸ {}", state.name)
+        } else if clamped_selected.is_some() {
+            format!("  {}", state.name)
+        } else {
+            state.name.clone()
+        };
+        let acc_col = hud_pad_right(&acc_display, name_w);
         let st_col = hud_pad_right(status_label, status_w);
         let joins_col = hud_pad_left(&state.launches_started.to_string(), launch_w);
         let exp_col = hud_pad_right(experience, exp_w);
@@ -2589,12 +3118,22 @@ fn status_dashboard_hud_for_size(
             + 2
             + crate::tui::display_width(&exp_col);
         let row_pad = inner.saturating_sub(used + 4);
+        let acc_tone = if is_selected {
+            ui::Tone::Cyan
+        } else {
+            ui::Tone::Bright
+        };
+        let exp_tone = if is_selected {
+            ui::Tone::Bright
+        } else {
+            ui::Tone::Muted
+        };
         body_rows.push(format!(
             "{bar}  {}  {}  {}  {}{}  {bar}",
-            ui::style_fg(ui::Tone::Bright, true, &acc_col),
+            ui::style_fg(acc_tone, true, &acc_col),
             ui::style_fg(tone, true, &st_col),
             ui::style_fg(ui::Tone::Violet, true, &joins_col),
-            ui::style_fg(ui::Tone::Muted, false, &exp_col),
+            ui::style_fg(exp_tone, false, &exp_col),
             " ".repeat(row_pad)
         ));
 
@@ -2632,19 +3171,30 @@ fn status_dashboard_hud_for_size(
     let body_budget = available_middle.saturating_sub(activity_chrome);
 
     if body_budget == 0 {
-        if let Some(first) = body_rows.into_iter().next() {
-            lines.push(first);
+        if let Some(row) = body_rows
+            .get(selected_body_row)
+            .or_else(|| body_rows.first())
+        {
+            lines.push(row.clone());
         }
     } else if body_rows.len() <= body_budget {
         lines.extend(body_rows);
     } else {
-        let shown = body_budget.saturating_sub(1);
-        let hidden = body_rows.len().saturating_sub(shown);
-        lines.extend(body_rows.into_iter().take(shown));
-        let overflow = hud_truncate(
-            &format!("… +{hidden} more row(s) — enlarge terminal to view"),
-            inner.saturating_sub(4),
-        );
+        let shown = body_budget.saturating_sub(1).max(1);
+        let max_start = body_rows.len().saturating_sub(shown);
+        let start = selected_body_row.saturating_sub(shown / 2).min(max_start);
+        let end = (start + shown).min(body_rows.len());
+        let above = start;
+        let below = body_rows.len().saturating_sub(end);
+        lines.extend(body_rows.into_iter().skip(start).take(shown));
+        let overflow_msg = match (above > 0, below > 0) {
+            (true, true) => {
+                format!("▲ +{above} above · ▼ +{below} below — ↑↓ scroll to view more row(s)")
+            }
+            (true, false) => format!("▲ +{above} more row(s) above — ↑ to scroll"),
+            _ => format!("▼ +{below} more row(s) below — ↓ to scroll"),
+        };
+        let overflow = hud_truncate(&overflow_msg, inner.saturating_sub(4));
         let overflow_pad = inner.saturating_sub(crate::tui::display_width(&overflow) + 4);
         lines.push(format!(
             "{bar}  {}{}  {bar}",
@@ -2690,12 +3240,22 @@ fn status_dashboard_hud_for_size(
         }
     }
 
-    // Interactive Stop Monitor bar (visible action right inside the HUD)
+    // Context-aware live action bar for the currently selected account
     lines.push(border_mid.clone());
     let stop_pill_text = "■ STOP MONITOR";
     let stop_pill_w = crate::tui::display_width(stop_pill_text) + 2;
+    let selected_action_plain = if let Some(sel) = clamped_selected.and_then(|i| targets.get(i)) {
+        let pause_action = if sel.state == "paused (manual)" {
+            "[P] Resume"
+        } else {
+            "[P] Pause"
+        };
+        format!("▸ {} · {pause_action} · [G] Switch Game", sel.name)
+    } else {
+        "▸ Live Monitor Active".to_owned()
+    };
     let stop_left_plain = hud_truncate(
-        "▸ [S / ESC / ENTER]  Stop Monitoring & Return to Menu",
+        &selected_action_plain,
         inner.saturating_sub(stop_pill_w + 6),
     );
     let stop_left_w = crate::tui::display_width(&stop_left_plain);
@@ -2704,23 +3264,26 @@ fn status_dashboard_hud_for_size(
         let stop_gap = inner.saturating_sub(stop_left_w + stop_pill_w + 4);
         lines.push(format!(
             "{bar}  {}{}{}  {bar}",
-            ui::style_fg(ui::Tone::Red, true, &stop_left_plain),
+            ui::style_fg(ui::Tone::Cyan, true, &stop_left_plain),
             " ".repeat(stop_gap),
             ui::pill(ui::Tone::Red, stop_pill_text)
         ));
     } else {
-        let stop_clipped = hud_truncate("▸ [S / ESC] Stop Monitor", inner.saturating_sub(4));
+        let stop_clipped = hud_truncate(
+            "▸ [P] Pause/Resume [G] Game [S] Stop",
+            inner.saturating_sub(4),
+        );
         let stop_pad = inner.saturating_sub(crate::tui::display_width(&stop_clipped) + 4);
         lines.push(format!(
             "{bar}  {}{}  {bar}",
-            ui::style_fg(ui::Tone::Red, true, &stop_clipped),
+            ui::style_fg(ui::Tone::Cyan, true, &stop_clipped),
             " ".repeat(stop_pad)
         ));
     }
 
     lines.push(border_mid);
     let hint = hud_truncate(
-        "S / Q / Esc / Enter / Ctrl+C Stop Monitor · rejoiner stop (another terminal)",
+        "↑↓ / 1-9 Select Account · P Pause/Resume · G Switch Game · S / Q / Esc Stop Monitor",
         inner.saturating_sub(4),
     );
     let hint_pad = inner.saturating_sub(crate::tui::display_width(&hint) + 4);
@@ -2734,6 +3297,7 @@ fn status_dashboard_hud_for_size(
     lines.join("\r\n")
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_status(
     hud_guard: Option<&mut tui::TerminalGuard>,
     targets: &[Runtime],
@@ -2742,15 +3306,16 @@ fn render_status(
     uptime_secs: u64,
     activity: &VecDeque<(ui::Tone, String)>,
     ocr_enabled: bool,
+    selected_index: Option<usize>,
 ) {
     if let Some(guard) = hud_guard {
-        let hud = status_dashboard_hud(targets, uptime_secs, activity, ocr_enabled);
+        let hud = status_dashboard_hud(targets, uptime_secs, activity, ocr_enabled, selected_index);
         let _ = guard.draw(&hud);
         return;
     }
     let mut stdout = io::stdout();
     if stdout.is_terminal() {
-        let hud = status_dashboard_hud(targets, uptime_secs, activity, ocr_enabled);
+        let hud = status_dashboard_hud(targets, uptime_secs, activity, ocr_enabled, selected_index);
         // Synchronized Output + DECAWM off eliminates flicker and prevents wide glyphs from wrapping.
         let _ = write!(
             stdout,
@@ -3314,6 +3879,7 @@ mod tests {
             super::TargetStatus {
                 name: "Account 1".into(),
                 package: "com.roblox.client".into(),
+                game: "Blox Fruits".into(),
                 experience: "Active experience".into(),
                 enabled: true,
                 state: "running".into(),
@@ -3324,6 +3890,7 @@ mod tests {
             super::TargetStatus {
                 name: "Account 2".into(),
                 package: "com.roblox.client".into(),
+                game: "Steal An Egg".into(),
                 experience: "Checking screen".into(),
                 enabled: true,
                 state: "cooldown".into(),
@@ -3339,7 +3906,15 @@ mod tests {
         )];
 
         for (cols, rows) in [(36, 16), (80, 24), (120, 32), (172, 46)] {
-            let hud = super::status_dashboard_hud_for_size(&refs, 125, &activity, true, cols, rows);
+            let hud = super::status_dashboard_hud_for_size(
+                &refs,
+                125,
+                &activity,
+                true,
+                Some(0),
+                cols,
+                rows,
+            );
             assert!(
                 !hud.ends_with('\n') && !hud.ends_with('\r'),
                 "monitor HUD must not end with trailing newline at {cols}x{rows}"
@@ -3372,6 +3947,7 @@ mod tests {
             .map(|i| super::TargetStatus {
                 name: format!("Account {i} 🎁"),
                 package: "com.roblox.client".into(),
+                game: "Steal An Egg".into(),
                 experience: "Dreamville 🏡 RP [Winter! ❄️]".into(),
                 enabled: true,
                 state: "running".into(),
@@ -3382,11 +3958,136 @@ mod tests {
             .collect();
         let refs: Vec<&super::TargetStatus> = many.iter().collect();
 
-        let hud = super::status_dashboard_hud_for_size(&refs, 42, &[], true, 100, 16);
+        let hud = super::status_dashboard_hud_for_size(&refs, 42, &[], true, Some(0), 100, 16);
         assert!(!hud.ends_with('\n') && !hud.ends_with('\r'));
         let lines: Vec<&str> = hud.split("\r\n").collect();
         assert_eq!(lines.len(), 16);
         assert!(strip_ansi(&hud).contains("more row(s)"));
+        for line in lines {
+            assert_eq!(crate::tui::display_width(&strip_ansi(line)), 100);
+        }
+    }
+
+    #[test]
+    fn launch_queue_serializes_multi_vm_starts_and_releases_early() {
+        let mut q = super::LaunchQueue::default();
+        let t0 = Instant::now();
+        let stagger = Duration::from_secs(15);
+
+        assert!(q.try_acquire("alt008", t0, stagger));
+        // Second VM must wait while alt008 is launching within stagger window.
+        assert!(!q.try_acquire("alt006", t0 + Duration::from_secs(5), stagger));
+        // Releasing early (e.g. on Replicator created) immediately admits alt006.
+        q.release_if_holder("alt008");
+        assert!(q.try_acquire("alt006", t0 + Duration::from_secs(6), stagger));
+        // After stagger expires, another VM can proceed even without early release.
+        assert!(q.try_acquire("alt005", t0 + Duration::from_secs(22), stagger));
+    }
+
+    #[test]
+    fn format_live_experience_tracks_os_and_engine_states_without_config_name() {
+        use crate::device::SessionProbe;
+        use crate::login_state::LoginState;
+
+        let bg_home = SessionProbe {
+            state: LoginState::Backgrounded,
+            detected_place_id: None,
+            detected_game_name: None,
+            foreground_label: Some("Home".into()),
+        };
+        assert_eq!(super::format_live_experience(&bg_home, None, None), "Home");
+
+        let home_ui = SessionProbe::from_state(LoginState::HomeScreen);
+        assert_eq!(
+            super::format_live_experience(&home_ui, Some("2753915549"), Some("Blox Fruits")),
+            "Roblox (Home)"
+        );
+
+        let unknown = SessionProbe::from_state(LoginState::Unknown);
+        assert_eq!(
+            super::format_live_experience(&unknown, None, None),
+            "Roblox"
+        );
+
+        let joining = SessionProbe {
+            state: LoginState::Loading,
+            detected_place_id: Some("107778070777162".into()),
+            detected_game_name: Some("Steal An Egg".into()),
+            foreground_label: Some("Roblox".into()),
+        };
+        assert_eq!(
+            super::format_live_experience(&joining, None, None),
+            "Joining Steal An Egg..."
+        );
+
+        let joining_id_only = SessionProbe {
+            state: LoginState::Loading,
+            detected_place_id: Some("107778070777162".into()),
+            detected_game_name: None,
+            foreground_label: Some("Roblox".into()),
+        };
+        assert_eq!(
+            super::format_live_experience(&joining_id_only, None, None),
+            "Joining Place 107778070777162..."
+        );
+
+        let active = SessionProbe {
+            state: LoginState::ExperienceActive,
+            detected_place_id: Some("2753915549".into()),
+            detected_game_name: Some("Blox Fruits".into()),
+            foreground_label: Some("Roblox".into()),
+        };
+        assert_eq!(
+            super::format_live_experience(&active, None, None),
+            "Blox Fruits"
+        );
+
+        // Cached live name persists when a later probe sees InExperience without repeating title.
+        let active_cached = SessionProbe::from_state(LoginState::ExperienceActive);
+        assert_eq!(
+            super::format_live_experience(&active_cached, Some("2753915549"), Some("Blox Fruits")),
+            "Blox Fruits"
+        );
+        assert_eq!(
+            super::format_live_experience(&active_cached, None, None),
+            "In Roblox experience"
+        );
+    }
+
+    #[test]
+    fn monitor_hud_scrolls_to_selected_row_and_shows_paused_and_queued_chips() {
+        let mut many: Vec<super::TargetStatus> = (1..=12)
+            .map(|i| super::TargetStatus {
+                name: format!("alt{i:03}"),
+                package: "com.roblox.client".into(),
+                game: "Steal An Egg".into(),
+                experience: "Inside Roblox experience (engine verified)".into(),
+                enabled: true,
+                state: "running".into(),
+                launches_started: 1,
+                consecutive_failures: 0,
+                last_error: String::new(),
+            })
+            .collect();
+        many[10].state = "paused (manual)".into();
+        many[11].state = "queued".into();
+        let refs: Vec<&super::TargetStatus> = many.iter().collect();
+
+        // Select row 10 (alt011, paused) in a short 16-row terminal so scrolling must bring it into view.
+        let hud = super::status_dashboard_hud_for_size(&refs, 90, &[], true, Some(10), 100, 16);
+        let plain = strip_ansi(&hud);
+        assert!(
+            plain.contains("▸ alt011"),
+            "selected row must scroll into view"
+        );
+        assert!(plain.contains("PAUSED 1"), "manual pause chip must render");
+        assert!(plain.contains("QUEUED 1"), "queued chip must render");
+        assert!(
+            plain.contains("▸ alt011 · [P] Resume"),
+            "context bar should show [P] Resume when selected account is paused"
+        );
+        let lines: Vec<&str> = hud.split("\r\n").collect();
+        assert_eq!(lines.len(), 16);
         for line in lines {
             assert_eq!(crate::tui::display_width(&strip_ansi(line)), 100);
         }

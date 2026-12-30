@@ -453,13 +453,31 @@ impl AdbBackend {
         recognized
     }
 
-    /// Inspect the selected Roblox screen without retaining or printing its contents.
-    /// First verifies via Android ActivityManager whether the package actually has an
-    /// active/resumed window on any display (catching crashes that leave a zombie or
-    /// cached background process behind even when OCR is disabled). When active and OCR
-    /// is available, screenshot OCR is preferred because Roblox renders experience UI in
-    /// a native surface that UIAutomator may expose without readable text.
-    pub fn login_state(&self, package: &str) -> Result<crate::login_state::LoginState> {
+    /// Read Roblox's native `[FLog::...]` engine lifecycle + live Place ID from `adb logcat`
+    /// for the active Roblox PID. Works on non-root MuMu and Wireless Debugging ADB without
+    /// screenshots, OCR, or game-specific heuristics.
+    fn probe_roblox_logcat(&self, package: &str) -> crate::roblox_logcat::LogcatSessionInfo {
+        let pid = match self.shell(&["pidof", package]) {
+            Ok(out) if out.success() => match first_pid(&out.stdout) {
+                Some(pid) => pid.to_owned(),
+                None => return crate::roblox_logcat::LogcatSessionInfo::default(),
+            },
+            _ => return crate::roblox_logcat::LogcatSessionInfo::default(),
+        };
+        let pid_arg = format!("--pid={pid}");
+        let output = match self.run(
+            &["logcat", "-d", &pid_arg, "-v", "brief", "Roblox:V", "*:S"],
+            Duration::from_secs(5),
+        ) {
+            Ok(out) if !out.timed_out && out.status.success() => out,
+            _ => return crate::roblox_logcat::LogcatSessionInfo::default(),
+        };
+        crate::roblox_logcat::parse_roblox_logcat_info(&output.stdout)
+    }
+
+    /// Full OS + Roblox engine `logcat` + optional OCR session probe, including live-detected
+    /// Place ID and resolved experience title (never copied from config).
+    pub fn session_probe(&self, package: &str) -> Result<crate::device::SessionProbe> {
         if !platform::valid_package(package) {
             bail!("Invalid Android package identifier for login state inspection.");
         }
@@ -467,39 +485,70 @@ impl AdbBackend {
         let active_display = self.find_active_display(package);
         if active_display.is_none() {
             let fg = self.foreground_package().ok().flatten();
+            let fg_label = crate::roblox_logcat::classify_foreground_label(fg.as_deref(), package);
             if let Some(state) = classify_display_presence(package, None, fg.as_deref()) {
-                return Ok(state);
+                return Ok(crate::device::SessionProbe {
+                    state,
+                    detected_place_id: None,
+                    detected_game_name: None,
+                    foreground_label: fg_label,
+                });
             }
         }
 
+        let engine_info = self.probe_roblox_logcat(package);
+        let finish = |state: crate::login_state::LoginState| -> crate::device::SessionProbe {
+            let detected_game_name = engine_info.place_id.as_deref().and_then(|pid| {
+                crate::roblox_api::resolve_place_name_cached(pid, engine_info.universe_id)
+            });
+            crate::device::SessionProbe {
+                state,
+                detected_place_id: engine_info.place_id.clone(),
+                detected_game_name,
+                foreground_label: Some("Roblox".to_owned()),
+            }
+        };
+
         if !crate::ocr::is_available() {
-            return Ok(crate::login_state::LoginState::Unknown);
+            return Ok(finish(crate::roblox_logcat::merge_engine_and_visual_state(
+                engine_info.state,
+                None,
+            )));
         }
 
         if let Ok(text) = self.capture_foreground_screenshot_text(package, active_display) {
-            let state = crate::login_state::classify_ocr(&text);
-            // Return OCR classification directly whenever it produced non-empty text
-            // or a concrete state. On Windows, only fall through to UIAutomator when
-            // OCR returned completely blank text (e.g. a native login/captcha dialog
-            // that OCR missed), avoiding slow SurfaceView UI dumps during gameplay.
+            let visual_state = crate::login_state::classify_ocr(&text);
+            let merged = crate::roblox_logcat::merge_engine_and_visual_state(
+                engine_info.state,
+                Some(visual_state),
+            );
             #[cfg(windows)]
-            if state != crate::login_state::LoginState::Unknown || !text.trim().is_empty() {
-                return Ok(state);
+            if merged != crate::login_state::LoginState::Unknown || !text.trim().is_empty() {
+                return Ok(finish(merged));
             }
             #[cfg(not(windows))]
-            return Ok(state);
+            return Ok(finish(merged));
         }
 
         #[cfg(not(windows))]
         {
-            Ok(crate::login_state::LoginState::Unknown)
+            Ok(finish(crate::roblox_logcat::merge_engine_and_visual_state(
+                engine_info.state,
+                None,
+            )))
         }
 
         #[cfg(windows)]
         {
+            if engine_info.state != crate::roblox_logcat::LogcatSessionState::Unknown {
+                return Ok(finish(crate::roblox_logcat::merge_engine_and_visual_state(
+                    engine_info.state,
+                    None,
+                )));
+            }
             // Never dump UI hierarchy for an unrelated foreground application.
             if self.foreground_package()?.as_deref() != Some(package) {
-                return Ok(crate::login_state::LoginState::Unknown);
+                return Ok(finish(crate::login_state::LoginState::Unknown));
             }
 
             let remote_path = format!(
@@ -543,8 +592,12 @@ impl AdbBackend {
                 (Ok(_), _) => bail!("Could not remove the temporary Android UI hierarchy file."),
             };
 
-            crate::login_state::classify(&xml, package)
+            Ok(finish(crate::login_state::classify(&xml, package)?))
         }
+    }
+
+    pub fn login_state(&self, package: &str) -> Result<crate::login_state::LoginState> {
+        self.session_probe(package).map(|probe| probe.state)
     }
 
     pub fn disconnect(endpoint: &str) -> Result<()> {
@@ -699,6 +752,10 @@ impl DeviceBackend for AdbBackend {
 
     fn login_state(&self, package: &str) -> Result<crate::login_state::LoginState> {
         AdbBackend::login_state(self, package)
+    }
+
+    fn session_probe(&self, package: &str) -> Result<crate::device::SessionProbe> {
+        AdbBackend::session_probe(self, package)
     }
 
     fn launch(&self, target: &TargetConfig) -> Result<()> {

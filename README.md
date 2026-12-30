@@ -35,7 +35,7 @@
   </p>
 </div>
 
-- **Latest Release:** [`v0.1.9`](https://github.com/no-peace/hoho-hub-rejoiner/releases/latest) — Rust CLI `v0.1.9` (Windows + Android/Termux) & Android APK `v0.6.13`
+- **Latest Release:** [`v0.2.0`](https://github.com/no-peace/hoho-hub-rejoiner/releases/latest) — Rust CLI `v0.2.0` (Windows + Android/Termux) & Android APK `v0.6.14`
 - **License:** [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE)
 - **No compiler needed:** Prebuilt binaries and the signed Android APK are ready on the [Releases page](https://github.com/no-peace/hoho-hub-rejoiner/releases/latest).
 
@@ -45,8 +45,8 @@
 
 | Type | Best For | Requirements | Download / Install |
 | :--- | :--- | :--- | :--- |
-| **1. Android App (APK)** | Phone-only users — easiest setup, no PC or terminal | Android 7.0+ (Android 11+ for screen OCR), no root needed | `rejoiner-android-apk-v0.6.13.apk` from [Releases](https://github.com/no-peace/hoho-hub-rejoiner/releases/latest) |
-| **2. Windows PC + MuMuPlayer** | Running 1 or more Roblox accounts on PC | Windows 10/11 x64 + MuMuPlayer (or ADB device) | PowerShell one-liner or `rejoiner-windows-x86_64-v0.1.9.exe` |
+| **1. Android App (APK)** | Phone-only users — easiest setup, no PC or terminal | Android 7.0+ (Android 11+ for screen OCR), no root needed | `rejoiner-android-apk-v0.6.14.apk` from [Releases](https://github.com/no-peace/hoho-hub-rejoiner/releases/latest) |
+| **2. Windows PC + MuMuPlayer** | Running 1 or more Roblox accounts on PC | Windows 10/11 x64 + MuMuPlayer (or ADB device) | PowerShell one-liner or `rejoiner-windows-x86_64-v0.2.0.exe` |
 | **3. Android Termux (Non-Root)** | Low-RAM phone CLI without root | Termux + Android 11–15 Wireless Debugging (`android-tools`, optional `tesseract`) | Termux one-liner (`install.sh`) |
 | **4. Android Termux (Rooted)** | Rooted phones or rooted emulators (no reboot reconnects) | Termux + root manager (`su`, optional `tesseract`) | Termux one-liner (`install.sh`) |
 
@@ -70,7 +70,7 @@ Full step-by-step walkthroughs are in **[Installation & Setup Guide](docs/INSTAL
 
 ### 1. Android App (APK) — No PC, No Root, No Termux
 
-1. Download and install **`rejoiner-android-apk-v0.6.13.apk`** from [Releases](https://github.com/no-peace/hoho-hub-rejoiner/releases/latest).
+1. Download and install **`rejoiner-android-apk-v0.6.14.apk`** from [Releases](https://github.com/no-peace/hoho-hub-rejoiner/releases/latest).
 2. Open **Hoho Rejoiner**, keep Android package `com.roblox.client` (or enter your cloned Roblox package), and search for a game or enter a **Place ID** / Roblox game / share / private-server link.
 3. Pick a **Speed & Timing** preset (**Fast**, **Balanced**, or **Low RAM**), keep **Show on-screen status HUD** checked, and tap **Save settings**.
 4. Complete the 3 permission steps shown in the app:
@@ -89,7 +89,7 @@ Install in **PowerShell** (SHA-256 verified, installs to `%LOCALAPPDATA%\Program
 irm https://raw.githubusercontent.com/no-peace/hoho-hub-rejoiner/main/install-windows.ps1 | iex
 ```
 
-*(Or download **`rejoiner-windows-x86_64-v0.1.9.exe`** directly from [Releases](https://github.com/no-peace/hoho-hub-rejoiner/releases/latest).)*
+*(Or download **`rejoiner-windows-x86_64-v0.2.0.exe`** directly from [Releases](https://github.com/no-peace/hoho-hub-rejoiner/releases/latest).)*
 
 Close and reopen PowerShell, sign into Roblox manually inside each MuMu VM, then run:
 

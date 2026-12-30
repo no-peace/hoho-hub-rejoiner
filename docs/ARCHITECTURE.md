@@ -2,8 +2,8 @@
 
 Hoho Rejoiner ships two independent applications from one repository:
 
-1. **Rust CLI (`rejoiner`, `v0.1.9`)** — runs on Windows (controlling MuMuPlayer VMs or ADB devices) and on Android/Termux (Root or Non-Root via Wireless Debugging).
-2. **Android APK (`com.hohohub.rejoiner`, `v0.6.13`)** — standalone non-root Android Accessibility app with an Obsidian dark UI, in-app Hoho-branded toast banners, Roblox game search & Place ID verification, on-device ML Kit OCR (with optional modal center-crop), loading-screen stall guard, Home-screen/Roblox-VNG auto-rejoin, rolling relaunch/kick/ban auto-stop limits, full force-stop + fresh relaunch disconnect recovery, redesigned Obsidian glass floating status HUD with shared event logging, fast event-driven crash auto-relaunch, and cache-free GitHub auto-updates with live download progress and automatic post-install APK cleanup.
+1. **Rust CLI (`rejoiner`, `v0.2.0`)** — runs on Windows (controlling MuMuPlayer VMs or ADB devices) and on Android/Termux (Root or Non-Root via Wireless Debugging).
+2. **Android APK (`com.hohohub.rejoiner`, `v0.6.14`)** — standalone non-root Android Accessibility app with an Obsidian dark UI, in-app Hoho-branded toast banners, Roblox game search & Place ID verification, on-device ML Kit OCR (with optional modal center-crop), loading-screen stall guard, Home-screen/Roblox-VNG auto-rejoin, rolling relaunch/kick/ban auto-stop limits, full force-stop + fresh relaunch disconnect recovery, redesigned Obsidian glass floating status HUD with shared event logging, fast event-driven crash auto-relaunch, and cache-free GitHub auto-updates with live download progress and automatic post-install APK cleanup.
 
 The CLI and APK do not share runtime state. Do not run both against the same Roblox package at the same time.
 

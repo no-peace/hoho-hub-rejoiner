@@ -33,6 +33,7 @@ pub enum LoginState {
 }
 
 impl LoginState {
+    #[cfg_attr(not(windows), allow(dead_code))]
     pub fn label(self) -> &'static str {
         match self {
             Self::LikelyLoggedIn => "Likely logged in (UI indicators only)",
@@ -41,7 +42,7 @@ impl LoginState {
             Self::ExperienceDisconnected => "Disconnected from Roblox experience",
             Self::ExperienceKicked => "Kicked from Roblox experience",
             Self::ExperienceBanned => "Banned from Roblox experience",
-            Self::ExperienceActive => "Likely inside a Roblox experience (visual text evidence)",
+            Self::ExperienceActive => "Inside Roblox experience (engine verified)",
             Self::HomeScreen => "Roblox Home screen (not in experience)",
             Self::Backgrounded => "Not in foreground (crashed or backgrounded)",
             Self::NetworkError => "Network or connection error",
@@ -834,125 +835,9 @@ pub fn classify_ocr(text: &str) -> LoginState {
         return LoginState::HomeScreen;
     }
 
-    let gameplay_markers = [
-        "score",
-        "health",
-        "level",
-        "team",
-        "round",
-        "wave",
-        "bounty",
-        "honor",
-        "coins",
-        "wins",
-        "inventory",
-        "quest",
-        "mission",
-        "players",
-        "stamina",
-        "energy",
-        "ammo",
-        "objective",
-        "timer",
-        "checkpoint",
-        "rank",
-        "kills",
-        "cash",
-        "gold",
-        "xp",
-        "race",
-        "match",
-        "spawn",
-        "defeat",
-        "battle",
-    ];
-    // Require more than one independent HUD/gameplay indicator. A single
-    // generic word such as "level" or "players" can appear on Roblox Home,
-    // game cards, or overlays and is not enough to infer an active experience.
-    let generic_words = [
-        "roblox",
-        "menu",
-        "chat",
-        "settings",
-        "play",
-        "join",
-        "leave",
-        "server",
-        "loading",
-        "connecting",
-        "back",
-        "done",
-        "finished",
-        "cancel",
-        "home",
-        "charts",
-        "friends",
-        "avatar",
-        "robux",
-        "discover",
-        "search",
-        "games",
-        "continue",
-        "recommended",
-        "profile",
-        "messages",
-        "marketplace",
-        "account",
-        "sign",
-        "login",
-        "your",
-        "you",
-        "the",
-        "and",
-        "for",
-        "from",
-        "this",
-        "that",
-        "with",
-        "please",
-        "more",
-        "new",
-        "now",
-        "get",
-        "create",
-        "claim",
-        "select",
-        "choose",
-        "open",
-        "close",
-        "button",
-        "next",
-        "previous",
-    ];
-    // Only two distinct gameplay markers and five distinct content words are
-    // needed. Track those small bounded sets directly instead of allocating a
-    // HashSet for every 15-second monitor probe.
-    let mut first_gameplay_marker: Option<&str> = None;
-    let mut has_second_gameplay_marker = false;
-    let mut content_words: Vec<&str> = Vec::with_capacity(5);
-    for word in normalized.split(|character: char| !character.is_ascii_alphanumeric()) {
-        if gameplay_markers.contains(&word) {
-            match first_gameplay_marker {
-                None => first_gameplay_marker = Some(word),
-                Some(first) if first != word => has_second_gameplay_marker = true,
-                Some(_) => {}
-            }
-        }
-
-        if word.len() >= 4 && !generic_words.contains(&word) && !content_words.contains(&word) {
-            content_words.push(word);
-        }
-
-        if has_second_gameplay_marker && content_words.len() >= 5 {
-            break;
-        }
-    }
-
-    if has_second_gameplay_marker && content_words.len() >= 5 {
-        LoginState::ExperienceActive
-    } else {
-        LoginState::Unknown
-    }
+    // Active experience verification is handled by the game-agnostic Roblox engine
+    // logcat layer (`crate::roblox_logcat`), never by hardcoded game-HUD word lists.
+    LoginState::Unknown
 }
 
 #[cfg(test)]
@@ -1295,14 +1180,14 @@ mod tests {
 
     #[test]
     fn ocr_normalization_collapses_mixed_whitespace() {
-        let text = "Level 42\tHealth 100\nTeam Blue\r\nDefeat enemies and earn coins Score 120";
-        assert_eq!(classify_ocr(text), LoginState::ExperienceActive);
+        let text = "Lost\tconnection\nto\r\nthe game server (Error Code: 277)";
+        assert_eq!(classify_ocr(text), LoginState::ExperienceDisconnected);
     }
 
     #[test]
-    fn ocr_detects_gameplay_content_without_relying_on_a_specific_game_name() {
+    fn ocr_does_not_hardcode_game_hud_words_as_experience_active() {
         let text = "Level 42 Health 100 Team Blue Defeat enemies and earn coins Score 120";
-        assert_eq!(classify_ocr(text), LoginState::ExperienceActive);
+        assert_eq!(classify_ocr(text), LoginState::Unknown);
     }
 
     #[test]
@@ -1323,7 +1208,7 @@ mod tests {
         // Word boundaries prevent "homework" / "flowcharts" from matching HomeScreen
         assert_eq!(
             classify_ocr("Homework flowcharts level 12 health 100 coins 500 battle arena"),
-            LoginState::ExperienceActive
+            LoginState::Unknown
         );
     }
 
@@ -1373,7 +1258,7 @@ mod tests {
         );
         assert_eq!(
             classify_ocr("Homework quest level 12 coins 500 battle arena homestead"),
-            LoginState::ExperienceActive
+            LoginState::Unknown
         );
     }
 
@@ -1397,7 +1282,7 @@ mod tests {
         );
         assert_eq!(
             classify_ocr("Reloading weapon Ammo 12 Health 100 Team Blue Score 50 Battle Arena"),
-            LoginState::ExperienceActive
+            LoginState::Unknown
         );
     }
 
@@ -1451,9 +1336,9 @@ mod tests {
                 LoginState::ExperienceDisconnected,
             ),
             (
-                "generic_active_experience",
+                "generic_active_experience_without_error",
                 "Round 3 Players 8 Objective Secure the point Timer 04:32",
-                LoginState::ExperienceActive,
+                LoginState::Unknown,
             ),
         ];
 

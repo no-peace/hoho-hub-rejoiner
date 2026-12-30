@@ -35,6 +35,9 @@ impl AppConfig {
         if !(1..=86400).contains(&self.global.recovery_cooldown_seconds) {
             bail!("recovery_cooldown_seconds must be between 1 and 86400");
         }
+        if self.global.launch_stagger_seconds > 300 {
+            bail!("launch_stagger_seconds must be between 0 and 300");
+        }
         if !(3..=300).contains(&self.global.ocr_probe_interval_seconds) {
             bail!("ocr_probe_interval_seconds must be between 3 and 300");
         }

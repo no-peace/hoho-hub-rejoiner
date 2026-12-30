@@ -372,41 +372,66 @@ pub(super) fn manage_login_status(paths: &AppPaths, command: LoginCommands) -> R
 
             let process_running = backend.is_process_running(&target.package)?;
             let foreground = backend.foreground_package()?;
-            let state = if process_running {
-                backend.login_state(&target.package)?
+            let probe = if process_running {
+                backend.session_probe(&target.package)?
             } else {
-                login_state::LoginState::Unknown
+                crate::device::SessionProbe {
+                    state: login_state::LoginState::Unknown,
+                    detected_place_id: None,
+                    detected_game_name: None,
+                    foreground_label: crate::roblox_logcat::classify_foreground_label(
+                        foreground.as_deref(),
+                        &target.package,
+                    ),
+                }
+            };
+            let state = probe.state;
+            let live_game_display = match (&probe.detected_game_name, &probe.detected_place_id) {
+                (Some(name), Some(pid)) => Some(format!("{name} (Place ID {pid})")),
+                (Some(name), None) => Some(name.clone()),
+                (None, Some(pid)) => Some(format!("Place {pid}")),
+                (None, None) => None,
             };
             let experience_state = if !process_running {
-                "Process absent"
+                probe
+                    .foreground_label
+                    .clone()
+                    .unwrap_or_else(|| "Home".to_owned())
             } else {
                 match state {
                     login_state::LoginState::ExperienceDisconnected => {
-                        "Disconnected (explicit Roblox disconnect UI)"
+                        "Disconnected (explicit Roblox disconnect UI)".to_owned()
                     }
-                    login_state::LoginState::ExperienceKicked => "Kicked from this experience",
-                    login_state::LoginState::ExperienceBanned => "Banned from this experience",
-                    login_state::LoginState::ExperienceActive => {
-                        "Likely inside experience (visual text evidence)"
+                    login_state::LoginState::ExperienceKicked => {
+                        "Kicked from this experience".to_owned()
                     }
-                    login_state::LoginState::HomeScreen => {
-                        "Roblox Home screen (not inside experience)"
+                    login_state::LoginState::ExperienceBanned => {
+                        "Banned from this experience".to_owned()
                     }
-                    login_state::LoginState::Backgrounded => {
-                        "Not in foreground (process alive in background, no active window)"
+                    login_state::LoginState::ExperienceActive => live_game_display
+                        .clone()
+                        .unwrap_or_else(|| "Inside experience (engine verified)".to_owned()),
+                    login_state::LoginState::HomeScreen => "Roblox (Home)".to_owned(),
+                    login_state::LoginState::Backgrounded => probe
+                        .foreground_label
+                        .clone()
+                        .unwrap_or_else(|| "Home (backgrounded)".to_owned()),
+                    login_state::LoginState::LoggedOut => {
+                        "Not in experience (login required)".to_owned()
                     }
-                    login_state::LoginState::LoggedOut => "Not in experience (login required)",
                     login_state::LoginState::ChallengeRequired => {
-                        "Blocked by verification challenge"
+                        "Blocked by verification challenge".to_owned()
                     }
-                    login_state::LoginState::NetworkError => "Network error UI detected",
-                    login_state::LoginState::Loading => "Loading UI detected",
-                    login_state::LoginState::LikelyLoggedIn => {
-                        "Unknown (authenticated UI; experience not proven)"
-                    }
-                    login_state::LoginState::Unknown => {
-                        "Unknown (no reliable experience indicator)"
-                    }
+                    login_state::LoginState::NetworkError => "Network error UI detected".to_owned(),
+                    login_state::LoginState::Loading => match &probe.detected_game_name {
+                        Some(name) => format!("Joining {name}..."),
+                        None => match &probe.detected_place_id {
+                            Some(pid) => format!("Joining Place {pid}..."),
+                            None => "Roblox".to_owned(),
+                        },
+                    },
+                    login_state::LoginState::LikelyLoggedIn => "Roblox".to_owned(),
+                    login_state::LoginState::Unknown => "Roblox".to_owned(),
                 }
             };
             println!("Account         : {}", target.name);
@@ -421,6 +446,9 @@ pub(super) fn manage_login_status(paths: &AppPaths, command: LoginCommands) -> R
             );
             println!("Screen state    : {}", state.label());
             println!("Experience state: {experience_state}");
+            if let Some(detected) = live_game_display {
+                println!("Detected game   : {detected}");
+            }
             if !process_running {
                 ui::warning("Roblox process is not running on the assigned device.");
             } else {
@@ -438,7 +466,7 @@ pub(super) fn manage_login_status(paths: &AppPaths, command: LoginCommands) -> R
                         "An explicit Roblox experience-disconnect message was detected. This result is read-only and has not triggered recovery.",
                     ),
                     login_state::LoginState::ExperienceActive => ui::success(
-                        "Visual screen evidence suggests Roblox is inside an experience; this does not independently prove server connectivity.",
+                        "Roblox engine logs confirm an active live experience session.",
                     ),
                     login_state::LoginState::HomeScreen => ui::warning(
                         "Roblox appears to be sitting on the Home/Charts screen instead of inside an experience.",
@@ -744,6 +772,10 @@ pub(super) fn show_config(paths: &AppPaths) -> Result<()> {
     println!(
         "Disconnect confirmations   {}",
         config.global.disconnect_confirmations
+    );
+    println!(
+        "Multi-VM launch stagger    {}s",
+        config.global.launch_stagger_seconds
     );
     println!("OCR engine                 {}", config.global.ocr_engine);
     println!("OCR scan region            {}", config.global.ocr_region);

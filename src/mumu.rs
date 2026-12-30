@@ -500,6 +500,11 @@ impl crate::device::DeviceBackend for MumuBackend {
         backend.login_state(package)
     }
 
+    fn session_probe(&self, package: &str) -> Result<crate::device::SessionProbe> {
+        let backend = self.acquire_adb(STARTUP_TIMEOUT)?;
+        backend.session_probe(package)
+    }
+
     fn launch(&self, target: &crate::config::TargetConfig) -> Result<()> {
         self.with_backend_once(|backend| crate::device::DeviceBackend::launch(backend, target))
     }

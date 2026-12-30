@@ -1,5 +1,28 @@
-use crate::{config::TargetConfig, platform};
+use crate::{config::TargetConfig, login_state::LoginState, platform};
 use anyhow::Result;
+
+/// Combined OS + Roblox engine + optional OCR session observation for a running target.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionProbe {
+    pub state: LoginState,
+    /// Live Place ID detected directly from Roblox engine `logcat` (never from config).
+    pub detected_place_id: Option<String>,
+    /// Live game title resolved from `detected_place_id` via Roblox's public API (cached).
+    pub detected_game_name: Option<String>,
+    /// OS-level foreground label (e.g. `"Home"`, `"Roblox"`, `"Settings"`).
+    pub foreground_label: Option<String>,
+}
+
+impl SessionProbe {
+    pub fn from_state(state: LoginState) -> Self {
+        Self {
+            state,
+            detected_place_id: None,
+            detected_game_name: None,
+            foreground_label: None,
+        }
+    }
+}
 
 /// Device operations consumed by the shared recovery state machine.
 pub trait DeviceBackend: Send + Sync {
@@ -15,7 +38,12 @@ pub trait DeviceBackend: Send + Sync {
     }
 
     /// Read-only Roblox UI/error inspection on the device.
-    fn login_state(&self, package: &str) -> Result<crate::login_state::LoginState>;
+    fn login_state(&self, package: &str) -> Result<LoginState>;
+
+    /// Rich OS + Roblox engine `logcat` + optional OCR probe (includes live-detected Place ID & game name).
+    fn session_probe(&self, package: &str) -> Result<SessionProbe> {
+        Ok(SessionProbe::from_state(self.login_state(package)?))
+    }
 
     /// True when the backend successfully issued a package-scoped force-stop; false means unsupported or skipped.
     /// Reserved as an optional capability; normal recovery does not require it.
@@ -51,7 +79,11 @@ impl DeviceBackend for LocalBackend {
         platform::launch_target(target)
     }
 
-    fn login_state(&self, package: &str) -> Result<crate::login_state::LoginState> {
+    fn login_state(&self, package: &str) -> Result<LoginState> {
+        self.session_probe(package).map(|probe| probe.state)
+    }
+
+    fn session_probe(&self, package: &str) -> Result<SessionProbe> {
         #[cfg(windows)]
         {
             let _ = package;
@@ -59,7 +91,7 @@ impl DeviceBackend for LocalBackend {
         }
         #[cfg(not(windows))]
         {
-            platform::probe_local_login_state(package)
+            platform::probe_local_session(package)
         }
     }
 

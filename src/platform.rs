@@ -578,9 +578,38 @@ fn local_foreground_package() -> Option<String> {
 }
 
 #[cfg(not(windows))]
-pub fn probe_local_login_state(package: &str) -> Result<crate::login_state::LoginState> {
+fn probe_local_roblox_logcat(package: &str) -> crate::roblox_logcat::LogcatSessionInfo {
+    let Ok(pid_out) = run_privileged(&format!("pidof {package}"), Duration::from_secs(4)) else {
+        return crate::roblox_logcat::LogcatSessionInfo::default();
+    };
+    if pid_out.timed_out || !pid_out.success() {
+        return crate::roblox_logcat::LogcatSessionInfo::default();
+    }
+    let Some(pid) = pid_out
+        .stdout
+        .split_whitespace()
+        .find(|token| !token.is_empty() && token.bytes().all(|b| b.is_ascii_digit()))
+    else {
+        return crate::roblox_logcat::LogcatSessionInfo::default();
+    };
+    let Ok(log_out) = run_privileged(
+        &format!("logcat -d --pid={pid} -v brief Roblox:V *:S"),
+        Duration::from_secs(5),
+    ) else {
+        return crate::roblox_logcat::LogcatSessionInfo::default();
+    };
+    if log_out.timed_out || !log_out.status.success() {
+        return crate::roblox_logcat::LogcatSessionInfo::default();
+    }
+    crate::roblox_logcat::parse_roblox_logcat_info(&log_out.stdout)
+}
+
+#[cfg(not(windows))]
+pub fn probe_local_session(package: &str) -> Result<crate::device::SessionProbe> {
     if !valid_package(package) {
-        return Ok(crate::login_state::LoginState::Unknown);
+        return Ok(crate::device::SessionProbe::from_state(
+            crate::login_state::LoginState::Unknown,
+        ));
     }
 
     // Locate the logical display currently hosting Roblox; never capture an unrelated foreground app.
@@ -601,13 +630,35 @@ pub fn probe_local_login_state(package: &str) -> Result<crate::login_state::Logi
 
     if logical_display.is_none() {
         let fg = local_foreground_package();
+        let fg_label = crate::roblox_logcat::classify_foreground_label(fg.as_deref(), package);
         if let Some(state) = crate::adb::classify_display_presence(package, None, fg.as_deref()) {
-            return Ok(state);
+            return Ok(crate::device::SessionProbe {
+                state,
+                detected_place_id: None,
+                detected_game_name: None,
+                foreground_label: fg_label,
+            });
         }
     }
 
+    let engine_info = probe_local_roblox_logcat(package);
+    let finish = |state: crate::login_state::LoginState| -> crate::device::SessionProbe {
+        let detected_game_name = engine_info.place_id.as_deref().and_then(|pid| {
+            crate::roblox_api::resolve_place_name_cached(pid, engine_info.universe_id)
+        });
+        crate::device::SessionProbe {
+            state,
+            detected_place_id: engine_info.place_id.clone(),
+            detected_game_name,
+            foreground_label: Some("Roblox".to_owned()),
+        }
+    };
+
     if !crate::ocr::is_available() {
-        return Ok(crate::login_state::LoginState::Unknown);
+        return Ok(finish(crate::roblox_logcat::merge_engine_and_visual_state(
+            engine_info.state,
+            None,
+        )));
     }
 
     let physical_display = if let Some(logical) = logical_display {
@@ -632,7 +683,10 @@ pub fn probe_local_login_state(package: &str) -> Result<crate::login_state::Logi
         })();
         if mapped.is_none() && logical != 0 {
             // Do not blindly screenshot Display 0 when Roblox is on a secondary display.
-            return Ok(crate::login_state::LoginState::Unknown);
+            return Ok(finish(crate::roblox_logcat::merge_engine_and_visual_state(
+                engine_info.state,
+                None,
+            )));
         }
         mapped
     } else {
@@ -668,15 +722,21 @@ pub fn probe_local_login_state(package: &str) -> Result<crate::login_state::Logi
 
     if !captured {
         let _ = std::fs::remove_file(&tmp_path);
-        return Ok(crate::login_state::LoginState::Unknown);
+        return Ok(finish(crate::roblox_logcat::merge_engine_and_visual_state(
+            engine_info.state,
+            None,
+        )));
     }
 
     let recognized = crate::ocr::recognize_raw_screencap(&tmp_path);
     let _ = std::fs::remove_file(&tmp_path);
-    match recognized {
-        Ok(text) => Ok(crate::login_state::classify_ocr(&text)),
-        Err(_) => Ok(crate::login_state::LoginState::Unknown),
-    }
+    let visual = recognized
+        .ok()
+        .map(|text| crate::login_state::classify_ocr(&text));
+    Ok(finish(crate::roblox_logcat::merge_engine_and_visual_state(
+        engine_info.state,
+        visual,
+    )))
 }
 
 #[cfg(test)]

@@ -12,6 +12,8 @@ import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Rect
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.PowerManager
 import android.util.Log
@@ -1216,11 +1218,27 @@ class RejoinAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun isNetworkAvailable(): Boolean {
+        return try {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return true
+            val network = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(network) ?: return false
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        } catch (_: Exception) {
+            // Fail open on OEMs that restrict ConnectivityManager queries.
+            true
+        }
+    }
+
     /**
      * Full disconnect recovery pipeline (no flaky Reconnect button taps, never clears storage/cache):
-     *  1. Force-stops Roblox cleanly via automated Android App Info.
-     *  2. Relaunches the saved experience fresh with FLAG_ACTIVITY_CLEAR_TASK.
-     *  3. Logs every real step accurately into [EventLogStore].
+     *  1. Checks internet connectivity first so offline phones pause in "Waiting for network"
+     *     instead of burning the 5-in-15m recovery budget.
+     *  2. Force-stops Roblox cleanly via automated Android App Info.
+     *  3. Relaunches the saved experience fresh with FLAG_ACTIVITY_CLEAR_TASK.
+     *  4. Logs every real step accurately into [EventLogStore].
      */
     private suspend fun performDisconnectRecovery(
         cfg: RejoinConfig,
@@ -1228,6 +1246,15 @@ class RejoinAccessibilityService : AccessibilityService() {
         sourceLabel: String,
         isKick: Boolean = false,
     ) {
+        if (!isNetworkAvailable()) {
+            Log.i(TAG, "Device offline — deferring recovery for '$matchedRule' until network returns")
+            updateStatusBadge(
+                StatusOverlayManager.State.WAITING,
+                "Waiting for network…",
+            )
+            return
+        }
+
         val recoveryCount = consumeRecoveryBudgetOrStop(
             cfg = cfg,
             reason = matchedRule,

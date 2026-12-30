@@ -106,12 +106,12 @@ fn account_detail_line(account: &TargetConfig) -> String {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct GameDestination {
-    game: String,
-    place_id: String,
-    private_link: String,
-    access_code: String,
-    job_id: String,
+pub(crate) struct GameDestination {
+    pub(crate) game: String,
+    pub(crate) place_id: String,
+    pub(crate) private_link: String,
+    pub(crate) access_code: String,
+    pub(crate) job_id: String,
 }
 
 impl GameDestination {
@@ -125,7 +125,7 @@ impl GameDestination {
         }
     }
 
-    fn apply_to(&self, target: &mut TargetConfig) {
+    pub(crate) fn apply_to(&self, target: &mut TargetConfig) {
         target.game = self.game.clone();
         target.place_id = self.place_id.clone();
         target.private_link = self.private_link.clone();
@@ -133,7 +133,7 @@ impl GameDestination {
         target.job_id = self.job_id.clone();
     }
 
-    fn summary(&self) -> String {
+    pub(crate) fn summary(&self) -> String {
         if !self.private_link.is_empty() {
             format!("{} (Private Server link)", self.game)
         } else if !self.access_code.is_empty() {
@@ -155,6 +155,60 @@ impl GameDestination {
                 && target.private_link.is_empty()
                 && target.access_code.is_empty()
         }
+    }
+}
+
+/// Interactive game switcher invoked right from the live Monitor HUD without stopping monitoring.
+/// Lets the user pick a new game (search Roblox, saved games, Place ID/URL, or private link),
+/// then asks for explicit confirmation before returning the destination to save and launch.
+pub(crate) fn prompt_live_game_change(
+    account_name: &str,
+    current_game: &str,
+    games: &std::collections::BTreeMap<String, String>,
+) -> Result<Option<GameDestination>> {
+    let Some(dest) = prompt_game_destination(
+        &format!("'{account_name}'"),
+        games,
+        "Live Switch · Step 1 of 2",
+        "Live Switch · Step 2 of 2",
+    )?
+    else {
+        return Ok(None);
+    };
+
+    let current_label = if current_game.trim().is_empty() {
+        "Current experience"
+    } else {
+        current_game.trim()
+    };
+    let confirm_spec = MenuSpec::new(
+        format!("CONFIRM GAME SWITCH · {account_name}"),
+        env!("CARGO_PKG_VERSION"),
+    )
+    .subtitle(format!("{current_label}  ->  {}", dest.summary()))
+    .banner(Some((
+        Tone::Cyan,
+        "Other accounts will keep monitoring while this account switches games.".to_owned(),
+    )))
+    .item(
+        MenuItem::new("Confirm & Run New Game Now")
+            .hotkey('y')
+            .badge("RUN", Tone::Green)
+            .detail(
+                "Save to config, close current Roblox game, and launch the new game immediately",
+            ),
+    )
+    .item(
+        MenuItem::new("Cancel (Keep Current Game)")
+            .hotkey('n')
+            .badge("CANCEL", Tone::Muted)
+            .detail("Return to live monitor without changing anything"),
+    )
+    .footer("Y / Enter Confirm & Run  ·  N / Esc Cancel");
+
+    match tui::select(&confirm_spec)? {
+        Some(0) => Ok(Some(dest)),
+        _ => Ok(None),
     }
 }
 
@@ -1228,16 +1282,16 @@ pub fn setup_guide_viewer_spec() -> ViewerSpec {
                 "Or bind a direct ADB serial / IP:PORT for external Android devices.",
             ))
             .line(ViewerLine::Blank)
-            .line(ViewerLine::heading("3. Visual OCR & Monitoring"))
+            .line(ViewerLine::heading("3. Engine Detection, OCR & Live Controls"))
             .line(ViewerLine::entry(
                 Tone::Violet,
                 "•",
-                "Install a Windows OCR language pack (Settings -> Time & language -> Language & region) for disconnect/kick/ban detection.",
+                "Engine logcat verifies any Roblox game automatically; Windows OCR (or Tesseract fallback) guards disconnect/kick/ban modals.",
             ))
             .line(ViewerLine::entry(
                 Tone::Violet,
                 "•",
-                "Use Start Monitoring for single-account or bulk VM monitoring, and 'rejoiner stop' from another terminal to stop cleanly.",
+                "Multi-VM startups stagger automatically (Settings -> Custom timing). Inside the live HUD: ↑↓ Select · P Pause/Resume · G Switch Game · S/Esc Stop.",
             ))
             .line(ViewerLine::Divider)
             .line(ViewerLine::kv(
@@ -3715,12 +3769,13 @@ fn manage_settings_menu(paths: &AppPaths) -> Result<bool> {
                 config.global.suspect_poll_seconds
             ))
             .summary(format!(
-                "OCR: {} · region: {} · every {}s ({} confirm) · Cooldown: {}s",
+                "OCR: {} · region: {} · every {}s ({} confirm) · Cooldown: {}s · Stagger: {}s",
                 config.global.ocr_engine,
                 config.global.ocr_region,
                 config.global.ocr_probe_interval_seconds,
                 config.global.disconnect_confirmations,
                 config.global.recovery_cooldown_seconds,
+                config.global.launch_stagger_seconds,
             ))
             .item(
                 MenuItem::new("Speed preset")
@@ -3832,7 +3887,7 @@ fn manage_settings_menu(paths: &AppPaths) -> Result<bool> {
             1 => {
                 let Some(healthy) = prompt_f64_hud(
                     "CUSTOM SPEED & TIMING",
-                    "Step 1 of 6 · Process poll interval",
+                    "Step 1 of 7 · Process poll interval",
                     "Normal process-check interval in seconds (0.2-3600)",
                     config.global.healthy_poll_seconds,
                 )?
@@ -3841,7 +3896,7 @@ fn manage_settings_menu(paths: &AppPaths) -> Result<bool> {
                 };
                 let Some(suspect) = prompt_f64_hud(
                     "CUSTOM SPEED & TIMING",
-                    "Step 2 of 6 · Suspect re-check interval",
+                    "Step 2 of 7 · Suspect re-check interval",
                     "Suspect re-check interval in seconds (0.2-3600)",
                     config.global.suspect_poll_seconds,
                 )?
@@ -3850,7 +3905,7 @@ fn manage_settings_menu(paths: &AppPaths) -> Result<bool> {
                 };
                 let Some(ocr_interval) = prompt_u64_hud(
                     "CUSTOM SPEED & TIMING",
-                    "Step 3 of 6 · Visual OCR scan cadence",
+                    "Step 3 of 7 · Visual OCR scan cadence",
                     "Error-screen OCR scan interval in seconds (3-300)",
                     config.global.ocr_probe_interval_seconds,
                 )?
@@ -3859,7 +3914,7 @@ fn manage_settings_menu(paths: &AppPaths) -> Result<bool> {
                 };
                 let Some(confirmations) = prompt_u64_hud(
                     "CUSTOM SPEED & TIMING",
-                    "Step 4 of 6 · Disconnect confirmation threshold",
+                    "Step 4 of 7 · Disconnect confirmation threshold",
                     "Disconnect OCR confirmations before rejoin (1-5)",
                     u64::from(config.global.disconnect_confirmations),
                 )?
@@ -3868,7 +3923,7 @@ fn manage_settings_menu(paths: &AppPaths) -> Result<bool> {
                 };
                 let Some(cooldown) = prompt_u64_hud(
                     "CUSTOM SPEED & TIMING",
-                    "Step 5 of 6 · Cooldown between relaunches",
+                    "Step 5 of 7 · Cooldown between relaunches",
                     "Recovery cooldown in seconds (1-86400)",
                     config.global.recovery_cooldown_seconds,
                 )?
@@ -3877,9 +3932,18 @@ fn manage_settings_menu(paths: &AppPaths) -> Result<bool> {
                 };
                 let Some(loading) = prompt_u64_hud(
                     "CUSTOM SPEED & TIMING",
-                    "Step 6 of 6 · Launch verification timeout",
+                    "Step 6 of 7 · Launch verification timeout",
                     "Launch verification timeout in seconds (5-3600)",
                     config.global.loading_timeout_seconds,
+                )?
+                else {
+                    continue;
+                };
+                let Some(stagger) = prompt_u64_hud(
+                    "CUSTOM SPEED & TIMING",
+                    "Step 7 of 7 · Multi-VM launch stagger",
+                    "Seconds between simultaneous VM cold launches (0-300; releases early once in-game)",
+                    config.global.launch_stagger_seconds,
                 )?
                 else {
                     continue;
@@ -3892,6 +3956,7 @@ fn manage_settings_menu(paths: &AppPaths) -> Result<bool> {
                     confirmations.min(u64::from(u32::MAX)) as u32;
                 candidate.global.recovery_cooldown_seconds = cooldown;
                 candidate.global.loading_timeout_seconds = loading;
+                candidate.global.launch_stagger_seconds = stagger;
                 if let Err(error) = candidate.validate() {
                     banner = Some((Tone::Amber, format!("{error:#}")));
                     continue;
@@ -3901,6 +3966,25 @@ fn manage_settings_menu(paths: &AppPaths) -> Result<bool> {
                 banner = Some((Tone::Green, "Custom speed & timing settings saved.".into()));
             }
             2 => {
+                #[derive(Clone, Copy)]
+                enum OcrMenuAction {
+                    Auto,
+                    #[cfg(windows)]
+                    WindowsOnly,
+                    TesseractOnly,
+                    Off,
+                    ToggleRegion,
+                    #[cfg(windows)]
+                    InstallTesseract,
+                    Back,
+                }
+                let mut actions: Vec<OcrMenuAction> = Vec::new();
+                let mut next_hotkey = 1u32;
+                let mut push_hk = || -> char {
+                    let c = char::from_digit(next_hotkey, 10).unwrap_or('0');
+                    next_hotkey += 1;
+                    c
+                };
                 let mut ocr_spec = MenuSpec::new("OCR ENGINE & SCAN REGION", env!("CARGO_PKG_VERSION"))
                     .subtitle("Choose how disconnect/kick/ban modals are read from screen")
                     .summary(format!(
@@ -3911,26 +3995,45 @@ fn manage_settings_menu(paths: &AppPaths) -> Result<bool> {
                     ))
                     .item(
                         MenuItem::new("Engine: Auto (Recommended)")
-                            .hotkey('1')
+                            .hotkey(push_hk())
                             .badge(
                                 if config.global.ocr_engine == "auto" { "ACTIVE" } else { "AUTO" },
                                 if config.global.ocr_engine == "auto" { Tone::Green } else { Tone::Cyan },
                             )
-                            .detail("Uses Windows OCR first (with automatic Tesseract fallback on Windows N/LTSC/custom ISOs)"),
-                    )
-                    .item(
+                            .detail(if cfg!(windows) {
+                                "Uses Windows OCR first (with automatic Tesseract fallback on Windows N/LTSC/custom ISOs)"
+                            } else {
+                                "Uses local Tesseract OCR automatically when installed"
+                            }),
+                    );
+                actions.push(OcrMenuAction::Auto);
+                #[cfg(windows)]
+                {
+                    ocr_spec = ocr_spec.item(
                         MenuItem::new("Engine: Windows OCR only")
-                            .hotkey('2')
+                            .hotkey(push_hk())
                             .badge(
-                                if config.global.ocr_engine == "windows" { "ACTIVE" } else { "WINRT" },
-                                if config.global.ocr_engine == "windows" { Tone::Green } else { Tone::Muted },
+                                if config.global.ocr_engine == "windows" {
+                                    "ACTIVE"
+                                } else {
+                                    "WINRT"
+                                },
+                                if config.global.ocr_engine == "windows" {
+                                    Tone::Green
+                                } else {
+                                    Tone::Muted
+                                },
                             )
-                            .disabled(!cfg!(windows))
-                            .detail("Use built-in Windows.Media.Ocr without falling back to Tesseract"),
-                    )
+                            .detail(
+                                "Use built-in Windows.Media.Ocr without falling back to Tesseract",
+                            ),
+                    );
+                    actions.push(OcrMenuAction::WindowsOnly);
+                }
+                ocr_spec = ocr_spec
                     .item(
                         MenuItem::new("Engine: Tesseract only")
-                            .hotkey('3')
+                            .hotkey(push_hk())
                             .badge(
                                 if config.global.ocr_engine == "tesseract" { "ACTIVE" } else { "TESS" },
                                 if config.global.ocr_engine == "tesseract" { Tone::Green } else { Tone::Muted },
@@ -3938,85 +4041,100 @@ fn manage_settings_menu(paths: &AppPaths) -> Result<bool> {
                             .detail("Use local tesseract OCR directly"),
                     )
                     .item(
-                        MenuItem::new("Engine: Off (Crash-only mode)")
-                            .hotkey('4')
+                        MenuItem::new("Engine: Off (Engine/Crash-only mode)")
+                            .hotkey(push_hk())
                             .badge(
                                 if config.global.ocr_engine == "off" { "ACTIVE" } else { "OFF" },
                                 if config.global.ocr_engine == "off" { Tone::Amber } else { Tone::Muted },
                             )
-                            .detail("Disable screen OCR completely; monitor process crashes/exits only (lowest RAM/CPU)"),
+                            .detail("Disable screen OCR; rely on engine logcat and process checks only (lowest RAM/CPU)"),
                     )
                     .item(
                         MenuItem::new("Toggle scan region (Full vs. Center modal-only)")
-                            .hotkey('5')
+                            .hotkey(push_hk())
                             .badge(config.global.ocr_region.to_uppercase(), Tone::Violet)
                             .detail("Center mode crops to the middle 70%x60% modal area, ignoring corner chat and side HUDs"),
                     );
+                actions.push(OcrMenuAction::TesseractOnly);
+                actions.push(OcrMenuAction::Off);
+                actions.push(OcrMenuAction::ToggleRegion);
                 #[cfg(windows)]
                 {
                     ocr_spec = ocr_spec.item(
                         MenuItem::new("Install Windows Tesseract OCR fallback (winget)")
-                            .hotkey('6')
+                            .hotkey(push_hk())
                             .badge(
                                 if crate::ocr::has_tesseract() { "READY" } else { "INSTALL" },
                                 if crate::ocr::has_tesseract() { Tone::Green } else { Tone::Amber },
                             )
                             .detail("One-click UB-Mannheim.TesseractOCR install for stripped Windows ISOs / Windows N / LTSC"),
                     );
+                    actions.push(OcrMenuAction::InstallTesseract);
                 }
                 ocr_spec = ocr_spec
                     .item(MenuItem::new("Back").hotkey('b'))
                     .footer("↑↓ Select · Enter Apply · Esc Back");
-                match tui::select(&ocr_spec)? {
-                    Some(0) => {
-                        config.global.ocr_engine = "auto".into();
-                        config.save(&paths.config_file)?;
-                        banner = Some((Tone::Green, "OCR engine set to 'auto'.".into()));
-                    }
-                    Some(1) => {
-                        config.global.ocr_engine = "windows".into();
-                        config.save(&paths.config_file)?;
-                        banner = Some((Tone::Green, "OCR engine set to 'windows'.".into()));
-                    }
-                    Some(2) => {
-                        config.global.ocr_engine = "tesseract".into();
-                        config.save(&paths.config_file)?;
-                        banner = Some((Tone::Green, "OCR engine set to 'tesseract'.".into()));
-                    }
-                    Some(3) => {
-                        config.global.ocr_engine = "off".into();
-                        config.save(&paths.config_file)?;
-                        banner = Some((
-                            Tone::Amber,
-                            "Screen OCR disabled (crash-only monitoring).".into(),
-                        ));
-                    }
-                    Some(4) => {
-                        let next_region = if config.global.ocr_region == "center" {
-                            "full"
-                        } else {
-                            "center"
-                        };
-                        config.global.ocr_region = next_region.into();
-                        config.save(&paths.config_file)?;
-                        banner = Some((
-                            Tone::Green,
-                            format!("OCR scan region set to '{next_region}'."),
-                        ));
-                    }
-                    #[cfg(windows)]
-                    Some(5) => match crate::ocr::install_windows_tesseract_fallback() {
-                        Ok(path) => {
+                actions.push(OcrMenuAction::Back);
+                if let Some(action) =
+                    tui::select(&ocr_spec)?.and_then(|idx| actions.get(idx).copied())
+                {
+                    match action {
+                        OcrMenuAction::Auto => {
+                            config.global.ocr_engine = "auto".into();
+                            config.save(&paths.config_file)?;
+                            banner = Some((Tone::Green, "OCR engine set to 'auto'.".into()));
+                        }
+                        #[cfg(windows)]
+                        OcrMenuAction::WindowsOnly => {
+                            config.global.ocr_engine = "windows".into();
+                            config.save(&paths.config_file)?;
+                            banner = Some((Tone::Green, "OCR engine set to 'windows'.".into()));
+                        }
+                        OcrMenuAction::TesseractOnly => {
+                            config.global.ocr_engine = "tesseract".into();
+                            config.save(&paths.config_file)?;
+                            banner = Some((Tone::Green, "OCR engine set to 'tesseract'.".into()));
+                        }
+                        OcrMenuAction::Off => {
+                            config.global.ocr_engine = "off".into();
+                            config.save(&paths.config_file)?;
                             banner = Some((
-                                Tone::Green,
-                                format!("Tesseract OCR fallback ready ({}).", path.display()),
+                                Tone::Amber,
+                                "Screen OCR disabled (engine/crash-only monitoring).".into(),
                             ));
                         }
-                        Err(err) => {
-                            banner = Some((Tone::Amber, format!("{err:#}")));
+                        OcrMenuAction::ToggleRegion => {
+                            let next_region = if config.global.ocr_region == "center" {
+                                "full"
+                            } else {
+                                "center"
+                            };
+                            config.global.ocr_region = next_region.into();
+                            config.save(&paths.config_file)?;
+                            banner = Some((
+                                Tone::Green,
+                                format!("OCR scan region set to '{next_region}'."),
+                            ));
                         }
-                    },
-                    _ => {}
+                        #[cfg(windows)]
+                        OcrMenuAction::InstallTesseract => {
+                            match crate::ocr::install_windows_tesseract_fallback() {
+                                Ok(path) => {
+                                    banner = Some((
+                                        Tone::Green,
+                                        format!(
+                                            "Tesseract OCR fallback ready ({}).",
+                                            path.display()
+                                        ),
+                                    ));
+                                }
+                                Err(err) => {
+                                    banner = Some((Tone::Amber, format!("{err:#}")));
+                                }
+                            }
+                        }
+                        OcrMenuAction::Back => {}
+                    }
                 }
             }
             3 => {
