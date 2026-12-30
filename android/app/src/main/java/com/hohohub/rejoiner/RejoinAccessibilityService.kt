@@ -49,12 +49,26 @@ class RejoinAccessibilityService : AccessibilityService() {
 
     private data class TargetWindowInfo(
         val displayId: Int,
+        val bounds: Rect,
     )
 
-    private data class WindowLookupResult(
-        val window: TargetWindowInfo?,
+    private data class MultiWindowLookupResult(
+        val visible: Map<String, TargetWindowInfo>,
         val sawUnreadableAppWindow: Boolean,
     )
+
+    private class CloneRuntimeState {
+        var consecutiveBad = 0
+        var consecutiveOcrBad = 0
+        var consecutiveAbsent = 0
+        var loadingScreenSinceMs = 0L
+        var consecutiveLoadingScans = 0
+        var consecutiveHomeScans = 0
+        var wasVisible = false
+        var lastBounds: Rect? = null
+        val recentRecoveryTimestamps = ArrayDeque<Long>()
+        val recentKickTimestamps = ArrayDeque<Long>()
+    }
 
     companion object {
         private const val TAG = "HohoA11y"
@@ -63,6 +77,7 @@ class RejoinAccessibilityService : AccessibilityService() {
         private const val EVENT_THROTTLE_MS = 1_500L
         private const val OCR_INTERVAL_IDLE_MS = 15_000L
         private const val COLD_LAUNCH_GRACE_MS = 15_000L
+        private const val MULTI_CLONE_LAUNCH_STAGGER_MS = 2_500L
         private const val USER_EDIT_GRACE_MS = 6_000L
         private const val LOADING_STALL_TIMEOUT_MS = 90_000L
         private const val LOADING_STALL_MIN_SCANS = 3
@@ -198,6 +213,12 @@ class RejoinAccessibilityService : AccessibilityService() {
             svc.updateStatusBadge(state, notifText)
         }
 
+        fun startInitialLaunchQueue(cfg: RejoinConfig): Boolean {
+            val svc = instance ?: return false
+            svc.launchInitialTargets(cfg)
+            return true
+        }
+
         /**
          * Stops monitoring immediately from the Floating Status HUD or the
          * foreground notification's Stop button.
@@ -214,20 +235,15 @@ class RejoinAccessibilityService : AccessibilityService() {
     }
 
     private var lastScanMs = 0L
-    private var consecutiveBad = 0
-    private var consecutiveOcrBad = 0
-    private var consecutiveAbsent = 0
     private var consecutiveUnreadable = 0
-    private var loadingScreenSinceMs = 0L
-    private var consecutiveLoadingScans = 0
-    private var consecutiveHomeScans = 0
-    private val recentRecoveryTimestamps = ArrayDeque<Long>()
-    private val recentKickTimestamps = ArrayDeque<Long>()
+    private val cloneStates = HashMap<String, CloneRuntimeState>()
     private var recoveryInProgress = false
     private var scanInProgress = false
     private var foregroundActive = false
+    @Volatile private var initialLaunchInProgress = false
     @Volatile private var automatedResetInProgress = false
     @Volatile private var wasTargetVisible = false
+    @Volatile private var multiWindowObserved = false
     @Volatile private var activePackage: String? = null
     @Volatile private var activeDisplayId: Int = Display.DEFAULT_DISPLAY
     @Volatile private var lastActiveTargetPackage: String? = null
@@ -236,9 +252,105 @@ class RejoinAccessibilityService : AccessibilityService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val wakeChannel = Channel<Unit>(Channel.CONFLATED)
     private var ocrLoopJob: Job? = null
+    private var initialLaunchJob: Job? = null
     private var statusOverlay: StatusOverlayManager? = null
     private var lastNotificationLine: String? = null
     private var notificationLargeIcon: Bitmap? = null
+
+    private fun stateFor(packageName: String): CloneRuntimeState =
+        cloneStates.getOrPut(packageName) { CloneRuntimeState() }
+
+    private fun launchInitialTargets(cfg: RejoinConfig) {
+        initialLaunchJob?.cancel()
+        val targets = ConfigStore.activeTargets(cfg)
+        if (targets.isEmpty()) return
+
+        targets.forEach { RejoinEngine.markRejoin(it.packageName) }
+        initialLaunchInProgress = true
+        initialLaunchJob = serviceScope.launch {
+            var launchedCount = 0
+            try {
+                if (targets.size == 1) {
+                    val targetCfg = ConfigStore.toTargetConfig(cfg, targets.first())
+                    EventLogStore.record(
+                        fullMessage = "Monitoring started — opening ${targetCfg.packageName}",
+                        hudMessage = "Opening Roblox…",
+                    )
+                    updateStatusBadge(StatusOverlayManager.State.STARTING, "Opening Roblox…")
+                    val ok = RejoinEngine.launchDeeplink(this@RejoinAccessibilityService, targetCfg)
+                    if (ok) {
+                        EventLogStore.record(
+                            fullMessage = "Launched ${targetCfg.packageName} into saved experience",
+                            hudMessage = "Roblox launched",
+                        )
+                        updateStatusBadge(StatusOverlayManager.State.STARTING, "Roblox launched")
+                    } else {
+                        EventLogStore.record(
+                            fullMessage = "Monitoring enabled, but initial launch failed for ${targetCfg.packageName}",
+                            hudMessage = "Launch failed",
+                        )
+                        updateStatusBadge(StatusOverlayManager.State.ISSUE, "Launch failed")
+                    }
+                } else {
+                    EventLogStore.record(
+                        fullMessage = "Monitoring started — launching ${targets.size} clone package(s)",
+                        hudMessage = "Launching ${targets.size} clones…",
+                    )
+                    for ((index, target) in targets.withIndex()) {
+                        if (!isActive || !ConfigStore.load(this@RejoinAccessibilityService).enabled) {
+                            break
+                        }
+                        val targetCfg = ConfigStore.toTargetConfig(cfg, target)
+                        val bounds = stateFor(target.packageName).lastBounds
+                            ?: RejoinEngine.computeFreeformBounds(
+                                this@RejoinAccessibilityService,
+                                index,
+                                targets.size,
+                            )
+                        updateStatusBadge(
+                            StatusOverlayManager.State.STARTING,
+                            "Launching ${index + 1}/${targets.size}: ${target.packageName}",
+                        )
+                        val ok = RejoinEngine.launchDeeplink(
+                            ctx = this@RejoinAccessibilityService,
+                            cfg = targetCfg,
+                            launchBounds = bounds,
+                        )
+                        if (ok) {
+                            launchedCount++
+                            EventLogStore.record(
+                                fullMessage = "Launched ${target.packageName} (${index + 1}/${targets.size})",
+                                hudMessage = "Launched ${index + 1}/${targets.size}",
+                            )
+                        } else {
+                            EventLogStore.record(
+                                fullMessage = "Initial launch failed for ${target.packageName} (${index + 1}/${targets.size})",
+                                hudMessage = "Failed ${index + 1}/${targets.size}",
+                            )
+                        }
+                        if (index < targets.lastIndex &&
+                            ConfigStore.load(this@RejoinAccessibilityService).enabled
+                        ) {
+                            delay(MULTI_CLONE_LAUNCH_STAGGER_MS)
+                        }
+                    }
+                    if (ConfigStore.load(this@RejoinAccessibilityService).enabled) {
+                        if (launchedCount > 0) {
+                            updateStatusBadge(
+                                StatusOverlayManager.State.STARTING,
+                                "Launched $launchedCount/${targets.size} clones",
+                            )
+                        } else {
+                            updateStatusBadge(StatusOverlayManager.State.ISSUE, "All clone launches failed")
+                        }
+                    }
+                }
+            } finally {
+                initialLaunchInProgress = false
+                wakeMonitorLoop()
+            }
+        }
+    }
 
     fun wakeMonitorLoop() {
         wakeChannel.trySend(Unit)
@@ -266,6 +378,9 @@ class RejoinAccessibilityService : AccessibilityService() {
 
     override fun onDestroy() {
         instance = null
+        initialLaunchJob?.cancel()
+        initialLaunchJob = null
+        initialLaunchInProgress = false
         ocrLoopJob?.cancel()
         ocrLoopJob = null
         wakeChannel.close()
@@ -299,15 +414,13 @@ class RejoinAccessibilityService : AccessibilityService() {
                     statusOverlay?.hide()
                 }
             } else {
+                initialLaunchJob?.cancel()
+                initialLaunchJob = null
+                initialLaunchInProgress = false
                 wasTargetVisible = false
-                consecutiveBad = 0
-                consecutiveOcrBad = 0
-                consecutiveAbsent = 0
+                multiWindowObserved = false
                 consecutiveUnreadable = 0
-                loadingScreenSinceMs = 0L
-                consecutiveLoadingScans = 0
-                recentRecoveryTimestamps.clear()
-                recentKickTimestamps.clear()
+                cloneStates.clear()
                 lastNotificationLine = null
                 ScreenOcrHelper.release()
                 statusOverlay?.hide()
@@ -651,14 +764,15 @@ class RejoinAccessibilityService : AccessibilityService() {
         isKick: Boolean = false,
     ): Int? {
         val nowMs = System.currentTimeMillis()
+        val state = stateFor(cfg.packageName)
         if (isKick) {
-            pruneWindow(recentKickTimestamps, nowMs, KICK_WINDOW_MS)
-            recentKickTimestamps.addLast(nowMs)
-            if (recentKickTimestamps.size >= MAX_KICKS_IN_WINDOW) {
-                val kickCount = recentKickTimestamps.size
-                Log.w(TAG, "Repeated kicks ($kickCount/$MAX_KICKS_IN_WINDOW in 10m via $sourceLabel) — stopping monitoring")
+            pruneWindow(state.recentKickTimestamps, nowMs, KICK_WINDOW_MS)
+            state.recentKickTimestamps.addLast(nowMs)
+            if (state.recentKickTimestamps.size >= MAX_KICKS_IN_WINDOW) {
+                val kickCount = state.recentKickTimestamps.size
+                Log.w(TAG, "Repeated kicks ($kickCount/$MAX_KICKS_IN_WINDOW in 10m via $sourceLabel) on ${cfg.packageName} — stopping monitoring")
                 EventLogStore.record(
-                    fullMessage = "Monitoring stopped: kicked $kickCount times within 10 min ($reason via $sourceLabel)",
+                    fullMessage = "Monitoring stopped: ${cfg.packageName} kicked $kickCount times within 10 min ($reason via $sourceLabel)",
                     hudMessage = "Kicked ${kickCount}x -> stopped",
                 )
                 RejoinEngine.notifyWebhook(
@@ -673,14 +787,14 @@ class RejoinAccessibilityService : AccessibilityService() {
             }
         }
 
-        pruneWindow(recentRecoveryTimestamps, nowMs, RECOVERY_WINDOW_MS)
-        if (recentRecoveryTimestamps.size >= MAX_RECOVERIES_IN_WINDOW) {
+        pruneWindow(state.recentRecoveryTimestamps, nowMs, RECOVERY_WINDOW_MS)
+        if (state.recentRecoveryTimestamps.size >= MAX_RECOVERIES_IN_WINDOW) {
             Log.w(
                 TAG,
-                "Recovery limit exceeded (>$MAX_RECOVERIES_IN_WINDOW in 15m; latest: $reason via $sourceLabel) — stopping monitoring"
+                "Recovery limit exceeded (>$MAX_RECOVERIES_IN_WINDOW in 15m on ${cfg.packageName}; latest: $reason via $sourceLabel) — stopping monitoring"
             )
             EventLogStore.record(
-                fullMessage = "Monitoring stopped: relaunched >$MAX_RECOVERIES_IN_WINDOW times within 15 min (latest: $reason via $sourceLabel)",
+                fullMessage = "Monitoring stopped: ${cfg.packageName} relaunched >$MAX_RECOVERIES_IN_WINDOW times within 15 min (latest: $reason via $sourceLabel)",
                 hudMessage = "Limit (>5/15m) -> stopped",
             )
             RejoinEngine.notifyWebhook(
@@ -694,8 +808,8 @@ class RejoinAccessibilityService : AccessibilityService() {
             return null
         }
 
-        recentRecoveryTimestamps.addLast(nowMs)
-        return recentRecoveryTimestamps.size
+        state.recentRecoveryTimestamps.addLast(nowMs)
+        return state.recentRecoveryTimestamps.size
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -707,7 +821,7 @@ class RejoinAccessibilityService : AccessibilityService() {
             activePackage = pkg
         }
 
-        if (automatedResetInProgress) return
+        if (automatedResetInProgress || initialLaunchInProgress) return
 
         val cfg = ConfigStore.load(this)
         if (!cfg.enabled) return
@@ -759,6 +873,7 @@ class RejoinAccessibilityService : AccessibilityService() {
 
         if (matchedTarget == null) return
         lastActiveTargetPackage = matchedTarget.packageName
+        if (initialLaunchInProgress) return
 
         if (type != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
             type != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
@@ -769,9 +884,10 @@ class RejoinAccessibilityService : AccessibilityService() {
         lastScanMs = now
 
         val requiredChecks = cfg.confirmChecks.coerceIn(1, 3)
-        if (!RejoinEngine.canRejoinNow(cfg.rejoinCooldownSeconds) || recoveryInProgress || scanInProgress) return
+        val matchedPkg = matchedTarget.packageName
+        if (!RejoinEngine.canRejoinNow(matchedPkg, cfg.rejoinCooldownSeconds) || recoveryInProgress || scanInProgress) return
         val activeRoot = rootInActiveWindow ?: run {
-            consecutiveBad = 0
+            stateFor(matchedPkg).consecutiveBad = 0
             return
         }
         val snapshot = try {
@@ -792,7 +908,7 @@ class RejoinAccessibilityService : AccessibilityService() {
                     withContext(Dispatchers.Main.immediate) {
                         val latestConfig = ConfigStore.load(this@RejoinAccessibilityService)
                         val target = ConfigStore.activeTargets(latestConfig)
-                            .firstOrNull { it.packageName == pkg }
+                            .firstOrNull { it.packageName == matchedPkg }
                         if (latestConfig.enabled && target != null) {
                             handleExperienceBanDetected(
                                 ConfigStore.toTargetConfig(latestConfig, target),
@@ -812,18 +928,19 @@ class RejoinAccessibilityService : AccessibilityService() {
                         null
                     }
                 val shouldRecover = withContext(Dispatchers.Main.immediate) {
+                    val targetState = stateFor(matchedPkg)
                     if (matchedRule == null) {
-                        consecutiveBad = 0
+                        targetState.consecutiveBad = 0
                         false
                     } else {
-                        consecutiveBad++
-                        if (consecutiveBad >= requiredChecks &&
+                        targetState.consecutiveBad++
+                        if (targetState.consecutiveBad >= requiredChecks &&
                             !recoveryInProgress &&
-                            RejoinEngine.canRejoinNow(cfg.rejoinCooldownSeconds)
+                            RejoinEngine.canRejoinNow(matchedPkg, cfg.rejoinCooldownSeconds)
                         ) {
                             recoveryInProgress = true
                             acquiredRecovery = true
-                            consecutiveBad = 0
+                            targetState.consecutiveBad = 0
                             true
                         } else {
                             false
@@ -835,7 +952,7 @@ class RejoinAccessibilityService : AccessibilityService() {
                 withContext(Dispatchers.Main.immediate) {
                     val latestConfig = ConfigStore.load(this@RejoinAccessibilityService)
                     val target = ConfigStore.activeTargets(latestConfig)
-                        .firstOrNull { it.packageName == pkg }
+                        .firstOrNull { it.packageName == matchedPkg }
                     if (latestConfig.enabled && target != null) {
                         performDisconnectRecovery(
                             cfg = ConfigStore.toTargetConfig(latestConfig, target),
@@ -870,9 +987,8 @@ class RejoinAccessibilityService : AccessibilityService() {
                 val cfg = ConfigStore.load(this@RejoinAccessibilityService)
                 if (!cfg.enabled) {
                     wasTargetVisible = false
-                    consecutiveOcrBad = 0
-                    consecutiveAbsent = 0
-                    consecutiveHomeScans = 0
+                    multiWindowObserved = false
+                    cloneStates.clear()
                     ScreenOcrHelper.release()
                     statusOverlay?.hide()
                     stopForegroundNotification()
@@ -891,17 +1007,19 @@ class RejoinAccessibilityService : AccessibilityService() {
                 }
 
                 if (!isScreenInteractive()) {
-                    consecutiveOcrBad = 0
-                    consecutiveAbsent = 0
-                    consecutiveHomeScans = 0
-                    loadingScreenSinceMs = 0L
-                    consecutiveLoadingScans = 0
+                    cloneStates.values.forEach { st ->
+                        st.consecutiveOcrBad = 0
+                        st.consecutiveAbsent = 0
+                        st.consecutiveHomeScans = 0
+                        st.loadingScreenSinceMs = 0L
+                        st.consecutiveLoadingScans = 0
+                    }
                     ScreenOcrHelper.release()
                     waitOrWake(OCR_INTERVAL_IDLE_MS)
                     continue
                 }
 
-                if (automatedResetInProgress) {
+                if (automatedResetInProgress || initialLaunchInProgress) {
                     waitOrWake(600L)
                     continue
                 }
@@ -912,28 +1030,134 @@ class RejoinAccessibilityService : AccessibilityService() {
                 val requiredChecks = cfg.confirmChecks.coerceIn(1, 3)
 
                 val activeTargets = ConfigStore.activeTargets(cfg)
-                var matchedTarget: TargetProfile? = null
-                var lookup = WindowLookupResult(null, false)
-                val startIdx = if (activeTargets.isNotEmpty()) roundRobinIndex % activeTargets.size else 0
-                for (offset in activeTargets.indices) {
-                    val candidate = activeTargets[(startIdx + offset) % activeTargets.size]
-                    val candidateLookup = findTargetWindow(candidate.packageName)
-                    if (candidateLookup.window != null) {
-                        matchedTarget = candidate
-                        lookup = candidateLookup
-                        roundRobinIndex = (startIdx + offset + 1) % activeTargets.size
+                val targetPkgSet = activeTargets.map { it.packageName }.toSet()
+                val lookup = findAllTargetWindows(targetPkgSet)
+                val visibleMap = lookup.visible
+                if (visibleMap.size >= 2) {
+                    multiWindowObserved = true
+                }
+                val trackEachCloneIndividually = activeTargets.size > 1 &&
+                    (multiWindowObserved || RejoinEngine.supportsFreeformMultiWindow(this@RejoinAccessibilityService))
+
+                // Update state for every currently visible clone.
+                for ((pkg, winInfo) in visibleMap) {
+                    val st = stateFor(pkg)
+                    st.wasVisible = true
+                    st.consecutiveAbsent = 0
+                    st.lastBounds = Rect(winInfo.bounds)
+                }
+
+                // In multi-window / floating mode, check if any individual clone closed
+                // even while other clones remain visible on screen.
+                if (trackEachCloneIndividually && visibleMap.isNotEmpty() && !isPausedForSetupOrEdit() && !recoveryInProgress) {
+                    var relaunchedMissing = false
+                    var stoppedByLimit = false
+                    for ((index, target) in activeTargets.withIndex()) {
+                        if (visibleMap.containsKey(target.packageName)) continue
+                        val st = stateFor(target.packageName)
+                        val justDisappeared = st.wasVisible
+                        st.wasVisible = false
+                        st.consecutiveOcrBad = 0
+                        if (!justDisappeared &&
+                            RejoinEngine.millisSinceLastLaunch(target.packageName) < COLD_LAUNCH_GRACE_MS
+                        ) {
+                            st.consecutiveAbsent = 0
+                            continue
+                        }
+                        if (!RejoinEngine.canRejoinNow(target.packageName, cfg.rejoinCooldownSeconds)) {
+                            continue
+                        }
+                        st.consecutiveAbsent++
+                        Log.i(
+                            TAG,
+                            "Clone ${target.packageName} not visible (absence check ${st.consecutiveAbsent}/$requiredChecks)"
+                        )
+                        if (st.consecutiveAbsent < requiredChecks) continue
+
+                        st.consecutiveAbsent = 0
+                        recoveryInProgress = true
+                        try {
+                            val latestCfg = ConfigStore.load(this@RejoinAccessibilityService)
+                            val latestTarget = ConfigStore.activeTargets(latestCfg).firstOrNull {
+                                it.packageName == target.packageName
+                            }
+                            if (latestCfg.enabled && latestTarget != null && !isPausedForSetupOrEdit()) {
+                                val latestTargetCfg = ConfigStore.toTargetConfig(latestCfg, latestTarget)
+                                val recoveryCount = consumeRecoveryBudgetOrStop(
+                                    cfg = latestTargetCfg,
+                                    reason = "Roblox closed",
+                                    sourceLabel = "absence",
+                                    isKick = false,
+                                )
+                                if (recoveryCount == null) {
+                                    stoppedByLimit = true
+                                } else {
+                                    val bounds = st.lastBounds ?: RejoinEngine.computeFreeformBounds(
+                                        this@RejoinAccessibilityService,
+                                        index,
+                                        activeTargets.size,
+                                    )
+                                    updateStatusBadge(
+                                        StatusOverlayManager.State.RECOVERING,
+                                        "${latestTargetCfg.packageName} closed — relaunching ($recoveryCount/$MAX_RECOVERIES_IN_WINDOW)",
+                                    )
+                                    EventLogStore.record(
+                                        fullMessage = "Roblox closed — relaunching ${latestTargetCfg.packageName} ($recoveryCount/$MAX_RECOVERIES_IN_WINDOW in 15m)",
+                                        hudMessage = "Closed ($recoveryCount/$MAX_RECOVERIES_IN_WINDOW) -> launch",
+                                    )
+                                    val launched = RejoinEngine.launchDeeplink(
+                                        ctx = this@RejoinAccessibilityService,
+                                        cfg = latestTargetCfg,
+                                        clearTask = true,
+                                        webhookMessage = "Roblox closed — relaunched ${latestTargetCfg.packageName} ($recoveryCount/$MAX_RECOVERIES_IN_WINDOW in 15m)",
+                                        launchBounds = bounds,
+                                    )
+                                    if (launched) {
+                                        EventLogStore.record(
+                                            fullMessage = "Relaunched ${latestTargetCfg.packageName}",
+                                            hudMessage = "Relaunched ${latestTargetCfg.packageName}",
+                                        )
+                                        updateStatusBadge(
+                                            StatusOverlayManager.State.STARTING,
+                                            "Relaunched ${latestTargetCfg.packageName}",
+                                        )
+                                    } else {
+                                        EventLogStore.record(
+                                            fullMessage = "Relaunch blocked for ${latestTargetCfg.packageName} — allow Display Over Other Apps",
+                                            hudMessage = "Relaunch blocked",
+                                        )
+                                        updateStatusBadge(
+                                            StatusOverlayManager.State.ISSUE,
+                                            "Launch blocked (allow overlay)",
+                                        )
+                                    }
+                                    relaunchedMissing = true
+                                }
+                            }
+                        } catch (e: Exception) {
+                            Log.w(TAG, "Clone absence relaunch error for ${target.packageName}", e)
+                        } finally {
+                            recoveryInProgress = false
+                        }
                         break
                     }
-                    if (candidateLookup.sawUnreadableAppWindow) {
-                        lookup = candidateLookup
+                    if (stoppedByLimit) {
+                        waitOrWake(OCR_INTERVAL_IDLE_MS)
+                        continue
+                    }
+                    if (relaunchedMissing) {
+                        waitOrWake(MULTI_CLONE_LAUNCH_STAGGER_MS)
+                        continue
                     }
                 }
-                val targetWin = lookup.window
-                if (targetWin == null || matchedTarget == null) {
-                    val relaunchTarget = activeTargets.firstOrNull {
+
+                if (visibleMap.isEmpty()) {
+                    val relaunchIndex = activeTargets.indexOfFirst {
                         it.packageName == lastActiveTargetPackage
-                    } ?: activeTargets.first()
+                    }.takeIf { it >= 0 } ?: 0
+                    val relaunchTarget = activeTargets[relaunchIndex]
                     val relaunchCfg = ConfigStore.toTargetConfig(cfg, relaunchTarget)
+                    val relaunchState = stateFor(relaunchTarget.packageName)
                     if (lookup.sawUnreadableAppWindow && wasTargetVisible && consecutiveUnreadable < 2) {
                         // Brief transient surface/rotation transition where win.root is null;
                         // cap deferral to 2 ticks so permanently unreadable multi-display windows
@@ -945,13 +1169,16 @@ class RejoinAccessibilityService : AccessibilityService() {
                     consecutiveUnreadable = 0
                     val justDisappeared = wasTargetVisible
                     wasTargetVisible = false
-                    consecutiveOcrBad = 0
+                    cloneStates.values.forEach { st ->
+                        st.wasVisible = false
+                        st.consecutiveOcrBad = 0
+                    }
                     ScreenOcrHelper.release()
 
                     // Do not yank the user away while they are inside Android Settings
                     // or actively touching Hoho Rejoiner to edit settings.
                     if (isPausedForSetupOrEdit()) {
-                        consecutiveAbsent = 0
+                        relaunchState.consecutiveAbsent = 0
                         updateStatusBadge(StatusOverlayManager.State.WAITING, "Paused while in settings")
                         waitOrWake(absenceDelayMs)
                         continue
@@ -960,28 +1187,28 @@ class RejoinAccessibilityService : AccessibilityService() {
                     // While Roblox is still cold-starting from a recent launch request
                     // (it hasn't become visible yet), give it up to COLD_LAUNCH_GRACE_MS
                     // so Fast mode never double-launches mid-startup.
-                    if (!justDisappeared && RejoinEngine.millisSinceLastLaunch() < COLD_LAUNCH_GRACE_MS) {
-                        consecutiveAbsent = 0
+                    if (!justDisappeared && RejoinEngine.millisSinceLastLaunch(relaunchTarget.packageName) < COLD_LAUNCH_GRACE_MS) {
+                        relaunchState.consecutiveAbsent = 0
                         updateStatusBadge(StatusOverlayManager.State.STARTING, "Waiting for Roblox…")
                         waitOrWake(absenceDelayMs)
                         continue
                     }
 
-                    if (recoveryInProgress || !RejoinEngine.canRejoinNow(cfg.rejoinCooldownSeconds)) {
+                    if (recoveryInProgress || !RejoinEngine.canRejoinNow(relaunchTarget.packageName, cfg.rejoinCooldownSeconds)) {
                         updateStatusBadge(StatusOverlayManager.State.WAITING, "Cooldown active…")
                         waitOrWake(absenceDelayMs)
                         continue
                     }
 
-                    consecutiveAbsent++
+                    relaunchState.consecutiveAbsent++
                     Log.i(
                         TAG,
-                        "Target ${relaunchCfg.packageName} not visible (absence check $consecutiveAbsent/$requiredChecks)"
+                        "Target ${relaunchCfg.packageName} not visible (absence check ${relaunchState.consecutiveAbsent}/$requiredChecks)"
                     )
-                    if (consecutiveAbsent < requiredChecks) {
+                    if (relaunchState.consecutiveAbsent < requiredChecks) {
                         updateStatusBadge(
                             StatusOverlayManager.State.WAITING,
-                            "Roblox closed ($consecutiveAbsent/$requiredChecks)",
+                            "Roblox closed (${relaunchState.consecutiveAbsent}/$requiredChecks)",
                         )
                         waitOrWake(absenceDelayMs)
                         continue
@@ -989,12 +1216,14 @@ class RejoinAccessibilityService : AccessibilityService() {
 
                     var stoppedByLimit = false
                     recoveryInProgress = true
-                    consecutiveAbsent = 0
+                    relaunchState.consecutiveAbsent = 0
                     try {
                         val latestCfg = ConfigStore.load(this@RejoinAccessibilityService)
-                        val latestTarget = ConfigStore.activeTargets(latestCfg).firstOrNull {
+                        val latestTargets = ConfigStore.activeTargets(latestCfg)
+                        val latestIdx = latestTargets.indexOfFirst {
                             it.packageName == relaunchTarget.packageName
-                        } ?: ConfigStore.activeTargets(latestCfg).first()
+                        }.takeIf { it >= 0 } ?: 0
+                        val latestTarget = latestTargets[latestIdx]
                         val latestTargetCfg = ConfigStore.toTargetConfig(latestCfg, latestTarget)
                         if (latestCfg.enabled && !isPausedForSetupOrEdit()) {
                             val recoveryCount = consumeRecoveryBudgetOrStop(
@@ -1018,11 +1247,21 @@ class RejoinAccessibilityService : AccessibilityService() {
                                     fullMessage = "Roblox closed — relaunching ${latestTargetCfg.packageName} ($recoveryCount/$MAX_RECOVERIES_IN_WINDOW in 15m)",
                                     hudMessage = "Closed ($recoveryCount/$MAX_RECOVERIES_IN_WINDOW) -> launch",
                                 )
+                                val bounds = if (latestTargets.size > 1) {
+                                    relaunchState.lastBounds ?: RejoinEngine.computeFreeformBounds(
+                                        this@RejoinAccessibilityService,
+                                        latestIdx,
+                                        latestTargets.size,
+                                    )
+                                } else {
+                                    null
+                                }
                                 val launched = RejoinEngine.launchDeeplink(
                                     ctx = this@RejoinAccessibilityService,
                                     cfg = latestTargetCfg,
                                     clearTask = true,
                                     webhookMessage = "Roblox closed — relaunched ${latestTargetCfg.packageName} ($recoveryCount/$MAX_RECOVERIES_IN_WINDOW in 15m)",
+                                    launchBounds = bounds,
                                 )
                                 if (launched) {
                                     EventLogStore.record(
@@ -1063,24 +1302,38 @@ class RejoinAccessibilityService : AccessibilityService() {
                     continue
                 }
 
+                // Select one visible Roblox target in round-robin order for OCR.
+                val visibleTargets = activeTargets.filter { visibleMap.containsKey(it.packageName) }
+                val rrIdx = roundRobinIndex % visibleTargets.size
+                val matchedTarget = visibleTargets[rrIdx]
+                roundRobinIndex = (rrIdx + 1) % visibleTargets.size
+                val targetWin = visibleMap.getValue(matchedTarget.packageName)
+                val targetState = stateFor(matchedTarget.packageName)
+
                 // Target Roblox window is visible.
                 lastActiveTargetPackage = matchedTarget.packageName
                 val activeTargetCfg = ConfigStore.toTargetConfig(cfg, matchedTarget)
                 wasTargetVisible = true
-                consecutiveAbsent = 0
+                targetState.consecutiveAbsent = 0
                 consecutiveUnreadable = 0
 
-                if (recoveryInProgress || !RejoinEngine.canRejoinNow(cfg.rejoinCooldownSeconds)) {
+                if (recoveryInProgress || !RejoinEngine.canRejoinNow(matchedTarget.packageName, cfg.rejoinCooldownSeconds)) {
                     waitOrWake(suspectDelayMs)
                     continue
                 }
 
+                val runningSummary = if (activeTargets.size > 1) {
+                    "${visibleMap.size}/${activeTargets.size} clones running · OK"
+                } else {
+                    "Roblox running · OK"
+                }
+
                 if (!cfg.ocrEnabled) {
-                    consecutiveOcrBad = 0
-                    loadingScreenSinceMs = 0L
-                    consecutiveLoadingScans = 0
+                    targetState.consecutiveOcrBad = 0
+                    targetState.loadingScreenSinceMs = 0L
+                    targetState.consecutiveLoadingScans = 0
                     ScreenOcrHelper.release()
-                    updateStatusBadge(StatusOverlayManager.State.RUNNING, "Roblox running · OK (OCR off)")
+                    updateStatusBadge(StatusOverlayManager.State.RUNNING, "$runningSummary (OCR off)")
                     waitOrWake(healthyDelayMs)
                     continue
                 }
@@ -1090,14 +1343,15 @@ class RejoinAccessibilityService : AccessibilityService() {
                     service = this@RejoinAccessibilityService,
                     displayId = targetWin.displayId,
                     centerCrop = cfg.ocrCenterCrop,
+                    windowBounds = if (visibleMap.size > 1 || multiWindowObserved) targetWin.bounds else null,
                 )
 
                 val ocrText = ocr?.fullText.orEmpty()
                 val ocrCodes = if (ocrText.isNotBlank()) extractErrorCodes(ocrText) else emptyList()
                 val banMatch = if (ocrText.isNotBlank()) detectExplicitBan(ocrText, ocrCodes) else null
                 if (banMatch != null) {
-                    consecutiveOcrBad = 0
-                    consecutiveHomeScans = 0
+                    targetState.consecutiveOcrBad = 0
+                    targetState.consecutiveHomeScans = 0
                     handleExperienceBanDetected(activeTargetCfg, banMatch, "OCR")
                     waitOrWake(OCR_INTERVAL_IDLE_MS)
                     continue
@@ -1113,24 +1367,24 @@ class RejoinAccessibilityService : AccessibilityService() {
                     }
 
                 if (matchedRule == null) {
-                    consecutiveOcrBad = 0
+                    targetState.consecutiveOcrBad = 0
                     val isLoadingScreen = ocrText.isNotBlank() &&
                         LOADING_STALL_MARKERS.any { ocrText.contains(it) }
                     if (isLoadingScreen) {
-                        consecutiveHomeScans = 0
+                        targetState.consecutiveHomeScans = 0
                         val nowMs = System.currentTimeMillis()
-                        if (loadingScreenSinceMs == 0L) {
-                            loadingScreenSinceMs = nowMs
+                        if (targetState.loadingScreenSinceMs == 0L) {
+                            targetState.loadingScreenSinceMs = nowMs
                         }
-                        consecutiveLoadingScans++
-                        val elapsedMs = nowMs - loadingScreenSinceMs
-                        if (consecutiveLoadingScans >= LOADING_STALL_MIN_SCANS &&
+                        targetState.consecutiveLoadingScans++
+                        val elapsedMs = nowMs - targetState.loadingScreenSinceMs
+                        if (targetState.consecutiveLoadingScans >= LOADING_STALL_MIN_SCANS &&
                             elapsedMs >= LOADING_STALL_TIMEOUT_MS &&
                             !recoveryInProgress &&
-                            RejoinEngine.canRejoinNow(cfg.rejoinCooldownSeconds)
+                            RejoinEngine.canRejoinNow(matchedTarget.packageName, cfg.rejoinCooldownSeconds)
                         ) {
-                            loadingScreenSinceMs = 0L
-                            consecutiveLoadingScans = 0
+                            targetState.loadingScreenSinceMs = 0L
+                            targetState.consecutiveLoadingScans = 0
                             recoveryInProgress = true
                             try {
                                 val latestCfg = ConfigStore.load(this@RejoinAccessibilityService)
@@ -1163,20 +1417,20 @@ class RejoinAccessibilityService : AccessibilityService() {
                         waitOrWake(healthyDelayMs)
                         continue
                     } else {
-                        loadingScreenSinceMs = 0L
-                        consecutiveLoadingScans = 0
+                        targetState.loadingScreenSinceMs = 0L
+                        targetState.consecutiveLoadingScans = 0
                     }
 
-                    if (RejoinEngine.millisSinceLastLaunch() >= COLD_LAUNCH_GRACE_MS &&
+                    if (RejoinEngine.millisSinceLastLaunch(matchedTarget.packageName) >= COLD_LAUNCH_GRACE_MS &&
                         detectHomeScreen(ocrText)
                     ) {
-                        consecutiveHomeScans++
+                        targetState.consecutiveHomeScans++
                         val homeChecksNeeded = requiredChecks.coerceAtLeast(2)
-                        if (consecutiveHomeScans >= homeChecksNeeded &&
+                        if (targetState.consecutiveHomeScans >= homeChecksNeeded &&
                             !recoveryInProgress &&
-                            RejoinEngine.canRejoinNow(cfg.rejoinCooldownSeconds)
+                            RejoinEngine.canRejoinNow(matchedTarget.packageName, cfg.rejoinCooldownSeconds)
                         ) {
-                            consecutiveHomeScans = 0
+                            targetState.consecutiveHomeScans = 0
                             recoveryInProgress = true
                             try {
                                 val latestCfg = ConfigStore.load(this@RejoinAccessibilityService)
@@ -1204,45 +1458,50 @@ class RejoinAccessibilityService : AccessibilityService() {
                         }
                         updateStatusBadge(
                             StatusOverlayManager.State.RECOVERING,
-                            "On Home screen ($consecutiveHomeScans/$homeChecksNeeded)…",
+                            "On Home screen (${targetState.consecutiveHomeScans}/$homeChecksNeeded)…",
                         )
                         waitOrWake(suspectDelayMs)
                         continue
                     } else {
-                        consecutiveHomeScans = 0
+                        targetState.consecutiveHomeScans = 0
                     }
 
-                    updateStatusBadge(StatusOverlayManager.State.RUNNING, "Roblox running · OK")
-                    waitOrWake(healthyDelayMs)
+                    updateStatusBadge(StatusOverlayManager.State.RUNNING, runningSummary)
+                    val nextDelay = if (visibleTargets.size > 1) {
+                        (healthyDelayMs / visibleTargets.size).coerceAtLeast(2_500L)
+                    } else {
+                        healthyDelayMs
+                    }
+                    waitOrWake(nextDelay)
                     continue
                 }
 
-                loadingScreenSinceMs = 0L
-                consecutiveLoadingScans = 0
-                consecutiveHomeScans = 0
+                targetState.loadingScreenSinceMs = 0L
+                targetState.consecutiveLoadingScans = 0
+                targetState.consecutiveHomeScans = 0
 
-                consecutiveOcrBad++
+                targetState.consecutiveOcrBad++
                 Log.i(
                     TAG,
-                    "Screen OCR detected '$matchedRule' on display=${targetWin.displayId} (check $consecutiveOcrBad/$requiredChecks)"
+                    "Screen OCR detected '$matchedRule' for ${matchedTarget.packageName} on display=${targetWin.displayId} (check ${targetState.consecutiveOcrBad}/$requiredChecks)"
                 )
 
-                if (consecutiveOcrBad < requiredChecks) {
+                if (targetState.consecutiveOcrBad < requiredChecks) {
                     updateStatusBadge(
                         StatusOverlayManager.State.RECOVERING,
-                        "Confirming issue ($consecutiveOcrBad/$requiredChecks)…",
+                        "Confirming issue (${targetState.consecutiveOcrBad}/$requiredChecks)…",
                     )
                     waitOrWake(suspectDelayMs)
                     continue
                 }
 
-                if (recoveryInProgress || !RejoinEngine.canRejoinNow(cfg.rejoinCooldownSeconds)) {
+                if (recoveryInProgress || !RejoinEngine.canRejoinNow(matchedTarget.packageName, cfg.rejoinCooldownSeconds)) {
                     waitOrWake(suspectDelayMs)
                     continue
                 }
 
                 recoveryInProgress = true
-                consecutiveOcrBad = 0
+                targetState.consecutiveOcrBad = 0
                 try {
                     val latestCfg = ConfigStore.load(this@RejoinAccessibilityService)
                     val latestTarget = ConfigStore.activeTargets(latestCfg).firstOrNull {
@@ -1374,27 +1633,47 @@ class RejoinAccessibilityService : AccessibilityService() {
 
         val latestCfg = ConfigStore.load(this)
         if (!latestCfg.enabled) return
+        val latestTargets = ConfigStore.activeTargets(latestCfg)
+        val targetIdx = latestTargets.indexOfFirst { it.packageName == cfg.packageName }
+        val relaunchCfg = if (targetIdx >= 0) {
+            ConfigStore.toTargetConfig(latestCfg, latestTargets[targetIdx])
+        } else {
+            cfg
+        }
+        val bounds = if (latestTargets.size > 1) {
+            stateFor(relaunchCfg.packageName).lastBounds ?: RejoinEngine.computeFreeformBounds(
+                this,
+                targetIdx.coerceAtLeast(0),
+                latestTargets.size,
+            )
+        } else {
+            null
+        }
 
         val resetDetail = if (forceStopped) "force-stopped" else "fresh launch"
 
         val launched = RejoinEngine.launchDeeplink(
             ctx = this,
-            cfg = latestCfg,
+            cfg = relaunchCfg,
             clearTask = true,
-            webhookMessage = "Detected '$matchedRule' ($sourceLabel) -> $resetDetail -> relaunched ${latestCfg.packageName}",
+            webhookMessage = "Detected '$matchedRule' ($sourceLabel) -> $resetDetail -> relaunched ${relaunchCfg.packageName}",
+            launchBounds = bounds,
         )
         if (launched) {
-            wasTargetVisible = false
-            Log.i(TAG, "Relaunched ${latestCfg.packageName} ($resetDetail)")
+            stateFor(relaunchCfg.packageName).wasVisible = false
+            if (latestTargets.size <= 1) {
+                wasTargetVisible = false
+            }
+            Log.i(TAG, "Relaunched ${relaunchCfg.packageName} ($resetDetail)")
             EventLogStore.record(
-                fullMessage = "Relaunched ${latestCfg.packageName} ($resetDetail)",
-                hudMessage = "Relaunched Roblox (OK)",
+                fullMessage = "Relaunched ${relaunchCfg.packageName} ($resetDetail)",
+                hudMessage = "Relaunched ${relaunchCfg.packageName}",
             )
-            updateStatusBadge(StatusOverlayManager.State.STARTING, "Relaunched Roblox")
+            updateStatusBadge(StatusOverlayManager.State.STARTING, "Relaunched ${relaunchCfg.packageName}")
         } else {
-            Log.w(TAG, "Automatic disconnect relaunch failed")
+            Log.w(TAG, "Automatic disconnect relaunch failed for ${relaunchCfg.packageName}")
             EventLogStore.record(
-                fullMessage = "Relaunch failed — allow Display Over Other Apps",
+                fullMessage = "Relaunch failed for ${relaunchCfg.packageName} — allow Display Over Other Apps",
                 hudMessage = "Relaunch blocked",
             )
             updateStatusBadge(StatusOverlayManager.State.ISSUE, "Launch blocked (allow overlay)")
@@ -1408,12 +1687,13 @@ class RejoinAccessibilityService : AccessibilityService() {
     }
 
     /**
-     * Locates the visible application window hosting [targetPackage] across all displays.
-     * Filters out non-application and tiny/zero-size zombie windows.
+     * Locates all visible application windows hosting any package in [targetPackages]
+     * across all displays, filtering out non-application and tiny/zero-size zombie windows.
      */
-    private fun findTargetWindow(targetPackage: String): WindowLookupResult {
+    private fun findAllTargetWindows(targetPackages: Set<String>): MultiWindowLookupResult {
         var sawAnyWindow = false
         var sawUnreadableAppWindow = false
+        val found = LinkedHashMap<String, TargetWindowInfo>()
 
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -1431,18 +1711,15 @@ class RejoinAccessibilityService : AccessibilityService() {
                         }
                         val pkg = try { root.packageName?.toString() } catch (_: Exception) { null }
                         root.recycleCompat()
-                        if (pkg != targetPackage) continue
+                        if (pkg == null || pkg !in targetPackages) continue
 
                         val bounds = Rect()
                         win.getBoundsInScreen(bounds)
                         if (bounds.width() < 50 || bounds.height() < 50) continue
 
-                        activePackage = targetPackage
+                        found.putIfAbsent(pkg, TargetWindowInfo(displayId = displayId, bounds = bounds))
+                        activePackage = pkg
                         activeDisplayId = displayId
-                        return WindowLookupResult(
-                            window = TargetWindowInfo(displayId = displayId),
-                            sawUnreadableAppWindow = false,
-                        )
                     }
                 }
             } else {
@@ -1456,29 +1733,26 @@ class RejoinAccessibilityService : AccessibilityService() {
                     }
                     val pkg = try { root.packageName?.toString() } catch (_: Exception) { null }
                     root.recycleCompat()
-                    if (pkg != targetPackage) continue
+                    if (pkg == null || pkg !in targetPackages) continue
 
                     val bounds = Rect()
                     win.getBoundsInScreen(bounds)
                     if (bounds.width() < 50 || bounds.height() < 50) continue
 
-                    activePackage = targetPackage
-                    return WindowLookupResult(
-                        window = TargetWindowInfo(displayId = Display.DEFAULT_DISPLAY),
-                        sawUnreadableAppWindow = false,
-                    )
+                    found.putIfAbsent(pkg, TargetWindowInfo(displayId = Display.DEFAULT_DISPLAY, bounds = bounds))
+                    activePackage = pkg
                 }
             }
-            if (sawAnyWindow && !sawUnreadableAppWindow) {
-                if (activePackage == targetPackage) {
+            if (sawAnyWindow && !sawUnreadableAppWindow && found.isEmpty()) {
+                if (activePackage in targetPackages) {
                     activePackage = null
                 }
             }
         } catch (e: Exception) {
             Log.d(TAG, "Window inspection fallback", e)
         }
-        return WindowLookupResult(
-            window = null,
+        return MultiWindowLookupResult(
+            visible = found,
             sawUnreadableAppWindow = sawUnreadableAppWindow,
         )
     }

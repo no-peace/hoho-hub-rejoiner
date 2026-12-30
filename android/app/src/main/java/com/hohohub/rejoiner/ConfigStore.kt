@@ -115,7 +115,14 @@ object ConfigStore {
     }
 
     fun save(ctx: Context, cfg: RejoinConfig) {
-        validate(cfg)
+        val enabledProfiles = cfg.profiles.filter { it.enabled && it.packageName.isNotBlank() }
+        if (enabledProfiles.isNotEmpty()) {
+            for (profile in enabledProfiles) {
+                validate(toTargetConfig(cfg, profile))
+            }
+        } else {
+            validate(cfg)
+        }
         val normalizedProfiles = cfg.profiles.map { profile ->
             profile.copy(
                 packageName = profile.packageName.trim(),
@@ -303,6 +310,13 @@ object ConfigStore {
     }
 
     fun validate(cfg: RejoinConfig) {
+        val enabledProfiles = cfg.profiles.filter { it.enabled }
+        if (enabledProfiles.isNotEmpty()) {
+            for (profile in enabledProfiles) {
+                validate(toTargetConfig(cfg, profile))
+            }
+            return
+        }
         require(cfg.packageName.trim().length <= 255 && packagePattern.matches(cfg.packageName.trim())) {
             "Enter a valid Android package name, for example com.roblox.client."
         }

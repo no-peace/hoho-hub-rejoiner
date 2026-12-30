@@ -11,8 +11,8 @@ android {
         applicationId = "com.hohohub.rejoiner"
         minSdk = 24
         targetSdk = 34
-        versionCode = 21
-        versionName = "0.6.15"
+        versionCode = 22
+        versionName = "0.6.16"
         resourceConfigurations += listOf("en")
     }
 

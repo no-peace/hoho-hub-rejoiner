@@ -72,17 +72,20 @@ object ScreenOcrHelper {
 
     /**
      * Captures the active Roblox display and runs on-device OCR.
+     * When [windowBounds] is provided (e.g. for floating/freeform multi-clone windows),
+     * crops strictly to that window before applying optional center-crop.
      */
     suspend fun scanScreen(
         service: AccessibilityService,
         displayId: Int,
         centerCrop: Boolean = false,
+        windowBounds: Rect? = null,
     ): OcrScanResult? = withContext(Dispatchers.Default) {
         var capturedBitmap: Bitmap? = null
 
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                capturedBitmap = captureViaAccessibility(service, displayId, centerCrop)
+                capturedBitmap = captureViaAccessibility(service, displayId, centerCrop, windowBounds)
             }
 
             val bitmap = capturedBitmap ?: return@withContext null
@@ -106,6 +109,7 @@ object ScreenOcrHelper {
         service: AccessibilityService,
         displayId: Int,
         centerCrop: Boolean,
+        windowBounds: Rect?,
     ): Bitmap? = withTimeoutOrNull(SCREENSHOT_TIMEOUT_MS) {
         suspendCancellableCoroutine { cont ->
             try {
@@ -130,7 +134,7 @@ object ScreenOcrHelper {
                                     if (cont.isActive) cont.resume(null)
                                     return
                                 }
-                                val scaled = cropAndDownscaleAndRecycle(swBitmap, centerCrop)
+                                val scaled = cropAndDownscaleAndRecycle(swBitmap, centerCrop, windowBounds)
                                 swBitmap = null
                                 if (cont.isActive) {
                                     cont.resume(scaled)
@@ -161,22 +165,42 @@ object ScreenOcrHelper {
     }
 
     /**
-     * Performs optional 70% x 60% center-crop and downscaling to <= MAX_OCR_DIMENSION
-     * in a single destination Bitmap allocation, recycling [source] immediately.
+     * Performs optional window-bounds crop + 70% x 60% center-crop and downscaling to
+     * <= MAX_OCR_DIMENSION in a single destination Bitmap allocation, recycling [source].
      */
-    private fun cropAndDownscaleAndRecycle(source: Bitmap, centerCrop: Boolean): Bitmap {
+    private fun cropAndDownscaleAndRecycle(
+        source: Bitmap,
+        centerCrop: Boolean,
+        windowBounds: Rect? = null,
+    ): Bitmap {
         val w = source.width
         val h = source.height
 
-        var srcLeft = 0
-        var srcTop = 0
-        var srcW = w
-        var srcH = h
-        if (centerCrop && w >= 320 && h >= 240) {
-            srcLeft = (w * 15) / 100
-            srcTop = (h * 20) / 100
-            srcW = ((w * 70) / 100).coerceAtLeast(160).coerceAtMost(w - srcLeft)
-            srcH = ((h * 60) / 100).coerceAtLeast(120).coerceAtMost(h - srcTop)
+        var baseLeft = 0
+        var baseTop = 0
+        var baseW = w
+        var baseH = h
+        if (windowBounds != null) {
+            val clipped = Rect(windowBounds)
+            if (clipped.intersect(0, 0, w, h) && clipped.width() >= 80 && clipped.height() >= 80) {
+                baseLeft = clipped.left
+                baseTop = clipped.top
+                baseW = clipped.width()
+                baseH = clipped.height()
+            }
+        }
+
+        var srcLeft = baseLeft
+        var srcTop = baseTop
+        var srcW = baseW
+        var srcH = baseH
+        if (centerCrop && baseW >= 320 && baseH >= 240) {
+            val insetX = (baseW * 15) / 100
+            val insetY = (baseH * 20) / 100
+            srcLeft = baseLeft + insetX
+            srcTop = baseTop + insetY
+            srcW = ((baseW * 70) / 100).coerceAtLeast(160).coerceAtMost(baseW - insetX)
+            srcH = ((baseH * 60) / 100).coerceAtLeast(120).coerceAtMost(baseH - insetY)
         }
 
         val longest = max(srcW, srcH)

@@ -159,52 +159,60 @@ class MainActivity : AppCompatActivity() {
             }
 
             ConfigStore.save(this, next)
-            val initialTarget = activeTargets.first()
-            val initialLaunchCfg = ConfigStore.toTargetConfig(next, initialTarget)
-            // Mark cooldown before waking the service so the monitor loop does not
-            // fire a duplicate relaunch while this initial launch is opening Roblox.
-            RejoinEngine.markRejoin()
-            EventLogStore.record(
-                fullMessage = "Monitoring started — opening ${initialLaunchCfg.packageName}",
-                hudMessage = "Opening Roblox…",
-            )
+            // Mark cooldown for every active target before waking the service so the
+            // monitor loop does not fire duplicate relaunches while initial launches open.
+            activeTargets.forEach { RejoinEngine.markRejoin(it.packageName) }
+            val startReason = if (activeTargets.size > 1) {
+                "Launching ${activeTargets.size} clones…"
+            } else {
+                "Opening Roblox…"
+            }
             RejoinAccessibilityService.notifyMonitoringChanged(
                 enabled = true,
-                reason = "Opening Roblox…",
+                reason = startReason,
             )
             refreshStatus()
 
-            binding.btnToggleMonitoring.isEnabled = false
-            binding.btnToggleMonitoring.text = "Opening Roblox…"
-            lifecycleScope.launch {
-                val ok = RejoinEngine.launchDeeplink(this@MainActivity, initialLaunchCfg)
-                binding.btnToggleMonitoring.isEnabled = true
-                refreshStatus()
-                if (ok) {
-                    EventLogStore.record(
-                        fullMessage = "Launched ${initialLaunchCfg.packageName} into saved experience",
-                        hudMessage = "Roblox launched",
-                    )
-                    RejoinAccessibilityService.notifyLaunchResult(
-                        StatusOverlayManager.State.STARTING,
-                        "Roblox launched",
-                    )
-                } else {
-                    EventLogStore.record(
-                        fullMessage = "Monitoring enabled, but initial launch failed; check target settings",
-                        hudMessage = "Launch failed",
-                    )
-                    RejoinAccessibilityService.notifyLaunchResult(
-                        StatusOverlayManager.State.ISSUE,
-                        "Launch failed",
-                    )
-                }
-                if (!ok) {
-                    showBanner(
-                        "Could not open Roblox. Check your target link or Place ID.",
-                        BannerTone.ERROR,
-                        long = true,
-                    )
+            // Delegate startup launching to RejoinAccessibilityService so staggered
+            // multi-clone launches continue reliably after MainActivity goes to background.
+            val queued = RejoinAccessibilityService.startInitialLaunchQueue(next)
+            if (!queued) {
+                val initialTarget = activeTargets.first()
+                val initialLaunchCfg = ConfigStore.toTargetConfig(next, initialTarget)
+                EventLogStore.record(
+                    fullMessage = "Monitoring started — opening ${initialLaunchCfg.packageName}",
+                    hudMessage = "Opening Roblox…",
+                )
+                binding.btnToggleMonitoring.isEnabled = false
+                binding.btnToggleMonitoring.text = "Opening Roblox…"
+                lifecycleScope.launch {
+                    val ok = RejoinEngine.launchDeeplink(this@MainActivity, initialLaunchCfg)
+                    binding.btnToggleMonitoring.isEnabled = true
+                    refreshStatus()
+                    if (ok) {
+                        EventLogStore.record(
+                            fullMessage = "Launched ${initialLaunchCfg.packageName} into saved experience",
+                            hudMessage = "Roblox launched",
+                        )
+                        RejoinAccessibilityService.notifyLaunchResult(
+                            StatusOverlayManager.State.STARTING,
+                            "Roblox launched",
+                        )
+                    } else {
+                        EventLogStore.record(
+                            fullMessage = "Monitoring enabled, but initial launch failed; check target settings",
+                            hudMessage = "Launch failed",
+                        )
+                        RejoinAccessibilityService.notifyLaunchResult(
+                            StatusOverlayManager.State.ISSUE,
+                            "Launch failed",
+                        )
+                        showBanner(
+                            "Could not open Roblox. Check your target link or Place ID.",
+                            BannerTone.ERROR,
+                            long = true,
+                        )
+                    }
                 }
             }
         }
@@ -262,16 +270,22 @@ class MainActivity : AppCompatActivity() {
         binding.btnTestRejoin.setOnClickListener {
             val existing = ConfigStore.load(this)
             val cfg = readConfigFromUi(enabled = existing.enabled) ?: return@setOnClickListener
+            val activeTargets = ConfigStore.activeTargets(cfg)
+            val testTargetCfg = if (cfg.profiles.any { it.enabled }) {
+                ConfigStore.toTargetConfig(cfg, activeTargets.first())
+            } else {
+                cfg
+            }
             try {
-                ConfigStore.validate(cfg)
+                ConfigStore.validate(testTargetCfg)
             } catch (e: IllegalArgumentException) {
                 val msg = e.message ?: "Enter a valid Place ID or Roblox link first."
                 appendLog("Test launch blocked: $msg")
                 showBanner(msg, BannerTone.WARN, long = true)
                 return@setOnClickListener
             }
-            if (!isPackageInstalled(cfg.packageName)) {
-                val msg = "Roblox (${cfg.packageName}) is not installed on this device."
+            if (!isPackageInstalled(testTargetCfg.packageName)) {
+                val msg = "Roblox (${testTargetCfg.packageName}) is not installed on this device."
                 appendLog("Test launch blocked: $msg")
                 showBanner(msg, BannerTone.ERROR, long = true)
                 return@setOnClickListener
@@ -279,15 +293,15 @@ class MainActivity : AppCompatActivity() {
             binding.btnTestRejoin.isEnabled = false
             binding.btnTestRejoin.text = "Sending test…"
             lifecycleScope.launch {
-                val ok = RejoinEngine.launchDeeplink(this@MainActivity, cfg)
+                val ok = RejoinEngine.launchDeeplink(this@MainActivity, testTargetCfg)
                 binding.btnTestRejoin.isEnabled = true
                 binding.btnTestRejoin.text = getString(R.string.test_rejoin)
                 appendLog(
-                    if (ok) "Android accepted the launch request"
-                    else "Test launch failed; check target and app installation"
+                    if (ok) "Android accepted the launch request (${testTargetCfg.packageName})"
+                    else "Test launch failed for ${testTargetCfg.packageName}; check target and app installation"
                 )
                 showBanner(
-                    if (ok) "Launch request sent." else "Could not launch. Check your settings.",
+                    if (ok) "Launch request sent (${testTargetCfg.packageName})." else "Could not launch. Check your settings.",
                     if (ok) BannerTone.SUCCESS else BannerTone.ERROR,
                     long = !ok,
                 )
@@ -830,7 +844,16 @@ class MainActivity : AppCompatActivity() {
         binding.statusText.text = buildString {
             append(if (robloxInstalled) "✓" else "✕")
             append(" Roblox app     ")
-            append(if (robloxInstalled) "Installed (${cfg.packageName})" else "Not found (${cfg.packageName})")
+            val installedSummary = if (cfg.profiles.any { it.enabled }) {
+                if (robloxInstalled) {
+                    "Installed (${activeTargets.size} clone package(s))"
+                } else {
+                    "Missing (${missingTarget?.packageName ?: cfg.packageName})"
+                }
+            } else {
+                if (robloxInstalled) "Installed (${cfg.packageName})" else "Not found (${cfg.packageName})"
+            }
+            append(installedSummary)
             append("\n")
             append(if (hasValidTarget) "✓" else "✕")
             append(" Target saved   ")
@@ -1442,6 +1465,32 @@ class MainActivity : AppCompatActivity() {
 
     private fun detectInstalledRobloxPackages(): List<Pair<String, String>> {
         val found = linkedMapOf<String, String>()
+        // 1. Discover any package that handles roblox:// deeplinks (works for Noka / renamed clones).
+        val deeplinkIntent = Intent(
+            Intent.ACTION_VIEW,
+            Uri.parse("roblox://experiences/start?placeId=1")
+        )
+        val deeplinkResolved = try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                packageManager.queryIntentActivities(
+                    deeplinkIntent,
+                    android.content.pm.PackageManager.ResolveInfoFlags.of(0)
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                packageManager.queryIntentActivities(deeplinkIntent, 0)
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+        for (info in deeplinkResolved) {
+            val pkg = info.activityInfo?.packageName ?: continue
+            if (pkg == packageName) continue
+            val label = info.loadLabel(packageManager)?.toString().orEmpty()
+            found.putIfAbsent(pkg, label.ifBlank { pkg })
+        }
+
+        // 2. Also scan launcher apps mentioning "roblox" in package name or label.
         val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         val resolved = try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
