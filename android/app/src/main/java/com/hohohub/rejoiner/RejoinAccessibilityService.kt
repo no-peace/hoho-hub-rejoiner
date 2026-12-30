@@ -230,6 +230,8 @@ class RejoinAccessibilityService : AccessibilityService() {
     @Volatile private var wasTargetVisible = false
     @Volatile private var activePackage: String? = null
     @Volatile private var activeDisplayId: Int = Display.DEFAULT_DISPLAY
+    @Volatile private var lastActiveTargetPackage: String? = null
+    private var roundRobinIndex = 0
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val wakeChannel = Channel<Unit>(Channel.CONFLATED)
@@ -736,11 +738,18 @@ class RejoinAccessibilityService : AccessibilityService() {
             }
         }
 
+        val activeTargets = ConfigStore.activeTargets(cfg)
+        val matchedTarget = if (!pkg.isNullOrBlank()) {
+            activeTargets.firstOrNull { it.packageName == pkg }
+        } else {
+            null
+        }
+
         // Fast event-driven wake-up when the foreground window changes away from Roblox
         // (for example, Roblox closed or crashed to Home or back to Hoho Rejoiner).
         if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
             !pkg.isNullOrBlank() &&
-            pkg != cfg.packageName &&
+            matchedTarget == null &&
             wasTargetVisible &&
             !isPausedForSetupOrEdit()
         ) {
@@ -748,7 +757,8 @@ class RejoinAccessibilityService : AccessibilityService() {
             return
         }
 
-        if (pkg != cfg.packageName) return
+        if (matchedTarget == null) return
+        lastActiveTargetPackage = matchedTarget.packageName
 
         if (type != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
             type != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
@@ -781,8 +791,14 @@ class RejoinAccessibilityService : AccessibilityService() {
                 if (banMatch != null) {
                     withContext(Dispatchers.Main.immediate) {
                         val latestConfig = ConfigStore.load(this@RejoinAccessibilityService)
-                        if (latestConfig.enabled && latestConfig.packageName == pkg) {
-                            handleExperienceBanDetected(latestConfig, banMatch, "dialog")
+                        val target = ConfigStore.activeTargets(latestConfig)
+                            .firstOrNull { it.packageName == pkg }
+                        if (latestConfig.enabled && target != null) {
+                            handleExperienceBanDetected(
+                                ConfigStore.toTargetConfig(latestConfig, target),
+                                banMatch,
+                                "dialog",
+                            )
                         }
                     }
                     return@launch
@@ -818,9 +834,11 @@ class RejoinAccessibilityService : AccessibilityService() {
 
                 withContext(Dispatchers.Main.immediate) {
                     val latestConfig = ConfigStore.load(this@RejoinAccessibilityService)
-                    if (latestConfig.enabled && latestConfig.packageName == pkg) {
+                    val target = ConfigStore.activeTargets(latestConfig)
+                        .firstOrNull { it.packageName == pkg }
+                    if (latestConfig.enabled && target != null) {
                         performDisconnectRecovery(
-                            cfg = latestConfig,
+                            cfg = ConfigStore.toTargetConfig(latestConfig, target),
                             matchedRule = matchedRule,
                             sourceLabel = "dialog",
                             isKick = kickMatch != null,
@@ -893,9 +911,29 @@ class RejoinAccessibilityService : AccessibilityService() {
                 val absenceDelayMs = cfg.absenceCheckSeconds.coerceIn(2, 60) * 1_000L
                 val requiredChecks = cfg.confirmChecks.coerceIn(1, 3)
 
-                val lookup = findTargetWindow(cfg.packageName)
+                val activeTargets = ConfigStore.activeTargets(cfg)
+                var matchedTarget: TargetProfile? = null
+                var lookup = WindowLookupResult(null, false)
+                val startIdx = if (activeTargets.isNotEmpty()) roundRobinIndex % activeTargets.size else 0
+                for (offset in activeTargets.indices) {
+                    val candidate = activeTargets[(startIdx + offset) % activeTargets.size]
+                    val candidateLookup = findTargetWindow(candidate.packageName)
+                    if (candidateLookup.window != null) {
+                        matchedTarget = candidate
+                        lookup = candidateLookup
+                        roundRobinIndex = (startIdx + offset + 1) % activeTargets.size
+                        break
+                    }
+                    if (candidateLookup.sawUnreadableAppWindow) {
+                        lookup = candidateLookup
+                    }
+                }
                 val targetWin = lookup.window
-                if (targetWin == null) {
+                if (targetWin == null || matchedTarget == null) {
+                    val relaunchTarget = activeTargets.firstOrNull {
+                        it.packageName == lastActiveTargetPackage
+                    } ?: activeTargets.first()
+                    val relaunchCfg = ConfigStore.toTargetConfig(cfg, relaunchTarget)
                     if (lookup.sawUnreadableAppWindow && wasTargetVisible && consecutiveUnreadable < 2) {
                         // Brief transient surface/rotation transition where win.root is null;
                         // cap deferral to 2 ticks so permanently unreadable multi-display windows
@@ -938,7 +976,7 @@ class RejoinAccessibilityService : AccessibilityService() {
                     consecutiveAbsent++
                     Log.i(
                         TAG,
-                        "Target ${cfg.packageName} not visible (absence check $consecutiveAbsent/$requiredChecks)"
+                        "Target ${relaunchCfg.packageName} not visible (absence check $consecutiveAbsent/$requiredChecks)"
                     )
                     if (consecutiveAbsent < requiredChecks) {
                         updateStatusBadge(
@@ -954,9 +992,13 @@ class RejoinAccessibilityService : AccessibilityService() {
                     consecutiveAbsent = 0
                     try {
                         val latestCfg = ConfigStore.load(this@RejoinAccessibilityService)
+                        val latestTarget = ConfigStore.activeTargets(latestCfg).firstOrNull {
+                            it.packageName == relaunchTarget.packageName
+                        } ?: ConfigStore.activeTargets(latestCfg).first()
+                        val latestTargetCfg = ConfigStore.toTargetConfig(latestCfg, latestTarget)
                         if (latestCfg.enabled && !isPausedForSetupOrEdit()) {
                             val recoveryCount = consumeRecoveryBudgetOrStop(
-                                cfg = latestCfg,
+                                cfg = latestTargetCfg,
                                 reason = "Roblox closed",
                                 sourceLabel = "absence",
                                 isKick = false,
@@ -966,25 +1008,25 @@ class RejoinAccessibilityService : AccessibilityService() {
                             } else {
                                 Log.i(
                                     TAG,
-                                    "Target ${latestCfg.packageName} absent (check $requiredChecks/$requiredChecks) - relaunching ($recoveryCount/$MAX_RECOVERIES_IN_WINDOW in 15m)"
+                                    "Target ${latestTargetCfg.packageName} absent (check $requiredChecks/$requiredChecks) - relaunching ($recoveryCount/$MAX_RECOVERIES_IN_WINDOW in 15m)"
                                 )
                                 updateStatusBadge(
                                     StatusOverlayManager.State.RECOVERING,
                                     "Roblox closed — relaunching ($recoveryCount/$MAX_RECOVERIES_IN_WINDOW)",
                                 )
                                 EventLogStore.record(
-                                    fullMessage = "Roblox closed — relaunching ($recoveryCount/$MAX_RECOVERIES_IN_WINDOW in 15m)",
+                                    fullMessage = "Roblox closed — relaunching ${latestTargetCfg.packageName} ($recoveryCount/$MAX_RECOVERIES_IN_WINDOW in 15m)",
                                     hudMessage = "Closed ($recoveryCount/$MAX_RECOVERIES_IN_WINDOW) -> launch",
                                 )
                                 val launched = RejoinEngine.launchDeeplink(
                                     ctx = this@RejoinAccessibilityService,
-                                    cfg = latestCfg,
+                                    cfg = latestTargetCfg,
                                     clearTask = true,
-                                    webhookMessage = "Roblox closed — relaunched ${latestCfg.packageName} ($recoveryCount/$MAX_RECOVERIES_IN_WINDOW in 15m)",
+                                    webhookMessage = "Roblox closed — relaunched ${latestTargetCfg.packageName} ($recoveryCount/$MAX_RECOVERIES_IN_WINDOW in 15m)",
                                 )
                                 if (launched) {
                                     EventLogStore.record(
-                                        fullMessage = "Relaunched ${latestCfg.packageName}",
+                                        fullMessage = "Relaunched ${latestTargetCfg.packageName}",
                                         hudMessage = "Relaunched Roblox (OK)",
                                     )
                                     updateStatusBadge(
@@ -1022,6 +1064,8 @@ class RejoinAccessibilityService : AccessibilityService() {
                 }
 
                 // Target Roblox window is visible.
+                lastActiveTargetPackage = matchedTarget.packageName
+                val activeTargetCfg = ConfigStore.toTargetConfig(cfg, matchedTarget)
                 wasTargetVisible = true
                 consecutiveAbsent = 0
                 consecutiveUnreadable = 0
@@ -1054,7 +1098,7 @@ class RejoinAccessibilityService : AccessibilityService() {
                 if (banMatch != null) {
                     consecutiveOcrBad = 0
                     consecutiveHomeScans = 0
-                    handleExperienceBanDetected(cfg, banMatch, "OCR")
+                    handleExperienceBanDetected(activeTargetCfg, banMatch, "OCR")
                     waitOrWake(OCR_INTERVAL_IDLE_MS)
                     continue
                 }
@@ -1090,9 +1134,12 @@ class RejoinAccessibilityService : AccessibilityService() {
                             recoveryInProgress = true
                             try {
                                 val latestCfg = ConfigStore.load(this@RejoinAccessibilityService)
-                                if (latestCfg.enabled) {
+                                val latestTarget = ConfigStore.activeTargets(latestCfg).firstOrNull {
+                                    it.packageName == matchedTarget.packageName
+                                }
+                                if (latestCfg.enabled && latestTarget != null) {
                                     performDisconnectRecovery(
-                                        cfg = latestCfg,
+                                        cfg = ConfigStore.toTargetConfig(latestCfg, latestTarget),
                                         matchedRule = "loading stall (${elapsedMs / 1000L}s)",
                                         sourceLabel = "OCR",
                                     )
@@ -1133,9 +1180,12 @@ class RejoinAccessibilityService : AccessibilityService() {
                             recoveryInProgress = true
                             try {
                                 val latestCfg = ConfigStore.load(this@RejoinAccessibilityService)
-                                if (latestCfg.enabled) {
+                                val latestTarget = ConfigStore.activeTargets(latestCfg).firstOrNull {
+                                    it.packageName == matchedTarget.packageName
+                                }
+                                if (latestCfg.enabled && latestTarget != null) {
                                     performDisconnectRecovery(
-                                        cfg = latestCfg,
+                                        cfg = ConfigStore.toTargetConfig(latestCfg, latestTarget),
                                         matchedRule = "Roblox Home screen",
                                         sourceLabel = "OCR",
                                     )
@@ -1195,9 +1245,12 @@ class RejoinAccessibilityService : AccessibilityService() {
                 consecutiveOcrBad = 0
                 try {
                     val latestCfg = ConfigStore.load(this@RejoinAccessibilityService)
-                    if (latestCfg.enabled) {
+                    val latestTarget = ConfigStore.activeTargets(latestCfg).firstOrNull {
+                        it.packageName == matchedTarget.packageName
+                    }
+                    if (latestCfg.enabled && latestTarget != null) {
                         performDisconnectRecovery(
-                            cfg = latestCfg,
+                            cfg = ConfigStore.toTargetConfig(latestCfg, latestTarget),
                             matchedRule = matchedRule,
                             sourceLabel = "OCR",
                             isKick = kickMatch != null,

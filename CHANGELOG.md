@@ -1,5 +1,13 @@
 # Changelog
 
+## Hoho Rejoiner v0.2.1 — Multi-Package & Clone Account Support (Android APK v0.6.15)
+
+- **Multi-package & cloned Roblox support (CLI & APK):** Allow multiple distinct cloned Roblox packages (MT Manager, App Cloner, APK Editor) on the same MuMu VM, ADB device, or phone — each with its own Place ID, game URL, or private-server link.
+- **3-tier clone launch fallback everywhere:** Retries explicit `<pkg>/com.roblox.client.ActivityProtocolLaunch` and `<pkg>/<pkg>.ActivityProtocolLaunch` components when implicit `roblox://` intent filters are stripped (Windows ADB, Non-Root Termux, Root Termux, and Android APK).
+- **Zero clone ping-pong (CLI):** Added `foreground_package` tracking so `Backgrounded` checks never force-stop a sibling monitored clone in the foreground on the same device.
+- **Auto-detect clones & HUD polish (CLI):** `Manage Accounts -> Add account` scans connected devices for installed Roblox/clone packages with `ROBLOX` / `CLONE` badges and custom input; the Monitor HUD appends a compact package suffix on cloned accounts.
+- **Android APK Obsidian Clone Manager (`v0.6.15`):** Added `ACTION_MAIN` / `CATEGORY_LAUNCHER` `<queries>` visibility, backwards-compatible `profiles_json` storage, single-OCR round-robin multi-clone monitoring, inline Obsidian clone cards (`ON`/`OFF` pill, `Installed`/`Missing` tag, per-clone `Test` / `Edit` / `✕`), and a dark Add/Edit Clone sheet with one-tap detected clone chips.
+
 ## Hoho Rejoiner v0.2.0 (CLI v0.2.0 + Android APK v0.6.14) - 2026-12-30
 
 ### Rust CLI (`v0.2.0` - Windows x64 + Android/Termux)

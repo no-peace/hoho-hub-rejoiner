@@ -1,5 +1,6 @@
 package com.hohohub.rejoiner
 
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -51,14 +52,43 @@ object RejoinEngine {
                 } else {
                     Intent.FLAG_ACTIVITY_NEW_TASK
                 }
+                val uri = Uri.parse(link)
+                val pkg = cfg.packageName
 
-                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(link)).apply {
-                    addFlags(flags)
-                    setPackage(cfg.packageName)
-                }
                 // Keep launches strictly scoped to the configured Roblox package so
                 // a missing/broken clone never launches another account or a browser.
-                ctx.startActivity(intent)
+                val primary = Intent(Intent.ACTION_VIEW, uri).apply {
+                    addFlags(flags)
+                    setPackage(pkg)
+                }
+                try {
+                    ctx.startActivity(primary)
+                } catch (first: Exception) {
+                    // Cloned Roblox APKs (MT Manager / App Cloner) may strip implicit
+                    // VIEW filters; retry with explicit ActivityProtocolLaunch components.
+                    val fallbackComponents = buildList {
+                        add(ComponentName(pkg, "com.roblox.client.ActivityProtocolLaunch"))
+                        if (pkg != "com.roblox.client") {
+                            add(ComponentName(pkg, "$pkg.ActivityProtocolLaunch"))
+                        }
+                    }
+                    var launched = false
+                    var lastErr: Exception = first
+                    for (comp in fallbackComponents) {
+                        val explicit = Intent(Intent.ACTION_VIEW, uri).apply {
+                            addFlags(flags)
+                            component = comp
+                        }
+                        try {
+                            ctx.startActivity(explicit)
+                            launched = true
+                            break
+                        } catch (e: Exception) {
+                            lastErr = e
+                        }
+                    }
+                    if (!launched) throw lastErr
+                }
             }
             markRejoin()
             notifyWebhook(

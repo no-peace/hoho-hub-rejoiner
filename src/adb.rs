@@ -262,6 +262,44 @@ impl AdbBackend {
         Ok(parse_devices(&output.stdout))
     }
 
+    /// List installed Roblox and cloned Roblox packages on a connected ADB device.
+    pub fn list_roblox_packages(serial: &str) -> Vec<String> {
+        let Ok(adb) = find_adb() else {
+            return Vec::new();
+        };
+        let Ok(output) = command::run(
+            &adb.to_string_lossy(),
+            &["-s", serial, "shell", "pm", "list", "packages"],
+            Duration::from_secs(4),
+        ) else {
+            return Vec::new();
+        };
+        if !output.status.success() {
+            return Vec::new();
+        }
+        parse_roblox_packages(&output.stdout)
+    }
+
+    /// Scan all currently online ADB devices for installed Roblox and clone packages.
+    pub fn detect_connected_roblox_packages() -> Vec<String> {
+        let Ok(devices) = Self::list_devices() else {
+            return Vec::new();
+        };
+        let mut found = Vec::new();
+        for device in devices.into_iter().filter(|d| d.state == "device") {
+            for pkg in Self::list_roblox_packages(&device.serial) {
+                if !found
+                    .iter()
+                    .any(|existing: &String| existing.eq_ignore_ascii_case(&pkg))
+                {
+                    found.push(pkg);
+                }
+            }
+        }
+        sort_roblox_packages(&mut found);
+        found
+    }
+
     /// Return the package owning the active display's focused root task or activity.
     /// MuMu Android 15 may report several displays in one activity dump, and long
     /// sessions (e.g. heavy server-hopping) can bloat unfiltered `dumpsys` beyond
@@ -492,6 +530,7 @@ impl AdbBackend {
                     detected_place_id: None,
                     detected_game_name: None,
                     foreground_label: fg_label,
+                    foreground_package: fg,
                 });
             }
         }
@@ -506,6 +545,7 @@ impl AdbBackend {
                 detected_place_id: engine_info.place_id.clone(),
                 detected_game_name,
                 foreground_label: Some("Roblox".to_owned()),
+                foreground_package: Some(package.to_owned()),
             }
         };
 
@@ -1028,6 +1068,32 @@ fn validate_ui_dump_completion(timed_out: bool) -> Result<()> {
     // successfully writing a readable hierarchy. Trust bounded file validation
     // and parsing below rather than the process exit status.
     Ok(())
+}
+
+fn sort_roblox_packages(packages: &mut [String]) {
+    packages.sort_by(|a, b| {
+        let a_main = a.eq_ignore_ascii_case("com.roblox.client");
+        let b_main = b.eq_ignore_ascii_case("com.roblox.client");
+        b_main.cmp(&a_main).then_with(|| a.cmp(b))
+    });
+}
+
+fn parse_roblox_packages(output: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    for line in output.lines() {
+        let pkg = line.trim().strip_prefix("package:").unwrap_or("").trim();
+        if !pkg.is_empty()
+            && pkg.to_ascii_lowercase().contains("roblox")
+            && platform::valid_package(pkg)
+            && !found
+                .iter()
+                .any(|existing: &String| existing.eq_ignore_ascii_case(pkg))
+        {
+            found.push(pkg.to_owned());
+        }
+    }
+    sort_roblox_packages(&mut found);
+    found
 }
 
 pub fn parse_devices(output: &str) -> Vec<AdbDevice> {

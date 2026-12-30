@@ -17,6 +17,11 @@
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="roblox" />
         </intent>
+        <!-- Cloned Roblox APKs (e.g. MT Manager / App Cloner) may strip roblox:// filters. -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
     </queries>
 
     <application

@@ -898,6 +898,25 @@ pub fn run(
             );
             break;
         }
+        let active_device_packages: Vec<(String, String)> = targets
+            .iter()
+            .filter(|r| r.target.enabled && !r.terminal_stopped && !r.user_paused)
+            .map(|r| {
+                let device = if let Some(vm) = r.target.mumu_vm_index {
+                    format!("mumu:{vm}")
+                } else {
+                    format!(
+                        "adb:{}",
+                        r.target
+                            .adb_serial
+                            .as_deref()
+                            .unwrap_or("")
+                            .to_ascii_lowercase()
+                    )
+                };
+                (device, r.target.package.to_ascii_lowercase())
+            })
+            .collect();
         for runtime in &mut targets {
             if !runtime.target.enabled || runtime.state.state == "unavailable" {
                 continue;
@@ -1057,7 +1076,35 @@ pub fn run(
                                     runtime.home_screen_checks = 0;
                                     runtime.loading_screen_since = None;
                                     runtime.loading_stall_detected = false;
-                                    if backgrounded_past_startup_grace(
+                                    let my_device = if let Some(vm) = runtime.target.mumu_vm_index {
+                                        format!("mumu:{vm}")
+                                    } else {
+                                        format!(
+                                            "adb:{}",
+                                            runtime
+                                                .target
+                                                .adb_serial
+                                                .as_deref()
+                                                .unwrap_or("")
+                                                .to_ascii_lowercase()
+                                        )
+                                    };
+                                    let my_pkg = runtime.target.package.to_ascii_lowercase();
+                                    let sibling_foreground =
+                                        probe.foreground_package.as_deref().is_some_and(|fg| {
+                                            let fg_lower = fg.to_ascii_lowercase();
+                                            fg_lower != my_pkg
+                                                && active_device_packages.iter().any(
+                                                    |(dev, pkg)| {
+                                                        dev == &my_device && pkg == &fg_lower
+                                                    },
+                                                )
+                                        });
+                                    if sibling_foreground {
+                                        // Another monitored clone on this same device is foreground;
+                                        // do not treat it as a crash or ping-pong force-stops.
+                                        runtime.backgrounded_checks = 0;
+                                    } else if backgrounded_past_startup_grace(
                                         runtime.running_since,
                                         runtime.session_recovery_until,
                                         now,
@@ -3099,12 +3146,20 @@ fn status_dashboard_hud_for_size(
             "Waiting for status"
         };
 
-        let acc_display = if is_selected {
-            format!("▸ {}", state.name)
-        } else if clamped_selected.is_some() {
-            format!("  {}", state.name)
+        let acc_label = if !state.package.is_empty()
+            && !state.package.eq_ignore_ascii_case("com.roblox.client")
+        {
+            let suffix = state.package.rsplit('.').next().unwrap_or(&state.package);
+            format!("{} ({suffix})", state.name)
         } else {
             state.name.clone()
+        };
+        let acc_display = if is_selected {
+            format!("▸ {acc_label}")
+        } else if clamped_selected.is_some() {
+            format!("  {acc_label}")
+        } else {
+            acc_label
         };
         let acc_col = hud_pad_right(&acc_display, name_w);
         let st_col = hud_pad_right(status_label, status_w);
@@ -3994,6 +4049,7 @@ mod tests {
             detected_place_id: None,
             detected_game_name: None,
             foreground_label: Some("Home".into()),
+            foreground_package: None,
         };
         assert_eq!(super::format_live_experience(&bg_home, None, None), "Home");
 
@@ -4014,6 +4070,7 @@ mod tests {
             detected_place_id: Some("107778070777162".into()),
             detected_game_name: Some("Steal An Egg".into()),
             foreground_label: Some("Roblox".into()),
+            foreground_package: None,
         };
         assert_eq!(
             super::format_live_experience(&joining, None, None),
@@ -4025,6 +4082,7 @@ mod tests {
             detected_place_id: Some("107778070777162".into()),
             detected_game_name: None,
             foreground_label: Some("Roblox".into()),
+            foreground_package: None,
         };
         assert_eq!(
             super::format_live_experience(&joining_id_only, None, None),
@@ -4036,6 +4094,7 @@ mod tests {
             detected_place_id: Some("2753915549".into()),
             detected_game_name: Some("Blox Fruits".into()),
             foreground_label: Some("Roblox".into()),
+            foreground_package: None,
         };
         assert_eq!(
             super::format_live_experience(&active, None, None),

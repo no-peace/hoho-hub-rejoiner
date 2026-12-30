@@ -186,66 +186,87 @@ fn package_not_found_response(response: &str, exit_code: Option<i32>) -> bool {
         .any(|phrase| response.contains(phrase))
 }
 
+fn am_start_succeeded(output: &command::CommandOutput) -> bool {
+    output.success()
+        && !format!("{}{}", output.stdout, output.stderr)
+            .to_ascii_lowercase()
+            .contains("error:")
+}
+
+fn run_am_start_link(
+    link: &str,
+    package: &str,
+    component: Option<&str>,
+) -> Result<command::CommandOutput> {
+    #[cfg(not(windows))]
+    if can_use_root_shell() {
+        let quoted = shell_quote(link);
+        let cmd = if let Some(component) = component {
+            format!("/system/bin/am start -n {component} -a android.intent.action.VIEW -d {quoted}")
+        } else {
+            format!("/system/bin/am start -a android.intent.action.VIEW -d {quoted} -p {package}")
+        };
+        return run_privileged(&cmd, Duration::from_secs(15))
+            .context("Could not execute Android Activity Manager (am)");
+    }
+    let mut args = vec!["start"];
+    if let Some(component) = component {
+        args.push("-n");
+        args.push(component);
+        args.push("-a");
+        args.push("android.intent.action.VIEW");
+        args.push("-d");
+        args.push(link);
+    } else {
+        args.push("-a");
+        args.push("android.intent.action.VIEW");
+        args.push("-d");
+        args.push(link);
+        args.push("-p");
+        args.push(package);
+    }
+    command::run("am", &args, Duration::from_secs(15))
+        .context("Could not execute Android Activity Manager (am)")
+}
+
 pub fn launch_target(target: &TargetConfig) -> Result<()> {
     if !valid_package(&target.package) {
         bail!("Invalid Android package identifier");
     }
     let link = target_link(target)?;
-    #[cfg(not(windows))]
-    let output = if can_use_root_shell() {
-        let quoted = shell_quote(&link);
-        run_privileged(
-            &format!(
-                "/system/bin/am start -a android.intent.action.VIEW -d {quoted} -p {}",
-                target.package
-            ),
-            Duration::from_secs(15),
-        )
-        .context("Could not execute Android Activity Manager (am)")?
-    } else {
-        command::run(
-            "am",
-            &[
-                "start",
-                "-a",
-                "android.intent.action.VIEW",
-                "-d",
-                &link,
-                "-p",
-                &target.package,
-            ],
-            Duration::from_secs(15),
-        )
-        .context("Could not execute Android Activity Manager (am)")?
-    };
-    #[cfg(windows)]
-    let output = command::run(
-        "am",
-        &[
-            "start",
-            "-a",
-            "android.intent.action.VIEW",
-            "-d",
-            &link,
-            "-p",
-            &target.package,
-        ],
-        Duration::from_secs(15),
-    )
-    .context("Could not execute Android Activity Manager (am)")?;
-    if !output.success()
-        || format!("{}{}", output.stdout, output.stderr)
-            .to_ascii_lowercase()
-            .contains("error:")
-    {
-        // Android may echo the full intent URI, including private-server access codes.
-        // Never copy command output into logs or the status file.
-        bail!(
-            "Android rejected the launch request (exit status {}).",
-            output.status.code().unwrap_or(-1)
-        );
+    let output = run_am_start_link(&link, &target.package, None)?;
+    if am_start_succeeded(&output) {
+        return Ok(());
     }
-    Ok(())
+    // Cloned Roblox APKs (e.g., MT Manager / App Cloner) may strip implicit VIEW filters.
+    // Retry with explicit ActivityProtocolLaunch component names before failing.
+    let primary_component = format!(
+        "{}/com.roblox.client.ActivityProtocolLaunch",
+        target.package
+    );
+    let fallback = run_am_start_link(&link, &target.package, Some(&primary_component))?;
+    if am_start_succeeded(&fallback) {
+        return Ok(());
+    }
+    let last_output = if target.package != "com.roblox.client" {
+        let renamed_component = format!(
+            "{}/{}.ActivityProtocolLaunch",
+            target.package, target.package
+        );
+        let second = run_am_start_link(&link, &target.package, Some(&renamed_component))?;
+        if am_start_succeeded(&second) {
+            return Ok(());
+        }
+        second
+    } else {
+        fallback
+    };
+    // Android may echo the full intent URI, including private-server access codes.
+    // Never copy command output into logs or the status file.
+    bail!(
+        "Android rejected the launch request (exit status {}).",
+        last_output.status.code().unwrap_or(-1)
+    );
 }
 
 fn has_numeric_pid(output: &str) -> bool {
@@ -637,6 +658,7 @@ pub fn probe_local_session(package: &str) -> Result<crate::device::SessionProbe>
                 detected_place_id: None,
                 detected_game_name: None,
                 foreground_label: fg_label,
+                foreground_package: fg,
             });
         }
     }
@@ -651,6 +673,7 @@ pub fn probe_local_session(package: &str) -> Result<crate::device::SessionProbe>
             detected_place_id: engine_info.place_id.clone(),
             detected_game_name,
             foreground_label: Some("Roblox".to_owned()),
+            foreground_package: Some(package.to_owned()),
         }
     };
 

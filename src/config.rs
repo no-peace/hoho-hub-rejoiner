@@ -332,7 +332,20 @@ mod tests {
             .validate()
             .unwrap_err()
             .to_string()
-            .contains("MuMu VM index 0 is assigned to more than one account"));
+            .contains("MuMu VM index 0 already has an account using package"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn allows_cloned_packages_on_same_mumu_vm() {
+        let mut value = sample();
+        value.targets[0].mumu_vm_index = Some(0);
+        let mut clone = value.targets[0].clone();
+        clone.name = "Clone 1".into();
+        clone.package = "com.roblox.clien1".into();
+        clone.place_id = "654321".into();
+        value.targets.push(clone);
+        assert!(value.validate().is_ok());
     }
 
     #[cfg(windows)]

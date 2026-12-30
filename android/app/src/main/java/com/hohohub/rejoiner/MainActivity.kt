@@ -119,15 +119,23 @@ class MainActivity : AppCompatActivity() {
             }
 
             val next = readConfigFromUi(enabled = true) ?: return@setOnClickListener
+            val activeTargets = ConfigStore.activeTargets(next)
             try {
-                ConfigStore.validate(next)
+                if (next.profiles.none { it.enabled }) {
+                    ConfigStore.validate(next)
+                } else {
+                    for (t in activeTargets) {
+                        ConfigStore.validate(ConfigStore.toTargetConfig(next, t))
+                    }
+                }
             } catch (e: IllegalArgumentException) {
                 showBanner(e.message ?: "Save a valid target first.", BannerTone.WARN, long = true)
                 return@setOnClickListener
             }
-            if (!isPackageInstalled(next.packageName)) {
+            val missingTarget = activeTargets.firstOrNull { !isPackageInstalled(it.packageName) }
+            if (missingTarget != null) {
                 showBanner(
-                    "Roblox (${next.packageName}) is not installed on this device.",
+                    "Roblox (${missingTarget.packageName}) is not installed on this device.",
                     BannerTone.ERROR,
                     long = true,
                 )
@@ -151,11 +159,13 @@ class MainActivity : AppCompatActivity() {
             }
 
             ConfigStore.save(this, next)
+            val initialTarget = activeTargets.first()
+            val initialLaunchCfg = ConfigStore.toTargetConfig(next, initialTarget)
             // Mark cooldown before waking the service so the monitor loop does not
             // fire a duplicate relaunch while this initial launch is opening Roblox.
             RejoinEngine.markRejoin()
             EventLogStore.record(
-                fullMessage = "Monitoring started — opening ${next.packageName}",
+                fullMessage = "Monitoring started — opening ${initialLaunchCfg.packageName}",
                 hudMessage = "Opening Roblox…",
             )
             RejoinAccessibilityService.notifyMonitoringChanged(
@@ -167,12 +177,12 @@ class MainActivity : AppCompatActivity() {
             binding.btnToggleMonitoring.isEnabled = false
             binding.btnToggleMonitoring.text = "Opening Roblox…"
             lifecycleScope.launch {
-                val ok = RejoinEngine.launchDeeplink(this@MainActivity, next)
+                val ok = RejoinEngine.launchDeeplink(this@MainActivity, initialLaunchCfg)
                 binding.btnToggleMonitoring.isEnabled = true
                 refreshStatus()
                 if (ok) {
                     EventLogStore.record(
-                        fullMessage = "Launched ${next.packageName} into saved experience",
+                        fullMessage = "Launched ${initialLaunchCfg.packageName} into saved experience",
                         hudMessage = "Roblox launched",
                     )
                     RejoinAccessibilityService.notifyLaunchResult(
@@ -215,6 +225,10 @@ class MainActivity : AppCompatActivity() {
 
         binding.btnPresetLowRam.setOnClickListener {
             applySpeedFields(ocrS = 20, absenceS = 10, cooldownS = 20, confirms = 2, label = "Low RAM")
+        }
+
+        binding.btnManageClones.setOnClickListener {
+            showAddCloneDialog()
         }
 
         binding.btnSave.setOnClickListener {
@@ -339,6 +353,7 @@ class MainActivity : AppCompatActivity() {
             absenceCheckSeconds = absenceS,
             rejoinCooldownSeconds = cooldownS,
             confirmChecks = confirms,
+            profiles = ConfigStore.load(this).profiles,
         )
     }
 
@@ -391,6 +406,7 @@ class MainActivity : AppCompatActivity() {
         binding.inputPlaceId.setText(cfg.placeId)
         binding.inputPrivateLink.setText(cfg.privateLink)
         suppressPlaceVerifyWatcher = false
+        updateCloneSummary(cfg)
         binding.inputWebhook.setText(cfg.webhookUrl)
         binding.inputOcrInterval.setText(cfg.ocrIntervalSeconds.toString())
         binding.inputAbsenceInterval.setText(cfg.absenceCheckSeconds.toString())
@@ -631,13 +647,21 @@ class MainActivity : AppCompatActivity() {
 
     private fun refreshStatus() {
         val cfg = ConfigStore.load(this)
+        val activeTargets = ConfigStore.activeTargets(cfg)
         val hasValidTarget = try {
-            ConfigStore.validate(cfg)
+            if (cfg.profiles.none { it.enabled }) {
+                ConfigStore.validate(cfg)
+            } else {
+                for (t in activeTargets) {
+                    ConfigStore.validate(ConfigStore.toTargetConfig(cfg, t))
+                }
+            }
             true
         } catch (_: Exception) {
             false
         }
-        val robloxInstalled = isPackageInstalled(cfg.packageName)
+        val missingTarget = activeTargets.firstOrNull { !isPackageInstalled(it.packageName) }
+        val robloxInstalled = missingTarget == null
         val a11yEnabled = isAccessibilityEnabled()
         val serviceConnected = RejoinAccessibilityService.instance != null
         val batteryUnrestricted = isBatteryUnrestricted()
@@ -650,7 +674,7 @@ class MainActivity : AppCompatActivity() {
         }
         val nextStep = when {
             !robloxInstalled ->
-                "Install Roblox (${cfg.packageName}) or update the Android package name below."
+                "Install Roblox (${missingTarget?.packageName ?: cfg.packageName}) or update the package name below."
             !hasValidTarget ->
                 "Enter a Place ID or Roblox private link below and tap 'Save settings'."
             !a11yEnabled ->
@@ -707,7 +731,12 @@ class MainActivity : AppCompatActivity() {
                 )
             }
         }
-        binding.heroSummaryText.text = "${cfg.packageName} · $speedLine"
+        val targetLabel = if (cfg.profiles.any { it.enabled }) {
+            "${activeTargets.size} clone package(s)"
+        } else {
+            cfg.packageName
+        }
+        binding.heroSummaryText.text = "$targetLabel · $speedLine"
 
         if (cfg.enabled) {
             binding.btnToggleMonitoring.text = "Stop monitoring"
@@ -1231,6 +1260,440 @@ class MainActivity : AppCompatActivity() {
             setColor(bgColor)
             cornerRadius = 11f * density
             setStroke((1f * density).toInt().coerceAtLeast(1), strokeColor)
+        }
+    }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    private fun updateCloneSummary(cfg: RejoinConfig) {
+        val active = cfg.profiles.count { it.enabled }
+        binding.cloneSummaryText.text = when {
+            cfg.profiles.isEmpty() -> "Single package (${cfg.packageName})"
+            else -> "$active/${cfg.profiles.size} clone package(s) active"
+        }
+        renderCloneProfiles(cfg)
+    }
+
+    private fun renderCloneProfiles(cfg: RejoinConfig) {
+        val container = binding.cloneProfilesContainer
+        container.removeAllViews()
+        if (cfg.profiles.isEmpty()) {
+            container.visibility = View.GONE
+            return
+        }
+        container.visibility = View.VISIBLE
+        val textPrimary = ContextCompat.getColor(this, R.color.hoho_text_primary)
+        val textSecondary = ContextCompat.getColor(this, R.color.hoho_text_secondary)
+        val accentBright = ContextCompat.getColor(this, R.color.hoho_accent_bright)
+        val danger = ContextCompat.getColor(this, R.color.hoho_danger)
+
+        cfg.profiles.forEachIndexed { index, profile ->
+            val installed = isPackageInstalled(profile.packageName)
+            val card = android.widget.LinearLayout(this).apply {
+                orientation = android.widget.LinearLayout.VERTICAL
+                setBackgroundResource(R.drawable.bg_input)
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+                layoutParams = android.widget.LinearLayout.LayoutParams(
+                    android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
+                    android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply {
+                    if (index > 0) topMargin = dp(8)
+                }
+            }
+
+            // Top row: [ON/OFF pill] [package name] [Installed/Missing]
+            val topRow = android.widget.LinearLayout(this).apply {
+                orientation = android.widget.LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.CENTER_VERTICAL
+            }
+            val togglePill = TextView(this).apply {
+                text = if (profile.enabled) "ON" else "OFF"
+                textSize = 11f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                setPadding(dp(8), dp(3), dp(8), dp(3))
+                if (profile.enabled) {
+                    stylePill(
+                        this,
+                        bgColor = Color.parseColor("#2422C55E"),
+                        strokeColor = Color.parseColor("#6622C55E"),
+                        textColor = Color.parseColor("#4ADE80"),
+                    )
+                } else {
+                    stylePill(
+                        this,
+                        bgColor = Color.parseColor("#2494A3B8"),
+                        strokeColor = Color.parseColor("#4494A3B8"),
+                        textColor = Color.parseColor("#94A3B8"),
+                    )
+                }
+                setOnClickListener {
+                    val latest = ConfigStore.load(this@MainActivity)
+                    val updated = latest.profiles.toMutableList()
+                    if (index in updated.indices) {
+                        updated[index] = updated[index].copy(enabled = !updated[index].enabled)
+                        saveProfilesAndRefresh(latest, updated)
+                    }
+                }
+            }
+            val pkgView = TextView(this).apply {
+                text = profile.packageName
+                typeface = android.graphics.Typeface.MONOSPACE
+                textSize = 12.5f
+                setTextColor(textPrimary)
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                layoutParams = android.widget.LinearLayout.LayoutParams(
+                    0,
+                    android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
+                    1f,
+                ).apply {
+                    marginStart = dp(8)
+                    marginEnd = dp(8)
+                }
+            }
+            val installTag = TextView(this).apply {
+                text = if (installed) "Installed" else "Missing"
+                textSize = 11f
+                setTextColor(if (installed) Color.parseColor("#4ADE80") else danger)
+            }
+            topRow.addView(togglePill)
+            topRow.addView(pkgView)
+            topRow.addView(installTag)
+            card.addView(topRow)
+
+            // Bottom row: destination + Test / Edit / Remove buttons
+            val bottomRow = android.widget.LinearLayout(this).apply {
+                orientation = android.widget.LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.CENTER_VERTICAL
+                layoutParams = android.widget.LinearLayout.LayoutParams(
+                    android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
+                    android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply { topMargin = dp(6) }
+            }
+            val destLabel = when {
+                profile.placeId.isNotBlank() -> "Place ID ${profile.placeId}"
+                profile.privateLink.isNotBlank() -> "Private / share link"
+                else -> "No game set"
+            }
+            val destView = TextView(this).apply {
+                text = destLabel
+                textSize = 12f
+                setTextColor(textSecondary)
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                layoutParams = android.widget.LinearLayout.LayoutParams(
+                    0,
+                    android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
+                    1f,
+                )
+            }
+
+            fun actionChip(label: String, color: Int, onClick: () -> Unit): TextView =
+                TextView(this).apply {
+                    text = label
+                    textSize = 11.5f
+                    setTypeface(typeface, android.graphics.Typeface.BOLD)
+                    setTextColor(color)
+                    setBackgroundResource(R.drawable.bg_preset_unselected)
+                    setPadding(dp(9), dp(4), dp(9), dp(4))
+                    layoutParams = android.widget.LinearLayout.LayoutParams(
+                        android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
+                        android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
+                    ).apply { marginStart = dp(6) }
+                    setOnClickListener { onClick() }
+                }
+
+            val btnTest = actionChip("Test", accentBright) {
+                val latest = ConfigStore.load(this@MainActivity)
+                val targetCfg = ConfigStore.toTargetConfig(latest, profile)
+                if (!isPackageInstalled(targetCfg.packageName)) {
+                    showBanner("${targetCfg.packageName} is not installed.", BannerTone.ERROR)
+                } else {
+                    lifecycleScope.launch {
+                        val ok = RejoinEngine.launchDeeplink(this@MainActivity, targetCfg)
+                        if (ok) {
+                            appendLog("Test launched ${targetCfg.packageName}")
+                        } else {
+                            showBanner("Could not launch ${targetCfg.packageName}.", BannerTone.ERROR)
+                        }
+                    }
+                }
+            }
+            val btnEdit = actionChip("Edit", textSecondary) {
+                showAddCloneDialog(existingIndex = index, existing = profile)
+            }
+            val btnRemove = actionChip("✕", danger) {
+                val latest = ConfigStore.load(this@MainActivity)
+                val updated = latest.profiles.toMutableList()
+                if (index in updated.indices) {
+                    updated.removeAt(index)
+                    saveProfilesAndRefresh(latest, updated)
+                }
+            }
+
+            bottomRow.addView(destView)
+            bottomRow.addView(btnTest)
+            bottomRow.addView(btnEdit)
+            bottomRow.addView(btnRemove)
+            card.addView(bottomRow)
+            container.addView(card)
+        }
+    }
+
+    private fun detectInstalledRobloxPackages(): List<Pair<String, String>> {
+        val found = linkedMapOf<String, String>()
+        val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val resolved = try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                packageManager.queryIntentActivities(
+                    launcherIntent,
+                    android.content.pm.PackageManager.ResolveInfoFlags.of(0)
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                packageManager.queryIntentActivities(launcherIntent, 0)
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+        for (info in resolved) {
+            val pkg = info.activityInfo?.packageName ?: continue
+            val label = info.loadLabel(packageManager)?.toString().orEmpty()
+            if (pkg.contains("roblox", ignoreCase = true) ||
+                label.contains("roblox", ignoreCase = true)
+            ) {
+                found.putIfAbsent(pkg, label.ifBlank { pkg })
+            }
+        }
+        return found.entries.sortedBy { it.key }.map { it.key to it.value }
+    }
+
+    private fun showAddCloneDialog(existingIndex: Int? = null, existing: TargetProfile? = null) {
+        val detected = detectInstalledRobloxPackages()
+        val cfg = ConfigStore.load(this)
+        val textPrimary = ContextCompat.getColor(this, R.color.hoho_text_primary)
+        val textSecondary = ContextCompat.getColor(this, R.color.hoho_text_secondary)
+        val textMuted = ContextCompat.getColor(this, R.color.hoho_text_muted)
+        val accentBright = ContextCompat.getColor(this, R.color.hoho_accent_bright)
+        val onAccent = ContextCompat.getColor(this, R.color.hoho_text_on_accent)
+
+        val dialog = android.app.Dialog(this)
+        dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+
+        val root = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setBackgroundResource(R.drawable.bg_card)
+            setPadding(dp(18), dp(18), dp(18), dp(16))
+        }
+
+        val title = TextView(this).apply {
+            text = if (existing == null) "Add Clone Package" else "Edit Clone Package"
+            textSize = 16f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setTextColor(textPrimary)
+        }
+        val subtitle = TextView(this).apply {
+            text = "Each cloned package can launch its own Place ID, game URL, or private-server link."
+            textSize = 12f
+            setTextColor(textSecondary)
+            layoutParams = android.widget.LinearLayout.LayoutParams(
+                android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
+                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(4); bottomMargin = dp(12) }
+        }
+        root.addView(title)
+        root.addView(subtitle)
+
+        val pkgLabel = TextView(this).apply {
+            text = "Android package"
+            textSize = 12f
+            setTextColor(textSecondary)
+        }
+        val defaultPkg = existing?.packageName ?: detected.firstOrNull { (pkg, _) ->
+            cfg.profiles.none { it.packageName.equals(pkg, ignoreCase = true) }
+        }?.first ?: "com.roblox.client"
+        val inputPkg = android.widget.EditText(this).apply {
+            hint = "com.roblox.clien1"
+            setText(defaultPkg)
+            typeface = android.graphics.Typeface.MONOSPACE
+            textSize = 13f
+            setTextColor(textPrimary)
+            setHintTextColor(textMuted)
+            setBackgroundResource(R.drawable.bg_input)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            setSingleLine(true)
+            layoutParams = android.widget.LinearLayout.LayoutParams(
+                android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(44),
+            ).apply { topMargin = dp(5) }
+        }
+        root.addView(pkgLabel)
+        root.addView(inputPkg)
+
+        if (detected.isNotEmpty()) {
+            val detectedLabel = TextView(this).apply {
+                text = "Detected Roblox / clones (tap to fill)"
+                textSize = 11.5f
+                setTextColor(textMuted)
+                layoutParams = android.widget.LinearLayout.LayoutParams(
+                    android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
+                    android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply { topMargin = dp(10); bottomMargin = dp(6) }
+            }
+            root.addView(detectedLabel)
+
+            val chipScroll = android.widget.HorizontalScrollView(this).apply {
+                isHorizontalScrollBarEnabled = false
+            }
+            val chipRow = android.widget.LinearLayout(this).apply {
+                orientation = android.widget.LinearLayout.HORIZONTAL
+            }
+            detected.forEachIndexed { idx, (pkg, appLabel) ->
+                val chip = TextView(this).apply {
+                    text = if (appLabel.equals(pkg, ignoreCase = true)) pkg else "$appLabel · $pkg"
+                    textSize = 11.5f
+                    setTextColor(accentBright)
+                    setBackgroundResource(R.drawable.bg_preset_unselected)
+                    setPadding(dp(10), dp(6), dp(10), dp(6))
+                    layoutParams = android.widget.LinearLayout.LayoutParams(
+                        android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
+                        android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
+                    ).apply { if (idx > 0) marginStart = dp(6) }
+                    setOnClickListener { inputPkg.setText(pkg) }
+                }
+                chipRow.addView(chip)
+            }
+            chipScroll.addView(chipRow)
+            root.addView(chipScroll)
+        }
+
+        val destLabel = TextView(this).apply {
+            text = "Game Place ID, URL, or Private Server Link"
+            textSize = 12f
+            setTextColor(textSecondary)
+            layoutParams = android.widget.LinearLayout.LayoutParams(
+                android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
+                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(12) }
+        }
+        // Pre-fill from main screen's Game Search / Place ID field when adding a new clone
+        val prefillDest = existing?.placeId?.ifBlank { existing.privateLink }
+            ?: binding.inputPlaceId.text.toString().trim().ifBlank {
+                binding.inputPrivateLink.text.toString().trim()
+            }
+        val inputDest = android.widget.EditText(this).apply {
+            hint = "e.g. 2753915549 or https://www.roblox.com/share?..."
+            setText(prefillDest)
+            textSize = 13f
+            setTextColor(textPrimary)
+            setHintTextColor(textMuted)
+            setBackgroundResource(R.drawable.bg_input)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            setSingleLine(true)
+            layoutParams = android.widget.LinearLayout.LayoutParams(
+                android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(44),
+            ).apply { topMargin = dp(5) }
+        }
+        root.addView(destLabel)
+        root.addView(inputDest)
+
+        val errView = TextView(this).apply {
+            textSize = 12f
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.hoho_danger))
+            visibility = View.GONE
+            layoutParams = android.widget.LinearLayout.LayoutParams(
+                android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
+                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(8) }
+        }
+        root.addView(errView)
+
+        val btnRow = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.HORIZONTAL
+            layoutParams = android.widget.LinearLayout.LayoutParams(
+                android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
+                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(16) }
+        }
+        val btnCancel = android.widget.Button(this).apply {
+            text = "Cancel"
+            isAllCaps = false
+            textSize = 13f
+            setTextColor(textSecondary)
+            setBackgroundResource(R.drawable.bg_btn_secondary)
+            stateListAnimator = null
+            layoutParams = android.widget.LinearLayout.LayoutParams(0, dp(42), 1f).apply {
+                marginEnd = dp(6)
+            }
+            setOnClickListener { dialog.dismiss() }
+        }
+        val btnSaveClone = android.widget.Button(this).apply {
+            text = "Save Clone"
+            isAllCaps = false
+            textSize = 13f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setTextColor(onAccent)
+            setBackgroundResource(R.drawable.bg_btn_primary)
+            stateListAnimator = null
+            layoutParams = android.widget.LinearLayout.LayoutParams(0, dp(42), 1.3f).apply {
+                marginStart = dp(6)
+            }
+            setOnClickListener {
+                val pkg = inputPkg.text.toString().trim()
+                val rawDest = inputDest.text.toString().trim()
+                val isNumeric = rawDest.matches(Regex("^[0-9]{1,20}$"))
+                val placeId = if (isNumeric) rawDest else ""
+                val privateLink = if (isNumeric) "" else rawDest
+                val latest = ConfigStore.load(this@MainActivity)
+                val profiles = latest.profiles.toMutableList()
+                val item = TargetProfile(
+                    packageName = pkg,
+                    placeId = placeId,
+                    privateLink = privateLink,
+                    enabled = existing?.enabled ?: true,
+                    label = pkg,
+                )
+                try {
+                    ConfigStore.validate(ConfigStore.toTargetConfig(latest, item))
+                    if (existingIndex != null && existingIndex in profiles.indices) {
+                        profiles[existingIndex] = item
+                    } else {
+                        profiles.removeAll { it.packageName.equals(pkg, ignoreCase = true) }
+                        profiles.add(item)
+                    }
+                    saveProfilesAndRefresh(latest, profiles)
+                    dialog.dismiss()
+                } catch (e: Exception) {
+                    errView.text = e.message ?: "Invalid clone package or game link."
+                    errView.visibility = View.VISIBLE
+                }
+            }
+        }
+        btnRow.addView(btnCancel)
+        btnRow.addView(btnSaveClone)
+        root.addView(btnRow)
+
+        dialog.setContentView(root)
+        dialog.window?.apply {
+            setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+            setLayout(
+                (resources.displayMetrics.widthPixels * 0.92f).toInt(),
+                android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
+            )
+        }
+        dialog.show()
+    }
+
+    private fun saveProfilesAndRefresh(baseCfg: RejoinConfig, profiles: List<TargetProfile>) {
+        val updated = baseCfg.copy(profiles = profiles)
+        try {
+            ConfigStore.save(this, updated)
+            updateCloneSummary(updated)
+            refreshStatus()
+            appendLog("Updated clone profiles (${profiles.size} saved)")
+        } catch (e: Exception) {
+            showBanner(e.message ?: "Could not save clone profiles.", BannerTone.ERROR, long = true)
         }
     }
 

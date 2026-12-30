@@ -1,7 +1,17 @@
 package com.hohohub.rejoiner
 
 import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
 import java.net.URI
+
+data class TargetProfile(
+    val packageName: String,
+    val placeId: String = "",
+    val privateLink: String = "",
+    val enabled: Boolean = true,
+    val label: String = "",
+)
 
 data class RejoinConfig(
     val packageName: String = "com.roblox.client",
@@ -17,6 +27,7 @@ data class RejoinConfig(
     val absenceCheckSeconds: Int = 6,
     val rejoinCooldownSeconds: Int = 10,
     val confirmChecks: Int = 2,
+    val profiles: List<TargetProfile> = emptyList(),
 )
 
 data class DetectionRules(
@@ -99,16 +110,26 @@ object ConfigStore {
             absenceCheckSeconds = p.getInt("absence_check_s", 6).coerceIn(2, 60),
             rejoinCooldownSeconds = p.getInt("rejoin_cooldown_s", 10).coerceIn(3, 120),
             confirmChecks = p.getInt("confirm_checks", 2).coerceIn(1, 3),
+            profiles = decodeProfiles(p.getString("profiles_json", null)),
         ).also { cachedConfig = it }
     }
 
     fun save(ctx: Context, cfg: RejoinConfig) {
         validate(cfg)
+        val normalizedProfiles = cfg.profiles.map { profile ->
+            profile.copy(
+                packageName = profile.packageName.trim(),
+                placeId = profile.placeId.trim(),
+                privateLink = profile.privateLink.trim(),
+                label = profile.label.trim(),
+            )
+        }
         val normalized = cfg.copy(
             packageName = cfg.packageName.trim(),
             placeId = cfg.placeId.trim(),
             privateLink = cfg.privateLink.trim(),
             webhookUrl = cfg.webhookUrl.trim(),
+            profiles = normalizedProfiles,
         )
         cachedConfig = normalized
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
@@ -126,7 +147,69 @@ object ConfigStore {
             .putInt("absence_check_s", normalized.absenceCheckSeconds)
             .putInt("rejoin_cooldown_s", normalized.rejoinCooldownSeconds)
             .putInt("confirm_checks", normalized.confirmChecks)
+            .putString("profiles_json", encodeProfiles(normalized.profiles))
             .apply()
+    }
+
+    fun activeTargets(cfg: RejoinConfig): List<TargetProfile> {
+        val enabled = cfg.profiles.filter { it.enabled && it.packageName.isNotBlank() }
+        if (enabled.isNotEmpty()) return enabled
+        return listOf(
+            TargetProfile(
+                packageName = cfg.packageName,
+                placeId = cfg.placeId,
+                privateLink = cfg.privateLink,
+                enabled = true,
+                label = cfg.packageName,
+            )
+        )
+    }
+
+    fun toTargetConfig(base: RejoinConfig, target: TargetProfile): RejoinConfig = base.copy(
+        packageName = target.packageName.trim(),
+        placeId = target.placeId.trim(),
+        privateLink = target.privateLink.trim(),
+        profiles = emptyList(),
+    )
+
+    private fun encodeProfiles(profiles: List<TargetProfile>): String {
+        val arr = JSONArray()
+        for (item in profiles) {
+            arr.put(
+                JSONObject()
+                    .put("package", item.packageName)
+                    .put("place_id", item.placeId)
+                    .put("private_link", item.privateLink)
+                    .put("enabled", item.enabled)
+                    .put("label", item.label)
+            )
+        }
+        return arr.toString()
+    }
+
+    private fun decodeProfiles(raw: String?): List<TargetProfile> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val pkg = obj.optString("package", "").trim()
+                    if (pkg.isBlank()) continue
+                    add(
+                        TargetProfile(
+                            packageName = pkg,
+                            placeId = obj.optString("place_id", "").trim(),
+                            privateLink = obj.optString("private_link", "").trim(),
+                            enabled = obj.optBoolean("enabled", true),
+                            label = obj.optString("label", "").trim(),
+                        )
+                    )
+                }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
     }
 
     fun setEnabled(ctx: Context, enabled: Boolean) {

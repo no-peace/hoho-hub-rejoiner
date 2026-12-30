@@ -11,6 +11,8 @@ pub struct SessionProbe {
     pub detected_game_name: Option<String>,
     /// OS-level foreground label (e.g. `"Home"`, `"Roblox"`, `"Settings"`).
     pub foreground_label: Option<String>,
+    /// Raw Android foreground package observed when the target has no active display.
+    pub foreground_package: Option<String>,
 }
 
 impl SessionProbe {
@@ -20,6 +22,7 @@ impl SessionProbe {
             detected_place_id: None,
             detected_game_name: None,
             foreground_label: None,
+            foreground_package: None,
         }
     }
 }

@@ -383,6 +383,7 @@ pub(super) fn manage_login_status(paths: &AppPaths, command: LoginCommands) -> R
                         foreground.as_deref(),
                         &target.package,
                     ),
+                    foreground_package: foreground.clone(),
                 }
             };
             let state = probe.state;
@@ -559,21 +560,23 @@ pub(super) fn manage_target(paths: &AppPaths, command: TargetCommands) -> Result
 fn validate_all_profiles(config: &AppConfig) -> Result<()> {
     let enabled = config.targets.iter().filter(|target| target.enabled);
     if cfg!(windows) {
-        let mut assigned_devices = std::collections::HashSet::new();
+        let mut assigned_device_packages = std::collections::HashSet::new();
         for target in enabled {
             let device = if let Some(vm_index) = target.mumu_vm_index {
                 format!("mumu:{vm_index}")
             } else if let Some(serial) = &target.adb_serial {
-                format!("adb:{serial}")
+                format!("adb:{}", serial.to_ascii_lowercase())
             } else {
                 anyhow::bail!(
                     "Windows account '{}' has no device assignment. Assign a MuMu VM with 'rejoiner target mumu ACCOUNT VM_INDEX'.",
                     target.name
                 );
             };
-            if !assigned_devices.insert(device) {
+            let key = (device, target.package.to_ascii_lowercase());
+            if !assigned_device_packages.insert(key) {
                 anyhow::bail!(
-                    "Each enabled Windows account must use a different MuMu VM or ADB device."
+                    "'rejoiner start --all' cannot monitor multiple accounts that use the same Roblox package ('{}') on the same MuMu VM or ADB device. Use a cloned package name or a different VM/device.",
+                    target.package
                 );
             }
         }
@@ -685,15 +688,21 @@ fn set_target_mumu(paths: &AppPaths, name: &str, vm_index: Option<u32>) -> Resul
     let mut config = AppConfig::load(&paths.config_file)?;
     let index = find_target_index(&config, name)?;
     if let Some(vm_index) = vm_index {
+        let package = config.targets[index].package.to_ascii_lowercase();
         if config
             .targets
             .iter()
             .enumerate()
             .any(|(other_index, target)| {
-                other_index != index && target.mumu_vm_index == Some(vm_index)
+                other_index != index
+                    && target.mumu_vm_index == Some(vm_index)
+                    && target.package.to_ascii_lowercase() == package
             })
         {
-            anyhow::bail!("MuMu VM {vm_index} is already assigned to another account.");
+            anyhow::bail!(
+                "MuMu VM {vm_index} already has an account using package '{}'. Use a cloned package name or a different MuMu VM.",
+                config.targets[index].package
+            );
         }
         config.targets[index].adb_serial = None;
         config.targets[index].mumu_vm_index = Some(vm_index);

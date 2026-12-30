@@ -758,6 +758,19 @@ fn prompt_optional_mumu_vm(
     Ok(instances.get(choice).map(|inst| inst.vm_index))
 }
 
+fn detect_wizard_roblox_packages() -> Vec<String> {
+    let mut found = platform::installed_roblox_packages();
+    for pkg in crate::adb::AdbBackend::detect_connected_roblox_packages() {
+        if !found
+            .iter()
+            .any(|existing| existing.eq_ignore_ascii_case(&pkg))
+        {
+            found.push(pkg);
+        }
+    }
+    found
+}
+
 fn prompt_target(
     index: usize,
     detected_packages: &[String],
@@ -785,30 +798,74 @@ fn prompt_target(
         raw_name
     };
 
-    let suggested_package = detected_packages
-        .first()
-        .map(String::as_str)
-        .unwrap_or("com.roblox.client");
-    let pkg_hint = if detected_packages.is_empty() {
-        "No Roblox package was auto-detected. Keep com.roblox.client or enter a cloned package name."
+    let package = if !detected_packages.is_empty() {
+        let mut spec = MenuSpec::new(format!("ADD ACCOUNT · {name}"), env!("CARGO_PKG_VERSION"))
+            .subtitle(format!(
+                "Step 2 of {total_steps} · Android package (auto-detected)"
+            ));
+        for (i, pkg) in detected_packages.iter().enumerate() {
+            let (badge, tone) = if pkg.eq_ignore_ascii_case("com.roblox.client") {
+                ("ROBLOX", Tone::Cyan)
+            } else {
+                ("CLONE", Tone::Green)
+            };
+            let mut item = MenuItem::new(pkg.clone())
+                .badge(badge, tone)
+                .detail("Detected on connected device — press Enter to select.");
+            if i < 9 {
+                if let Some(digit) = char::from_digit((i + 1) as u32, 10) {
+                    item = item.hotkey(digit);
+                }
+            }
+            spec = spec.item(item);
+        }
+        spec = spec.item(
+            MenuItem::new("Enter custom package name...")
+                .hotkey('C')
+                .badge("CUSTOM", Tone::Muted)
+                .detail("Type any cloned Android package name manually (e.g. com.roblox.clien1)."),
+        );
+        let Some(choice) = tui::select(&spec)? else {
+            return Ok(None);
+        };
+        if let Some(selected) = detected_packages.get(choice) {
+            selected.clone()
+        } else {
+            let pkg_spec =
+                InputSpec::new(format!("ADD ACCOUNT · {name}"), env!("CARGO_PKG_VERSION"))
+                    .subtitle(format!(
+                        "Step 2 of {total_steps} · Custom Android package identifier"
+                    ))
+                    .label("Android package")
+                    .initial("com.roblox.client")
+                    .placeholder("com.roblox.clien1")
+                    .hint("Enter the exact Android package name of your cloned Roblox app.");
+            let Some(raw_pkg) = tui::prompt_input(&pkg_spec)? else {
+                return Ok(None);
+            };
+            if raw_pkg.is_empty() {
+                "com.roblox.client".to_owned()
+            } else {
+                raw_pkg
+            }
+        }
     } else {
-        "Auto-detected installed Roblox package. Press Enter to keep or edit for a clone."
-    };
-    let pkg_spec = InputSpec::new(format!("ADD ACCOUNT · {name}"), env!("CARGO_PKG_VERSION"))
-        .subtitle(format!(
-            "Step 2 of {total_steps} · Android package identifier"
-        ))
-        .label("Android package")
-        .initial(suggested_package)
-        .placeholder("com.roblox.client")
-        .hint(pkg_hint);
-    let Some(raw_pkg) = tui::prompt_input(&pkg_spec)? else {
-        return Ok(None);
-    };
-    let package = if raw_pkg.is_empty() {
-        suggested_package.to_owned()
-    } else {
-        raw_pkg
+        let pkg_spec = InputSpec::new(format!("ADD ACCOUNT · {name}"), env!("CARGO_PKG_VERSION"))
+            .subtitle(format!(
+                "Step 2 of {total_steps} · Android package identifier"
+            ))
+            .label("Android package")
+            .initial("com.roblox.client")
+            .placeholder("com.roblox.client")
+            .hint("No Roblox package was auto-detected. Keep com.roblox.client or enter a cloned package name.");
+        let Some(raw_pkg) = tui::prompt_input(&pkg_spec)? else {
+            return Ok(None);
+        };
+        if raw_pkg.is_empty() {
+            "com.roblox.client".to_owned()
+        } else {
+            raw_pkg
+        }
     };
 
     let Some(dest) = prompt_game_destination(
@@ -1074,7 +1131,7 @@ fn add_target_interactive(paths: &AppPaths) -> Result<Option<(Tone, String)>> {
     } else {
         AppConfig::default()
     };
-    let detected_packages = platform::installed_roblox_packages();
+    let detected_packages = detect_wizard_roblox_packages();
     let Some(target) = prompt_target(
         config.targets.len() + 1,
         &detected_packages,
@@ -1186,7 +1243,7 @@ pub fn run_setup(paths: &AppPaths) -> Result<()> {
         AppConfig::default()
     };
 
-    let detected_packages = platform::installed_roblox_packages();
+    let detected_packages = detect_wizard_roblox_packages();
     loop {
         let Some(target) = prompt_target(
             config.targets.len() + 1,

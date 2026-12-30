@@ -125,8 +125,11 @@ impl AppConfig {
                 );
             }
             if let Some(vm_index) = target.mumu_vm_index {
-                if !assigned_vm_indexes.insert(vm_index) {
-                    bail!("MuMu VM index {vm_index} is assigned to more than one account");
+                if !assigned_vm_indexes.insert((vm_index, target.package.to_ascii_lowercase())) {
+                    bail!(
+                        "MuMu VM index {vm_index} already has an account using package '{}'. Use a cloned package name or a different MuMu VM.",
+                        target.package
+                    );
                 }
                 if target.adb_serial.is_some() {
                     bail!("{label} cannot use both a fixed ADB serial and a MuMu VM assignment");
