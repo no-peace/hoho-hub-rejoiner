@@ -9,23 +9,23 @@
 
 ## 1. Problem Statement & Live-Verified Root Causes
 
-During live multi-VM testing across **Blox Fruits** (`alt008`), **Steal a Brainrot** (`alt006`), and **Steal An Egg** (`alt005`), three compounding defects were reproduced and verified against `src/login_state.rs`, `src/monitor.rs`, and `rejoiner.log`:
+During live multi-VM testing across **Blox Fruits** (`account-1`), **Steal a Brainrot** (`account-3`), and **Steal An Egg** (`account-4`), three compounding defects were reproduced and verified against `src/login_state.rs`, `src/monitor.rs`, and `rejoiner.log`:
 
 1. **Game-specific OCR bias (`src/login_state.rs`):**
    - `classify_ocr()` marks `ExperienceActive` only when OCR sees 2+ hardcoded English HUD words (`bounty`, `honor`, `quest`, `mission`, `health`, `level`, `score`, etc.).
    - Blox Fruits happens to match those words, while other games (such as *Steal An Egg*) stay permanently on `Unknown (no reliable experience indicator)` even while actively connected and ticking session heartbeats.
 2. **False `Loading` kills on already-connected games (`src/login_state.rs` + `src/monitor.rs`):**
-   - Live test on VM 3 (`alt005`, *Steal An Egg*, Place ID `107778070777162`): at `t=36s`, Roblox had already completed `Replicator created`, `Assigned peer id = 22`, and `Server RobloxGitHash`, yet `rejoiner login status alt005` still reported `Screen state: Loading`.
+   - Live test on VM 3 (`account-4`, *Steal An Egg*, Place ID `107778070777162`): at `t=36s`, Roblox had already completed `Replicator created`, `Assigned peer id = 22`, and `Server RobloxGitHash`, yet `rejoiner login status account-4` still reported `Screen state: Loading`.
    - Under the `fast` preset (`45s` loading timeout), Rejoiner repeatedly force-stopped and restarted live games as `Roblox restarted after loading-screen stall`.
 3. **Simultaneous multi-VM cold-launch thundering herd (`rejoiner.log`):**
-   - In `rejoiner.log` (`07:15:26`–`07:15:30 UTC`), 4 targets (`alt008`, `alt006`, `alt005`, `alt007`) cold-launched within 4 seconds of each other.
-   - CPU/disk contention caused `launch verification timed out` at 45s, loading-stall restart loops on `alt005`/`alt006`, and `alt007` hitting the `>5 recoveries in 15m` stop limit while Blox Fruits survived only because it hit `ExperienceActive`.
+   - In `rejoiner.log` (`07:15:26`–`07:15:30 UTC`), 4 targets (`account-1`, `account-3`, `account-4`, `account-2`) cold-launched within 4 seconds of each other.
+   - CPU/disk contention caused `launch verification timed out` at 45s, loading-stall restart loops on `account-4`/`account-3`, and `account-2` hitting the `>5 recoveries in 15m` stop limit while Blox Fruits survived only because it hit `ExperienceActive`.
 
 ---
 
 ## 2. Live Test Evidence (MuMu Android 15, Non-Root `uid=2000`)
 
-Tested live on **MuMu VM 3 (`alt005`, non-root `shell` with `groups=1007(log)`)** and **MuMu VM 0 (`alt008`, Blox Fruits)** using `adb logcat -d --pid=<roblox_pid> -v brief Roblox:V *:S`. Android Roblox emits the full engine `[FLog::...]` lifecycle over standard non-root ADB — identical to what open-source PC/Linux trackers (`Bloxstrap`, `Sober`) parse, with **zero cookies, zero root, and zero OCR**:
+Tested live on **MuMu VM 3 (`account-4`, non-root `shell` with `groups=1007(log)`)** and **MuMu VM 0 (`account-1`, Blox Fruits)** using `adb logcat -d --pid=<roblox_pid> -v brief Roblox:V *:S`. Android Roblox emits the full engine `[FLog::...]` lifecycle over standard non-root ADB — identical to what open-source PC/Linux trackers (`Bloxstrap`, `Sober`) parse, with **zero cookies, zero root, and zero OCR**:
 
 | State | Exact Live `[FLog::...]` / `[DFLog::...]` Lines Captured | Reliability |
 |---|---|---|
@@ -113,12 +113,12 @@ Tested live on **MuMu VM 3 (`alt005`, non-root `shell` with `groups=1007(log)`)*
 - [ ] `cargo fmt --check`, Windows + WSL `aarch64-linux-android` `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked`.
 
 ### B. Live End-to-End Tests on MuMu Android 15
-1. **Single-VM Non-Blox-Fruits Test (`alt005` — *Steal An Egg*):**
+1. **Single-VM Non-Blox-Fruits Test (`account-4` — *Steal An Egg*):**
    * Verify `rejoiner start` shows **`In experience (107778070777162)`** (not `Unknown`) within seconds of `Replicator created`.
    * Verify **0 false loading-stall restarts** over a 5-minute run.
    * Verify returning to Roblox Home (`stage:LuaApp`) triggers clean auto-rejoin.
    * Verify `am force-stop` crash and live Error 277 disconnect both recover cleanly.
-2. **Multi-VM Simultaneous Test (3 VMs: `alt008` Blox Fruits + `alt006` Steal a Brainrot + `alt005` Steal An Egg):**
+2. **Multi-VM Simultaneous Test (3 VMs: `account-1` Blox Fruits + `account-3` Steal a Brainrot + `account-4` Steal An Egg):**
    * Start all 3 VMs with `rejoiner start --all`.
    * Verify staggered launch queue brings all 3 VMs online cleanly with **0 false loading-stall kills**, **0 premature VM shutdowns/restarts**, and all 3 displaying **`In experience`** regardless of game.
 3. **Clean Teardown & Release Gate:**
@@ -215,8 +215,8 @@ Borrowed from proven multi-instance Roblox managers (`RobloxAccountManager`, `Au
 ### Phase 5 — Static Verification, Live Multi-Game Tests & Release Prep
 - **Static checks (0 VMs running):** `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings` (Windows + WSL `aarch64-linux-android`), `cargo test --locked`, then `wsl --shutdown`.
 - **Live 1-VM tests:**
-  - *Steal An Egg* (`alt005`): confirms `ExperienceActive` within ~15s (never `Unknown`, never false `Loading` stall kill).
-  - *Blox Fruits* (`alt008`): confirms `ExperienceActive`, live Error 277 recovery, Home-screen (`stage:LuaApp`) auto-rejoin, and crash/zombie recovery.
-  - *Steal a Brainrot* (`alt006`): confirms `ExperienceActive` with zero game-specific code.
-- **Live 3-VM simultaneous startup test (`alt008` + `alt006` + `alt005`):** confirms staggered launch queue boots all 3 games cleanly without closing VMs or hitting loading-stall restart loops.
+  - *Steal An Egg* (`account-4`): confirms `ExperienceActive` within ~15s (never `Unknown`, never false `Loading` stall kill).
+  - *Blox Fruits* (`account-1`): confirms `ExperienceActive`, live Error 277 recovery, Home-screen (`stage:LuaApp`) auto-rejoin, and crash/zombie recovery.
+  - *Steal a Brainrot* (`account-3`): confirms `ExperienceActive` with zero game-specific code.
+- **Live 3-VM simultaneous startup test (`account-1` + `account-3` + `account-4`):** confirms staggered launch queue boots all 3 games cleanly without closing VMs or hitting loading-stall restart loops.
 - **Shutdown & Docs:** Shut down all VMs cleanly, sync `CHANGELOG.md` / `docs/ARCHITECTURE.md` / `docs/CONFIGURATION.md`, and stage release binaries only after user sign-off.

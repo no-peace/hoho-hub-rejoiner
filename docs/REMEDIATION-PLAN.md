@@ -7,7 +7,7 @@ Tracks all findings from the full cross-runtime audit across all 4 tool types (A
 ## Phase 0 — Immediate Security, Privacy & Critical Correctness (P0)
 
 ### Repo & Signing Security
-- [x] **Move release keystore out of the repo root:** Moved `hoho-rejoiner-release.jks` and `signing.env` to `%USERPROFILE%\.hoho-rejoiner-signing\` (updated `HOHO_KEYSTORE_PATH` and locked NTFS ACLs, verified SHA-256), deleted `.hoho-rejoiner-signing/` inside the repo root, and removed the repo-root fallback in `scripts/build-apk-wsl.sh`.
+- [x] **Move release keystore out of the repo root:** Moved `hoho-rejoiner-release.jks` and `signing.env` to `<external-signing-dir>/` (updated `HOHO_KEYSTORE_PATH` and locked NTFS ACLs, verified SHA-256), deleted the legacy signing folder inside the repo root, and removed the repo-root fallback in `scripts/build-apk-wsl.sh`.
 
 ### Rooted Termux — Privacy Leak
 - [x] **Block non-Roblox screenshots in rooted OCR (`src/platform.rs`):** Added foreground-package and display verification to `probe_local_login_state()` (matching `src/adb.rs`) so Rooted Termux never runs `screencap` or Tesseract OCR on unrelated foreground apps when Roblox is backgrounded.

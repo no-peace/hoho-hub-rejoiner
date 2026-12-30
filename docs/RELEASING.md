@@ -8,7 +8,7 @@ Releases are built locally on the maintainer's PC (Windows + WSL 2). No CI or Gi
 - **WSL 2 (Android CLI + APK):**
   - Android NDK Linux x86_64 LLVM toolchain (default path: `$HOME/Android/android-ndk-r29`, override with `ANDROID_NDK_HOME`).
   - JDK 17, Gradle 8.5, and Android SDK 34 (default path: `$HOME/Android/apk-tools`, override with `ANDROID_APK_TOOLS`).
-  - Persistent Android release signing keystore stored **outside** the repository (for example `%USERPROFILE%\.hoho-rejoiner-signing\signing.env` with `HOHO_KEYSTORE_PATH`, `HOHO_KEYSTORE_PASSWORD`, `HOHO_KEY_ALIAS`, and `HOHO_KEY_PASSWORD`).
+  - Persistent Android release signing keystore stored **outside** the repository (for example `<external-signing-dir>/signing.env` with `HOHO_KEYSTORE_PATH`, `HOHO_KEYSTORE_PASSWORD`, `HOHO_KEY_ALIAS`, and `HOHO_KEY_PASSWORD`).
 
 ## Release Asset Naming
 
@@ -35,7 +35,7 @@ All release assets use `rejoiner-<os>-<arch/type>-v<version>[.<ext>]`:
    ```
 2. Build all 4 Android CLI ABIs and the release-signed Android APK in WSL:
    ```bash
-   cd /mnt/c/Users/<user>/path/to/hoho-hub-rejoiner
+   cd /path/to/hoho-hub-rejoiner
    bash scripts/build-android-wsl.sh dist/release
    bash scripts/build-apk-wsl.sh dist/apk
    ```

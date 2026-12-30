@@ -21,7 +21,7 @@
 
 - **Offline Network Guard (`AndroidManifest.xml`, `RejoinAccessibilityService.kt`):**
   - Added `android.permission.ACCESS_NETWORK_STATE` and `isNetworkAvailable()` (`ConnectivityManager` `NET_CAPABILITY_INTERNET` + `NET_CAPABILITY_VALIDATED`) before `performDisconnectRecovery()` so offline devices pause in `"Waiting for network…"` instead of burning the 5-in-15m recovery budget.
-- **Release-Signed & Verified Live:** Built with persistent release keystore (`9c7e6079...`), non-root only, `-dontobfuscate`, live-verified on MuMu Android 15 (auto-launch in 3s, Obsidian Floating HUD + notification, 38.3 MB Total PSS).
+- **Release-Signed & Verified Live:** Built with persistent release keystore, non-root only, `-dontobfuscate`, live-verified on MuMu Android 15 (auto-launch in 3s, Obsidian Floating HUD + notification, 38.3 MB Total PSS).
 
 ## Hoho Rejoiner v0.1.9 (CLI v0.1.9 + Android APK v0.6.13) - 2026-12-26
 
@@ -59,7 +59,7 @@
   - Upgraded the expanded HUD card (`248dp`) to an Obsidian translucent glass panel (`#EB0E1420`) with a live state-tinted border, Hoho logo badge, colored uppercase state pill (`LIVE` / `FIX` / `BOOT` / `WAIT` / `ALERT`), crisp Minimize/Stop buttons, and a recessed dark monospace log well; upgraded the minimized pill to a sleek Obsidian capsule with state-colored glow and uppercase tag.
 - **Branded System Notifications (`RejoinAccessibilityService.kt`, `UpdateInstallReceiver.kt`, `ic_stop_square.xml`):**
   - Added Hoho Cyan accenting (`#0EA5E9`), `Hoho Hub` subtext, `ic_stat_hoho` small icon, `hoho_logo` large icon, and a custom vector square stop icon (`ic_stop_square.xml`).
-- **Release-Signed & Verified Live:** Built with persistent release keystore (`9c7e6079...`), non-root only, `-dontobfuscate`, `updates/rules.json` (`rules_version: 6`), and live-verified on MuMu Android 15 (`versionCode=19`, 25.4 MB Total PSS, zero `AndroidRuntime` errors).
+- **Release-Signed & Verified Live:** Built with persistent release keystore, non-root only, `-dontobfuscate`, `updates/rules.json` (`rules_version: 6`), and live-verified on MuMu Android 15 (`versionCode=19`, 25.4 MB Total PSS, zero `AndroidRuntime` errors).
 
 ## Hoho Rejoiner v0.1.8 / Android APK v0.6.12 - 2026-12-26
 
@@ -187,7 +187,7 @@ All notable changes to Hoho Rejoiner are documented here.
 - **Clean notification lifecycle (`RejoinAccessibilityService.kt`, `MonitorActionReceiver.kt`):** Starts the foreground notification (with a built-in **Stop monitoring** action) **only** while monitoring is enabled and removes both the notification and HUD immediately on Stop (`stopForeground(STOP_FOREGROUND_REMOVE)`).
 - **Fast crash relaunch & Android 10–15 BAL reliability:** Declared `SYSTEM_ALERT_WINDOW` with a new **Step 3 · Allow Display Over Other Apps** button in `MainActivity`, added event-driven wake-up when Roblox leaves the screen (2–5s Fast crash relaunch vs. ~50–60s in `v0.6.0`), and prevented back-stack reveal of `MainActivity` from pausing automatic crash recovery unless the user actively interacted with the app.
 - **Floating-window Roblox support:** Detects floating/pop-up Roblox windows while the user continues using other apps, switches OCR to **window-scoped capture** (`AccessibilityService.takeScreenshotOfWindow` on Android 14+, bounds-cropped capture on Android 11–13) with screen-coordinate offset mapping for **Reconnect** taps, and preserves floating bounds via `ActivityOptions.setLaunchBounds()` on crash relaunches.
-- **Build hygiene:** Trimmed trailing `\r` in `scripts/build-apk-wsl.sh` output arguments and auto-detected local `.hoho-rejoiner-signing/signing.env`.
+- **Build hygiene:** Trimmed trailing `\r` in `scripts/build-apk-wsl.sh` output arguments and auto-detected an external signing environment file.
 
 ## [0.1.0] - 2026-12-21
 

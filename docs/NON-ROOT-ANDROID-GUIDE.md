@@ -45,8 +45,8 @@ You have **two non-root phone-only options**:
 
 ### Step 3: Pair your phone once (use Split Screen!)
 1. Put **Settings (Wireless debugging)** and **Termux** in **Split Screen** (or floating window) so the pairing dialog stays open.
-2. In Settings, tap **Pair device with pairing code** — note the **IP address & Port** (example: `192.168.1.5:37123`) and the **6-digit Wi-Fi pairing code**.
-3. In Termux, run `rejoiner` and open **4. Wireless Debugging Setup (No-Root Phone) → 1. Pair this phone** (or run `rejoiner adb pair 192.168.1.5:37123` directly).
+2. In Settings, tap **Pair device with pairing code** — note the **IP address & Port** (example: `<device-ip>:<pair-port>`) and the **6-digit Wi-Fi pairing code**.
+3. In Termux, run `rejoiner` and open **4. Wireless Debugging Setup (No-Root Phone) → 1. Pair this phone** (or run `rejoiner adb pair <device-ip>:<pair-port>` directly).
 4. Enter the 6-digit code when prompted.
 
 ### Step 4: Connect and assign your account
@@ -55,8 +55,8 @@ You have **two non-root phone-only options**:
    - Or via commands:
      ```bash
      rejoiner setup
-     rejoiner adb connect 192.168.1.5:41234
-     rejoiner target device "Main Phone" 192.168.1.5:41234
+     rejoiner adb connect <device-ip>:<main-port>
+     rejoiner target device "Main Phone" <device-ip>:<main-port>
      ```
 3. Verify everything is green:
    ```bash
