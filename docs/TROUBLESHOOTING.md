@@ -97,7 +97,7 @@ Keep Termux in the foreground when possible, run `termux-wake-lock`, and set Ter
 
 ---
 
-## Windows + MuMuPlayer
+## Windows + MuMuPlayer / LDPlayer
 ### MuMu Root is on, but Termux has no `su`
 
 This is expected on MuMu Player.
@@ -110,22 +110,28 @@ This is expected on MuMu Player.
 Do not chase Termux `su` for the Windows + MuMu workflow. If you need in-guest Termux root for other tools, grant it via KernelSU app profiles (or install a root manager that provides classic `su`); that is separate from Rejoiner.
 
 
-### MuMu is not detected
+### MuMu or LDPlayer is not detected
 
-Run `rejoiner mumu list`. If MuMuPlayer is installed in a custom path, set `HOHO_MUMU_CLI` to the full path of `mumu-cli.exe` (usually under `Netease\\MuMuPlayer\\nx_main\\`).
+- **MuMuPlayer:** Run `rejoiner mumu list`. If MuMuPlayer is installed in a custom path, set `HOHO_MUMU_CLI` to the full path of `mumu-cli.exe` (usually under `Netease\MuMuPlayer\nx_main\`).
+- **LDPlayer:** Run `rejoiner ldplayer list`. Rejoiner auto-discovers `ldconsole.exe` / `dnconsole.exe` across `LDPlayer14`, `LDPlayer9`, `LDPlayer4`, `LDPlayer3.0`, and `PATH` (plus LDPlayer's bundled `adb.exe`). If installed in a custom folder, set `HOHO_LDPLAYER_CLI` to the full path of `ldconsole.exe`.
 
-### Assigned account has no MuMu VM or duplicate VM error
+### Assigned account has no VM or duplicate VM error
 
-Every enabled account in `rejoiner start --all` needs a unique VM index:
+Every enabled account in `rejoiner start --all` needs a unique `(VM/device, package)` pair:
 
 ```powershell
+# MuMuPlayer
 rejoiner mumu list
 rejoiner target mumu "Account 1" 0
+
+# LDPlayer
+rejoiner ldplayer list
+rejoiner target ldplayer "Account 1" 0
 ```
 
 ### ADB shows no connected device or `device unavailable`
 
-Run `rejoiner mumu endpoints` and `rejoiner adb list`. The VM may still be booting or ADB may have refreshed its port — Rejoiner queries live MuMu inventory automatically rather than using fixed ports. For non-MuMu ADB devices, reconnect with `rejoiner adb connect HOST:PORT`.
+Run `rejoiner mumu endpoints`, `rejoiner ldplayer list`, and `rejoiner adb list`. The VM may still be booting or ADB may have refreshed its port — Rejoiner queries live MuMu inventory and LDPlayer `emulator-(5554+2*N)` / `127.0.0.1:(5555+2*N)` endpoints automatically. Make sure ADB debugging is enabled in LDPlayer settings (**Settings → Other settings → ADB debugging → Open local connection**). For other ADB devices, reconnect with `rejoiner adb connect HOST:PORT`.
 
 ### Windows OCR does not detect disconnect screens
 

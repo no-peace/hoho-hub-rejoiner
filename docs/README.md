@@ -2,13 +2,13 @@
 
 ## Setup & Usage
 
-- [Installation & Setup Guide (All 4 Types)](INSTALLATION.md) — Android APK, Windows + MuMuPlayer, Non-Root Termux, and Rooted Termux
+- [Installation & Setup Guide (All 4 Types)](INSTALLATION.md) — Android APK, Windows (MuMuPlayer / LDPlayer), Non-Root Termux, and Rooted Termux
 - [Non-Root Android Setup Guide](NON-ROOT-ANDROID-GUIDE.md) — phone-only walkthrough for Wireless Debugging and the APK
 - [Android APK Guide](../android/README.md) — standalone Android app setup, OCR recovery, and auto-updates
 - [Configuration](CONFIGURATION.md) — profiles, speed presets, device assignments, and Discord webhooks
 - [Runtime Modes](MODES.md) — how each runtime detects crashes, disconnects, kicks, and bans
-- [MuMu Windows Controller](MUMU-WINDOWS-CONTROLLER.md) — multi-instance MuMuPlayer setup and commands
-- [Troubleshooting](TROUBLESHOOTING.md) — fixes for common Android, Termux, Windows, and MuMu issues
+- [Windows Emulator Controller (MuMuPlayer & LDPlayer)](MUMU-WINDOWS-CONTROLLER.md) — multi-instance MuMuPlayer & LDPlayer setup and commands
+- [Troubleshooting](TROUBLESHOOTING.md) — fixes for common Android, Termux, Windows, MuMu, and LDPlayer issues
 
 ## Reference & Maintainers
 

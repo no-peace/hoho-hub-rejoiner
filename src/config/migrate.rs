@@ -106,6 +106,8 @@ pub(super) fn migrate_legacy_config(raw: &str) -> Result<AppConfig> {
                 adb_serial: None,
                 mumu_vm_index: None,
                 mumu_auto_start: true,
+                ldplayer_instance: None,
+                ldplayer_auto_start: true,
             });
         }
         let check_interval = value
@@ -207,6 +209,8 @@ pub(super) fn migrate_legacy_config(raw: &str) -> Result<AppConfig> {
             game: String::new(),
             mumu_vm_index: None,
             mumu_auto_start: true,
+            ldplayer_instance: None,
+            ldplayer_auto_start: true,
         });
     }
 

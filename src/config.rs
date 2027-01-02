@@ -361,6 +361,49 @@ mod tests {
             .contains("cannot use both a fixed ADB serial and a MuMu VM assignment"));
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn rejects_duplicate_ldplayer_vm_assignments() {
+        let mut value = sample();
+        value.targets[0].ldplayer_instance = Some(0);
+        let mut second = value.targets[0].clone();
+        second.name = "Alt".into();
+        second.place_id = "654321".into();
+        value.targets.push(second);
+        assert!(value
+            .validate()
+            .unwrap_err()
+            .to_string()
+            .contains("LDPlayer VM index 0 already has an account using package"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn allows_cloned_packages_on_same_ldplayer_vm() {
+        let mut value = sample();
+        value.targets[0].ldplayer_instance = Some(0);
+        let mut clone = value.targets[0].clone();
+        clone.name = "Clone 1".into();
+        clone.package = "com.roblox.clien1".into();
+        clone.place_id = "654321".into();
+        value.targets.push(clone);
+        assert!(value.validate().is_ok());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn rejects_mixed_ldplayer_with_mumu_or_adb_assignment() {
+        let mut mixed_adb = sample();
+        mixed_adb.targets[0].ldplayer_instance = Some(0);
+        mixed_adb.targets[0].adb_serial = Some("emulator-5554".into());
+        assert!(mixed_adb.validate().is_err());
+
+        let mut mixed_mumu = sample();
+        mixed_mumu.targets[0].ldplayer_instance = Some(0);
+        mixed_mumu.targets[0].mumu_vm_index = Some(0);
+        assert!(mixed_mumu.validate().is_err());
+    }
+
     #[test]
     fn speed_presets_produce_valid_configurations_and_reject_out_of_range_values() {
         let mut value = sample();

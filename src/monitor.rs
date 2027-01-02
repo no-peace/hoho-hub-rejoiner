@@ -904,6 +904,8 @@ pub fn run(
             .map(|r| {
                 let device = if let Some(vm) = r.target.mumu_vm_index {
                     format!("mumu:{vm}")
+                } else if let Some(vm) = r.target.ldplayer_instance {
+                    format!("ldplayer:{vm}")
                 } else {
                     format!(
                         "adb:{}",
@@ -1078,6 +1080,8 @@ pub fn run(
                                     runtime.loading_stall_detected = false;
                                     let my_device = if let Some(vm) = runtime.target.mumu_vm_index {
                                         format!("mumu:{vm}")
+                                    } else if let Some(vm) = runtime.target.ldplayer_instance {
+                                        format!("ldplayer:{vm}")
                                     } else {
                                         format!(
                                             "adb:{}",
@@ -1252,10 +1256,15 @@ pub fn run(
                     runtime.terminal_stopped = true;
                     let reason = runtime.terminal_failure_reason.clone();
                     #[cfg(windows)]
-                    let is_mumu_vm = runtime.target.mumu_vm_index.is_some();
+                    let vm_info: Option<(&'static str, u32)> = runtime
+                        .target
+                        .mumu_vm_index
+                        .map(|vm| ("MuMu", vm))
+                        .or_else(|| runtime.target.ldplayer_instance.map(|vm| ("LDPlayer", vm)));
                     #[cfg(windows)]
-                    let stop_result: Result<()> = match runtime.target.mumu_vm_index {
-                        Some(vm_index) => crate::mumu::stop_quiet(vm_index),
+                    let stop_result: Result<()> = match vm_info {
+                        Some(("MuMu", vm_index)) => crate::mumu::stop_quiet(vm_index),
+                        Some((_, vm_index)) => crate::ldplayer::stop_quiet(vm_index),
                         None => match runtime.backend.force_stop(&runtime.target.package) {
                             Ok(true) => Ok(()),
                             Ok(false) => Err(anyhow::anyhow!(
@@ -1281,17 +1290,16 @@ pub fn run(
                             runtime.state.state = "stopped (experience restriction)".into();
                             runtime.state.last_error = reason.clone();
                             #[cfg(windows)]
-                            let (title, detail) = if is_mumu_vm {
+                            let (title, detail) = if let Some((emu, vm)) = vm_info {
                                 (
-                                    "Roblox experience restriction — MuMu stopped",
+                                    if emu == "LDPlayer" {
+                                        "Roblox experience restriction — LDPlayer stopped"
+                                    } else {
+                                        "Roblox experience restriction — MuMu stopped"
+                                    },
                                     format!(
-                                        "{} · VM {} stopped. {}",
-                                        runtime.target.name,
-                                        runtime
-                                            .target
-                                            .mumu_vm_index
-                                            .map_or_else(|| "unknown".into(), |vm| vm.to_string()),
-                                        reason
+                                        "{} · {emu} VM {vm} stopped. {reason}",
+                                        runtime.target.name
                                     ),
                                 )
                             } else {
@@ -1314,10 +1322,10 @@ pub fn run(
                         }
                         Err(error) => {
                             #[cfg(windows)]
-                            let fail_title = if is_mumu_vm {
+                            let fail_title = if let Some((emu, _)) = vm_info {
                                 runtime.state.state = "paused (VM stop failed)".into();
                                 runtime.state.last_error =
-                                    format!("{reason}; MuMu shutdown failed: {error:#}");
+                                    format!("{reason}; {emu} shutdown failed: {error:#}");
                                 "Roblox restriction detected — VM shutdown failed"
                             } else {
                                 runtime.state.state = "paused (force-stop failed)".into();
@@ -1467,20 +1475,25 @@ pub fn run(
                         runtime.cooldown_until = None;
                     }
                     if recovering_from_vm_reboot {
+                        let vm_label = if runtime.target.ldplayer_instance.is_some() {
+                            "LDPlayer VM"
+                        } else {
+                            "MuMu VM"
+                        };
                         push_activity(
                             &mut activity,
                             started_at,
                             in_hud,
                             ui::Tone::Green,
                             format!(
-                                "{} · MuMu VM is back online — resuming monitoring",
+                                "{} · {vm_label} is back online — resuming monitoring",
                                 runtime.target.name
                             ),
                         );
                         let _ = append_event(
                             paths,
                             &format!(
-                                "{}: MuMu VM is back online — resuming monitoring",
+                                "{}: {vm_label} is back online — resuming monitoring",
                                 runtime.target.name
                             ),
                         );
@@ -1499,8 +1512,13 @@ pub fn run(
                         let was_reopening = runtime.state.state == "reopening VM";
                         record_background_vm_transition(runtime, now, &error);
                         if runtime.state.state == "reopening VM" && !was_reopening {
+                            let vm_label = if runtime.target.ldplayer_instance.is_some() {
+                                "LDPlayer VM"
+                            } else {
+                                "MuMu VM"
+                            };
                             let detail = format!(
-                                "{} · MuMu VM closed/crashed — reopening VM in background...",
+                                "{} · {vm_label} closed/crashed — reopening VM in background...",
                                 runtime.target.name
                             );
                             push_activity(
@@ -1511,7 +1529,7 @@ pub fn run(
                                 detail.clone(),
                             );
                             let _ = webhook.notify(
-                                "MuMu VM closed/crashed — reopening",
+                                &format!("{vm_label} closed/crashed — reopening"),
                                 &detail,
                                 &format!("vm-reopen:{}", runtime.target.name),
                             );
@@ -2358,14 +2376,17 @@ fn stop_target_on_recovery_limit(
     runtime.state.last_error = format!(
         "Automatic recovery limit exceeded (>{MAX_RECOVERIES_IN_WINDOW} relaunches in 15 minutes)"
     );
-    // Stop the stuck Roblox app / MuMu VM consistently (best-effort) so it does not linger in an error state.
+    // Stop the stuck Roblox app / emulator VM consistently (best-effort) so it does not linger in an error state.
     #[cfg(windows)]
-    let _ = match runtime.target.mumu_vm_index {
-        Some(vm_index) => crate::mumu::stop_quiet(vm_index),
-        None => runtime
+    let _ = if let Some(vm_index) = runtime.target.mumu_vm_index {
+        crate::mumu::stop_quiet(vm_index)
+    } else if let Some(vm_index) = runtime.target.ldplayer_instance {
+        crate::ldplayer::stop_quiet(vm_index)
+    } else {
+        runtime
             .backend
             .force_stop(&runtime.target.package)
-            .map(|_| ()),
+            .map(|_| ())
     };
     #[cfg(not(windows))]
     let _ = runtime.backend.force_stop(&runtime.target.package);
@@ -2630,9 +2651,14 @@ fn maybe_trigger_vm_auto_restart(
             runtime.session_disconnect_checks = 0;
             runtime.home_screen_checks = 0;
             runtime.backgrounded_checks = 0;
+            let vm_label = if runtime.target.ldplayer_instance.is_some() {
+                "LDPlayer VM"
+            } else {
+                "MuMu VM"
+            };
             runtime.state.state = "restarting VM".into();
             runtime.state.last_error = format!(
-                "Restarting MuMu VM in background after {VM_AUTO_RESTART_FAILURE_THRESHOLD} failed launches..."
+                "Restarting {vm_label} in background after {VM_AUTO_RESTART_FAILURE_THRESHOLD} failed launches..."
             );
             runtime.cooldown_until = Some(now + Duration::from_secs(5));
             push_activity(
@@ -2643,11 +2669,11 @@ fn maybe_trigger_vm_auto_restart(
                 format!("{} · {}", runtime.target.name, runtime.state.last_error),
             );
             let detail = format!(
-                "{} ({}) failed to launch {} times in a row. Initiated a non-blocking MuMu VM restart (max 1 per 30m).",
+                "{} ({}) failed to launch {} times in a row. Initiated a non-blocking {vm_label} restart (max 1 per 30m).",
                 runtime.target.name, runtime.target.package, VM_AUTO_RESTART_FAILURE_THRESHOLD
             );
             let _ = webhook.notify(
-                "MuMu VM auto-restart started",
+                &format!("{vm_label} auto-restart started"),
                 &detail,
                 &format!("vm-restart:{}", runtime.target.name),
             );
@@ -2656,8 +2682,13 @@ fn maybe_trigger_vm_auto_restart(
         }
         Ok(false) => false,
         Err(error) => {
+            let vm_label = if runtime.target.ldplayer_instance.is_some() {
+                "LDPlayer VM"
+            } else {
+                "MuMu VM"
+            };
             let detail = format!(
-                "{}: automatic MuMu VM restart could not be started: {error:#}",
+                "{}: automatic {vm_label} restart could not be started: {error:#}",
                 runtime.target.name
             );
             let _ = append_event(paths, &detail);
@@ -3666,6 +3697,15 @@ mod tests {
         )));
         assert!(super::is_background_vm_transition(&anyhow::anyhow!(
             "MuMu VM 0 is starting/connecting in the background..."
+        )));
+        assert!(super::is_background_vm_transition(&anyhow::anyhow!(
+            "LDPlayer VM 0 is restarting in the background..."
+        )));
+        assert!(super::is_background_vm_transition(&anyhow::anyhow!(
+            "LDPlayer VM 0 connection lost; reopening/reconnecting in the background..."
+        )));
+        assert!(super::is_background_vm_transition(&anyhow::anyhow!(
+            "LDPlayer VM 0 is starting/connecting in the background..."
         )));
         assert!(!super::is_background_vm_transition(&anyhow::anyhow!(
             "ADB device offline"

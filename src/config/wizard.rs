@@ -41,7 +41,7 @@ fn speed_label(config: &AppConfig) -> &'static str {
 fn platform_subtitle() -> &'static str {
     #[cfg(windows)]
     {
-        "Windows · MuMuPlayer & ADB Controller"
+        "Windows · MuMuPlayer, LDPlayer & ADB Controller"
     }
     #[cfg(not(windows))]
     {
@@ -59,6 +59,9 @@ fn account_device_badge(account: &TargetConfig) -> (String, Tone) {
     }
     if let Some(vm) = account.mumu_vm_index {
         return (format!("VM {vm} · ON"), Tone::Green);
+    }
+    if let Some(vm) = account.ldplayer_instance {
+        return (format!("LD {vm} · ON"), Tone::Green);
     }
     if account.adb_serial.is_some() {
         return ("ADB · ON".to_owned(), Tone::Green);
@@ -90,6 +93,11 @@ fn account_detail_line(account: &TargetConfig) -> String {
     };
     let transport = if let Some(vm) = account.mumu_vm_index {
         format!("MuMu VM {vm} (auto-start: {})", account.mumu_auto_start)
+    } else if let Some(vm) = account.ldplayer_instance {
+        format!(
+            "LDPlayer VM {vm} (auto-start: {})",
+            account.ldplayer_auto_start
+        )
     } else if let Some(serial) = &account.adb_serial {
         format!("ADB {serial}")
     } else {
@@ -220,6 +228,8 @@ fn target_uses_catalog_game(target: &TargetConfig, game_name: &str, place_id: &s
 fn target_short_label(target: &TargetConfig) -> String {
     if let Some(vm) = target.mumu_vm_index {
         format!("{} (VM {vm})", target.name)
+    } else if let Some(vm) = target.ldplayer_instance {
+        format!("{} (LD {vm})", target.name)
     } else if let Some(serial) = &target.adb_serial {
         format!("{} ({serial})", target.name)
     } else {
@@ -1313,25 +1323,25 @@ pub fn setup_guide_viewer_spec() -> ViewerSpec {
     #[cfg(windows)]
     {
         ViewerSpec::new("WINDOWS SETUP GUIDE", env!("CARGO_PKG_VERSION"))
-            .subtitle("Windows · MuMuPlayer & ADB Controller")
+            .subtitle("Windows · MuMuPlayer, LDPlayer & ADB Controller")
             .chip("WINDOWS", Tone::Cyan)
-            .line(ViewerLine::heading("1. MuMuPlayer & ADB Readiness"))
+            .line(ViewerLine::heading("1. Emulator & ADB Readiness"))
             .line(ViewerLine::entry(
                 Tone::Cyan,
                 "•",
-                "Install MuMuPlayer and Android platform-tools (adb.exe on PATH or HOHO_ADB).",
+                "Install MuMuPlayer or LDPlayer (bundled adb.exe is auto-detected, or put platform-tools on PATH / HOHO_ADB).",
             ))
             .line(ViewerLine::entry(
                 Tone::Cyan,
                 "•",
-                "Optional: set HOHO_MUMU_CLI if MuMu is installed in a custom folder.",
+                "Optional: set HOHO_MUMU_CLI or HOHO_LDPLAYER_CLI if your emulator is installed in a custom folder.",
             ))
             .line(ViewerLine::Blank)
             .line(ViewerLine::heading("2. Accounts & VM Binding"))
             .line(ViewerLine::entry(
                 Tone::Green,
                 "•",
-                "Open Manage Accounts -> pick an account -> Assign MuMuPlayer VM (auto-starts VM and tracks ADB port).",
+                "Open Manage Accounts -> pick an account -> Assign MuMuPlayer VM or Assign LDPlayer VM (auto-starts VM and tracks ADB).",
             ))
             .line(ViewerLine::entry(
                 Tone::Green,
@@ -2405,6 +2415,7 @@ fn assign_adb_serial_to_account(
     updated.targets[account_idx].adb_serial = chosen_serial.clone();
     if chosen_serial.is_some() {
         updated.targets[account_idx].mumu_vm_index = None;
+        updated.targets[account_idx].ldplayer_instance = None;
     }
     updated.validate()?;
     updated.save(&paths.config_file)?;
@@ -2573,6 +2584,7 @@ fn assign_mumu_to_account(
 
     let account = &mut updated.targets[account_idx];
     account.adb_serial = None;
+    account.ldplayer_instance = None;
     account.mumu_vm_index = Some(vm_index);
     account.mumu_auto_start = true;
     updated.validate()?;
@@ -2587,6 +2599,179 @@ fn assign_mumu_to_account(
         Tone::Green,
         format!(
             "Assigned '{account_name}' -> MuMu VM {vm_index} ({}){extra}.",
+            instance.name
+        ),
+    )))
+}
+
+#[cfg(windows)]
+fn assign_ldplayer_to_account(
+    paths: &AppPaths,
+    preselected_account: Option<usize>,
+) -> Result<Option<(Tone, String)>> {
+    let mut updated = AppConfig::load(&paths.config_file)?;
+    if updated.targets.is_empty() {
+        return Ok(Some((
+            Tone::Amber,
+            "Add an account before assigning an LDPlayer instance.".into(),
+        )));
+    }
+
+    let account_idx = match preselected_account {
+        Some(idx) if idx < updated.targets.len() => idx,
+        _ => match pick_account_index(
+            &updated,
+            "ASSIGN LDPLAYER INSTANCE",
+            "Select which Roblox account to bind to an LDPlayer VM",
+        )? {
+            Some(idx) => idx,
+            None => return Ok(None),
+        },
+    };
+
+    let account_name = updated.targets[account_idx].name.clone();
+    let instances = match crate::ldplayer::instances() {
+        Ok(list) => list,
+        Err(error) => {
+            return Ok(Some((
+                Tone::Amber,
+                format!("Could not discover LDPlayer VMs: {error:#}"),
+            )));
+        }
+    };
+    let adb_devices = crate::adb::AdbBackend::list_devices().unwrap_or_default();
+
+    let mut spec = MenuSpec::new("CHOOSE LDPLAYER VM", env!("CARGO_PKG_VERSION"))
+        .subtitle(format!("Target account: {account_name}"))
+        .chip(format!("{} VMs", instances.len()), Tone::Cyan)
+        .footer("↑↓ Select VM · Enter Bind · 0 Unassign · Esc Cancel");
+
+    for (idx, instance) in instances.iter().enumerate() {
+        let emu_serial = crate::ldplayer::adb_emulator_serial(instance.vm_index);
+        let tcp_serial = crate::ldplayer::adb_tcp_endpoint(instance.vm_index);
+        let adb_state = adb_devices
+            .iter()
+            .find(|d| d.serial == emu_serial || d.serial == tcp_serial)
+            .map(|d| d.state.as_str())
+            .unwrap_or(if instance.player_started() {
+                "not connected"
+            } else {
+                "stopped"
+            });
+        let assigned_other = updated
+            .targets
+            .iter()
+            .enumerate()
+            .find(|(other_idx, acc)| {
+                *other_idx != account_idx && acc.ldplayer_instance == Some(instance.vm_index)
+            })
+            .map(|(_, acc)| acc.name.as_str());
+        let assigned_self =
+            updated.targets[account_idx].ldplayer_instance == Some(instance.vm_index);
+
+        let (badge_text, badge_tone) = if assigned_self {
+            ("CURRENT".to_owned(), Tone::Cyan)
+        } else if assigned_other.is_some() {
+            ("IN USE".to_owned(), Tone::Red)
+        } else if instance.android_started {
+            ("READY".to_owned(), Tone::Green)
+        } else if instance.player_started() {
+            ("BOOTING".to_owned(), Tone::Amber)
+        } else {
+            ("STOPPED".to_owned(), Tone::Muted)
+        };
+
+        let owner_note = if assigned_self {
+            "assigned to this account".to_owned()
+        } else if let Some(owner) = assigned_other {
+            format!("already assigned to {owner}")
+        } else {
+            "unassigned · auto-start enabled".to_owned()
+        };
+
+        let mut item = MenuItem::new(format!("LD {} · {}", instance.vm_index, instance.name))
+            .badge(badge_text, badge_tone)
+            .detail(format!(
+                "Player: {} · Android: {} · ADB: {} · {owner_note}",
+                if instance.player_started() {
+                    "running"
+                } else {
+                    "stopped"
+                },
+                if instance.android_started {
+                    "ready"
+                } else {
+                    "stopped"
+                },
+                adb_state
+            ));
+        if idx < 9 {
+            if let Some(digit) = char::from_digit((idx + 1) as u32, 10) {
+                item = item.hotkey(digit);
+            }
+        }
+        spec = spec.item(item);
+    }
+
+    spec = spec
+        .item(
+            MenuItem::new("Remove LDPlayer assignment")
+                .hotkey('0')
+                .badge("UNBIND", Tone::Amber)
+                .detail("Clear this account's LDPlayer VM link"),
+        )
+        .item(MenuItem::new("Cancel").hotkey('b'));
+
+    let Some(choice) = tui::select(&spec)? else {
+        return Ok(None);
+    };
+
+    if choice == instances.len() {
+        updated.targets[account_idx].ldplayer_instance = None;
+        updated.validate()?;
+        updated.save(&paths.config_file)?;
+        return Ok(Some((
+            Tone::Green,
+            format!("Removed LDPlayer assignment for '{account_name}'."),
+        )));
+    }
+    if choice > instances.len() {
+        return Ok(None);
+    }
+
+    let instance = &instances[choice];
+    let vm_index = instance.vm_index;
+    let package = updated.targets[account_idx].package.to_ascii_lowercase();
+    if updated.targets.iter().enumerate().any(|(idx, other)| {
+        idx != account_idx
+            && other.ldplayer_instance == Some(vm_index)
+            && other.package.to_ascii_lowercase() == package
+    }) {
+        return Ok(Some((
+            Tone::Amber,
+            format!(
+                "LDPlayer VM {vm_index} is already assigned to another account using this package."
+            ),
+        )));
+    }
+
+    let account = &mut updated.targets[account_idx];
+    account.adb_serial = None;
+    account.mumu_vm_index = None;
+    account.ldplayer_instance = Some(vm_index);
+    account.ldplayer_auto_start = true;
+    updated.validate()?;
+    updated.save(&paths.config_file)?;
+
+    let extra = if !instance.player_started() {
+        " (will auto-start when monitoring begins)"
+    } else {
+        ""
+    };
+    Ok(Some((
+        Tone::Green,
+        format!(
+            "Assigned '{account_name}' -> LDPlayer VM {vm_index} ({}){extra}.",
             instance.name
         ),
     )))
@@ -3346,6 +3531,12 @@ fn account_action_menu(paths: &AppPaths, idx: usize) -> Result<(bool, Option<(To
                     .detail("Bind this account to a MuMu VM with auto-start support"),
             )
             .item(
+                MenuItem::new("Assign LDPlayer VM")
+                    .hotkey('l')
+                    .badge("LDPLAYER", Tone::Cyan)
+                    .detail("Bind this account to an LDPlayer VM with auto-start support"),
+            )
+            .item(
                 MenuItem::new("Assign ADB device")
                     .hotkey('w')
                     .badge("ADB", Tone::Violet)
@@ -3412,9 +3603,10 @@ fn account_action_menu(paths: &AppPaths, idx: usize) -> Result<(bool, Option<(To
     match choice {
         0 => Ok((false, change_account_game_hud(paths, idx)?)),
         1 => Ok((false, assign_mumu_to_account(paths, Some(idx))?)),
-        2 => Ok((false, assign_adb_serial_to_account(paths, Some(idx), None)?)),
-        3 => Ok((false, Some(toggle_account(paths, idx)?))),
-        4 => {
+        2 => Ok((false, assign_ldplayer_to_account(paths, Some(idx))?)),
+        3 => Ok((false, assign_adb_serial_to_account(paths, Some(idx), None)?)),
+        4 => Ok((false, Some(toggle_account(paths, idx)?))),
+        5 => {
             let (removed_last, msg) = delete_account(paths, idx)?;
             Ok((removed_last, Some(msg)))
         }
@@ -3515,10 +3707,16 @@ fn manage_accounts_menu(paths: &AppPaths) -> Result<()> {
                         .detail("Bind an account to a MuMuPlayer VM (auto-tracks ADB port + auto-start)"),
                 )
                 .item(
+                    MenuItem::new("Assign LDPlayer instance")
+                        .hotkey('l')
+                        .badge("LDPLAYER", Tone::Cyan)
+                        .detail("Bind an account to an LDPlayer VM (auto-tracks ADB + auto-start)"),
+                )
+                .item(
                     MenuItem::new("Assign ADB device")
                         .hotkey('w')
                         .badge("ADB", Tone::Muted)
-                        .detail("Bind an account to a USB phone, Wireless Debugging IP:PORT, or non-MuMu emulator"),
+                        .detail("Bind an account to a USB phone, Wireless Debugging IP:PORT, or other emulator"),
                 );
         }
 
@@ -3576,9 +3774,12 @@ fn manage_accounts_menu(paths: &AppPaths) -> Result<()> {
                 banner = assign_mumu_to_account(paths, None)?;
             }
             3 => {
-                banner = assign_adb_serial_to_account(paths, None, None)?;
+                banner = assign_ldplayer_to_account(paths, None)?;
             }
             4 => {
+                banner = assign_adb_serial_to_account(paths, None, None)?;
+            }
+            5 => {
                 if let Some(idx) = pick_account_index(
                     &config,
                     "TOGGLE ACCOUNT",
@@ -3587,7 +3788,7 @@ fn manage_accounts_menu(paths: &AppPaths) -> Result<()> {
                     banner = Some(toggle_account(paths, idx)?);
                 }
             }
-            5 => {
+            6 => {
                 if let Some(idx) = pick_account_index(
                     &config,
                     "DELETE ACCOUNT",

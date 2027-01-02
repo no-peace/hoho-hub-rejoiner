@@ -322,6 +322,10 @@ I/Roblox  ( 1867): 2026-12-27T07:52:01.000Z,73.000000,fbe4c860,7 [FLog::Network]
             Some("Home")
         );
         assert_eq!(
+            classify_foreground_label(Some("com.ldmnq.launcher3"), "com.roblox.client").as_deref(),
+            Some("Home")
+        );
+        assert_eq!(
             classify_foreground_label(Some("com.roblox.client"), "com.roblox.client").as_deref(),
             Some("Roblox")
         );

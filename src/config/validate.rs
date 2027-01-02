@@ -64,6 +64,7 @@ impl AppConfig {
         )?;
         let mut names = std::collections::HashSet::new();
         let mut assigned_vm_indexes = std::collections::HashSet::new();
+        let mut assigned_ldplayer_indexes = std::collections::HashSet::new();
         for (index, target) in self.targets.iter().enumerate() {
             let label = format!("targets[{index}]");
             if target.name.trim().is_empty()
@@ -76,6 +77,10 @@ impl AppConfig {
             #[cfg(not(windows))]
             if target.mumu_vm_index.is_some() {
                 bail!("MuMu instance assignments are supported only by the Windows build.");
+            }
+            #[cfg(not(windows))]
+            if target.ldplayer_instance.is_some() {
+                bail!("LDPlayer instance assignments are supported only by the Windows build.");
             }
             if !valid_package(&target.package) {
                 bail!("{label}.package is not a valid Android package identifier");
@@ -133,6 +138,24 @@ impl AppConfig {
                 }
                 if target.adb_serial.is_some() {
                     bail!("{label} cannot use both a fixed ADB serial and a MuMu VM assignment");
+                }
+                if target.ldplayer_instance.is_some() {
+                    bail!("{label} cannot use both a MuMu VM assignment and an LDPlayer VM assignment");
+                }
+            }
+            if let Some(vm_index) = target.ldplayer_instance {
+                if !assigned_ldplayer_indexes
+                    .insert((vm_index, target.package.to_ascii_lowercase()))
+                {
+                    bail!(
+                        "LDPlayer VM index {vm_index} already has an account using package '{}'. Use a cloned package name or a different LDPlayer VM.",
+                        target.package
+                    );
+                }
+                if target.adb_serial.is_some() {
+                    bail!(
+                        "{label} cannot use both a fixed ADB serial and an LDPlayer VM assignment"
+                    );
                 }
             }
             if let Some(serial) = &target.adb_serial {

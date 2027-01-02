@@ -2,10 +2,10 @@
 
 | Mode | Runtime | Crash / Exit Recovery | Disconnect-Screen OCR | Root Needed |
 | :--- | :--- | :--- | :--- | :--- |
-| **1. Android APK (`v0.6.14`)** | Standalone Android app (`com.hohohub.rejoiner`) | Yes (event-driven wake-up) | Yes — bundled ML Kit OCR (Android 11+, optional center-crop) | No (non-root only) |
-| **2. Windows + MuMuPlayer (`v0.2.0`)** | Rust CLI host controller | Yes (per-VM ADB + auto-reopen on VM crash/close + auto-restart on 3 launch fails) | Yes — native Windows OCR (`Windows.Media.Ocr` + dark-modal 2× retry) + UIAutomator fallback | No |
-| **3. Android Termux — Non-Root (`v0.2.0`)** | Rust CLI + Wireless Debugging (`adb`) | Yes (ADB over localhost/Wi-Fi + OS-level backgrounded crash check) | Optional — local `tesseract` (`pkg install -y tesseract`) | No |
-| **4. Android Termux — Rooted (`v0.2.0`)** | Rust CLI local backend (`su`) | Yes (`pidof`/`ps` + `am` + OS-level backgrounded crash check) | Optional — local `tesseract` (`pkg install -y tesseract`) | Yes |
+| **1. Android APK (`v0.6.16`)** | Standalone Android app (`com.hohohub.rejoiner`) | Yes (event-driven wake-up + multi-clone queue) | Yes — bundled ML Kit OCR (Android 11+, optional center-crop & per-clone bounds) | No (non-root only) |
+| **2. Windows + MuMuPlayer / LDPlayer (`v0.2.2`)** | Rust CLI host controller | Yes (per-VM ADB + auto-reopen on VM crash/close + auto-restart on 3 launch fails) | Yes — native Windows OCR (`Windows.Media.Ocr` + dark-modal 2× retry) + UIAutomator fallback | No |
+| **3. Android Termux — Non-Root (`v0.2.2`)** | Rust CLI + Wireless Debugging (`adb`) | Yes (ADB over localhost/Wi-Fi + OS-level backgrounded crash check) | Optional — local `tesseract` (`pkg install -y tesseract`) | No |
+| **4. Android Termux — Rooted (`v0.2.2`)** | Rust CLI local backend (`su`) | Yes (`pidof`/`ps` + `am` + OS-level backgrounded crash check) | Optional — local `tesseract` (`pkg install -y tesseract`) | Yes |
 
 macOS and desktop Linux are not supported device-controller runtimes.
 
@@ -36,18 +36,18 @@ macOS and desktop Linux are not supported device-controller runtimes.
 | **Multi-Account (`--all`)** | Supports multiple accounts across distinct ADB devices or distinct cloned Roblox packages. | Supports multiple cloned Roblox packages on the same device. |
 | **Mid-Session Wi-Fi Drop** | Auto-reconnects Wireless Debugging TCP endpoints when Wi-Fi returns, though drops pause monitoring until Wi-Fi is back. | Unaffected by Wi-Fi toggling (no ADB transport needed). |
 
-### 3. Windows PC + MuMuPlayer CLI (`rejoiner.exe`)
+### 3. Windows PC + MuMuPlayer / LDPlayer CLI (`rejoiner.exe`)
 
-- **Best for multi-account PC farming:** Runs `rejoiner start --all` across multiple MuMu VMs in parallel with non-blocking background VM connection workers (one booting, reopening, or stalled VM never freezes other VMs or `Ctrl+C`).
+- **Best for multi-account PC farming:** Runs `rejoiner start --all` across multiple MuMuPlayer VMs, LDPlayer VMs, or cloned Roblox packages in parallel with non-blocking background VM connection workers (one booting, reopening, or stalled VM never freezes other VMs or `Ctrl+C`).
 - **Zero-setup native OCR + OS-level zombie crash recovery:** Uses `grep`-filtered Android `dumpsys` display-presence checks before OCR (catching zombie/backgrounded crashes even when OCR is disabled) plus Windows's built-in `Windows.Media.Ocr` (with a 2× dark-modal retry pass and optional Tesseract fallback).
-- **Full VM lifecycle control:** Automatically starts stopped assigned VMs, **reopens a MuMu VM and relaunches Roblox immediately if the VM crashes or is closed mid-session** (`◌ REOPENING VM`), auto-restarts a stuck VM after 3 consecutive launch failures (max 1 per 30 minutes), resolves live ADB endpoints automatically from `mumu-cli.exe` inventory, and shuts down only the affected VM on a ban, 3 kicks in 10 minutes, or >5 recoveries in 15 minutes.
+- **Full VM lifecycle control:** Automatically starts stopped assigned VMs, **reopens a MuMu or LDPlayer VM and relaunches Roblox immediately if the VM crashes or is closed mid-session** (`◌ REOPENING VM`), auto-restarts a stuck VM after 3 consecutive launch failures (max 1 per 30 minutes), resolves live ADB endpoints automatically (`mumu-cli.exe` inventory for MuMu, deterministic `emulator-(5554+2*i)` / `127.0.0.1:(5555+2*i)` for LDPlayer), and shuts down only the affected VM on a ban, 3 kicks in 10 minutes, or >5 recoveries in 15 minutes.
 - **No root needed:** Recovers via host ADB `am force-stop` (never needs Magisk or Termux `su`).
 
 ### Quick Picker: Which One Should I Use?
 
 - **Phone only, easiest setup (no terminal):** **Android APK** (non-root only, zero terminal or `libsu` needed).
 - **Phone only, want lowest RAM or CLI automation:** **Rooted Termux CLI** if rooted (zero reboot hassle), or **Non-Root Termux CLI** if unrooted on Android 11–15 with Wi-Fi.
-- **Windows PC running 1 or more Roblox accounts:** **Windows + MuMuPlayer CLI** (`rejoiner.exe`).
+- **Windows PC running 1 or more Roblox accounts:** **Windows + MuMuPlayer / LDPlayer CLI** (`rejoiner.exe`).
 
 ---
 
@@ -62,10 +62,10 @@ macOS and desktop Linux are not supported device-controller runtimes.
 - **Updates:** Syncs `updates/rules.json` (currently `rules_version: 6`) silently with no APK reinstall, and checks GitHub Releases for SHA-256 verified in-app updates.
 - Supports one Roblox package per installation. Do not run alongside the Termux CLI on the same package.
 
-### 2. Windows + MuMuPlayer (and Explicit ADB Devices)
+### 2. Windows + MuMuPlayer / LDPlayer (and Explicit ADB Devices)
 
-- Discovers MuMu instances and live ADB host/port endpoints from `mumu-cli.exe` inventory (never guesses port numbers).
-- Each account in `rejoiner start --all` runs its own independent backend and monitor state on a distinct MuMu VM (or explicit ADB serial).
+- Discovers MuMu instances and live ADB host/port endpoints from `mumu-cli.exe` inventory, and LDPlayer instances (LDPlayer 14, 9, 4, 3.0) via `ldconsole.exe` / `dnconsole.exe` `list2` with deterministic ADB serial resolution (`emulator-(5554 + 2*index)` / `127.0.0.1:(5555 + 2*index)`).
+- Each account in `rejoiner start --all` runs its own independent backend and monitor state on a distinct `(VM/device, package)` pair.
 - Can auto-start stopped assigned VMs, wait for Android boot completion, and reconnect asynchronously after transient ADB failures.
 - Runs asynchronous Windows-native OCR on the physical SurfaceFlinger display hosting Roblox:
   - **Disconnect / network error:** Force-stops Roblox via ADB and relaunches after `disconnect_confirmations` matches.

@@ -45,6 +45,11 @@ pub struct TargetConfig {
     pub mumu_vm_index: Option<u32>,
     /// Start the assigned MuMu VM automatically when this account is selected.
     pub mumu_auto_start: bool,
+    /// LDPlayer VM index assigned to this account on the Windows host.
+    #[serde(default, alias = "ldplayer_vm_index")]
+    pub ldplayer_instance: Option<u32>,
+    /// Start the assigned LDPlayer VM automatically when this account is selected.
+    pub ldplayer_auto_start: bool,
 }
 fn default_game_catalogue() -> std::collections::BTreeMap<String, String> {
     [("Blox Fruits", "2753915549")]
@@ -138,6 +143,8 @@ impl Default for TargetConfig {
             adb_serial: None,
             mumu_vm_index: None,
             mumu_auto_start: true,
+            ldplayer_instance: None,
+            ldplayer_auto_start: true,
         }
     }
 }

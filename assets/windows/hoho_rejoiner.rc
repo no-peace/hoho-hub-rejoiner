@@ -1,8 +1,8 @@
 1 ICON "../hoho_logo.ico"
 
 1 VERSIONINFO
-FILEVERSION 0,2,1,0
-PRODUCTVERSION 0,2,1,0
+FILEVERSION 0,2,2,0
+PRODUCTVERSION 0,2,2,0
 FILEFLAGSMASK 0x3fL
 FILEFLAGS 0x0L
 FILEOS 0x40004L
@@ -15,11 +15,11 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "Hoho Hub"
             VALUE "FileDescription", "Hoho Rejoiner - Roblox Experience Recovery"
-            VALUE "FileVersion", "0.2.1"
+            VALUE "FileVersion", "0.2.2"
             VALUE "InternalName", "rejoiner"
             VALUE "OriginalFilename", "rejoiner.exe"
             VALUE "ProductName", "Hoho Rejoiner"
-            VALUE "ProductVersion", "0.2.1"
+            VALUE "ProductVersion", "0.2.2"
         END
     END
     BLOCK "VarFileInfo"

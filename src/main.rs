@@ -7,6 +7,8 @@ mod control;
 mod device;
 mod doctor;
 mod fsutil;
+#[cfg(windows)]
+mod ldplayer;
 mod login_state;
 mod monitor;
 #[cfg(windows)]

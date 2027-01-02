@@ -466,7 +466,7 @@ fn collect_windows(
     _check_root: bool,
     progress: &ProgressReporter,
 ) -> Result<DoctorSummary> {
-    use crate::{adb::AdbBackend, config::AppConfig, device::DeviceBackend, mumu};
+    use crate::{adb::AdbBackend, config::AppConfig, device::DeviceBackend, ldplayer, mumu};
     use std::collections::HashMap;
 
     paths.ensure_directories()?;
@@ -602,8 +602,8 @@ fn collect_windows(
 
     progress.set_detail(
         50,
-        "Inspecting MuMuPlayer instances...",
-        "Querying MuMu inventory",
+        "Inspecting MuMuPlayer & LDPlayer instances...",
+        "Querying emulator inventories",
     );
     let mumu_instances = match mumu::instances() {
         Ok(instances) => {
@@ -622,7 +622,7 @@ fn collect_windows(
         Err(error) => {
             let check = Check {
                 name: "MuMu Player",
-                status: "WARN",
+                status: "INFO",
                 detail: format!("{error:#}"),
             };
             progress.log(
@@ -630,10 +630,48 @@ fn collect_windows(
                 format!("{} · {}", check.name, check.detail),
             );
             checks.push(check);
-            notes.push("Install MuMu Player or configure HOHO_MUMU_CLI if you intend to use MuMu accounts.".into());
             Vec::new()
         }
     };
+
+    let ldplayer_instances = match ldplayer::instances() {
+        Ok(instances) => {
+            let check = Check {
+                name: "LDPlayer",
+                status: "PASS",
+                detail: format!(
+                    "LDPlayer inventory detected {} instance(s)",
+                    instances.len()
+                ),
+            };
+            progress.log(
+                check_tone(check.status),
+                format!("{} · {}", check.name, check.detail),
+            );
+            checks.push(check);
+            instances
+        }
+        Err(error) => {
+            let check = Check {
+                name: "LDPlayer",
+                status: "INFO",
+                detail: format!("{error:#}"),
+            };
+            progress.log(
+                check_tone(check.status),
+                format!("{} · {}", check.name, check.detail),
+            );
+            checks.push(check);
+            Vec::new()
+        }
+    };
+
+    if mumu_instances.is_empty() && ldplayer_instances.is_empty() {
+        notes.push(
+            "Install MuMu Player (or set HOHO_MUMU_CLI) or LDPlayer (or set HOHO_LDPLAYER_CLI) if you intend to use managed emulator accounts."
+                .into(),
+        );
+    }
 
     progress.set_detail(
         68,
@@ -681,6 +719,10 @@ fn collect_windows(
         .iter()
         .map(|instance| (instance.vm_index, instance))
         .collect();
+    let ldplayer_by_index: HashMap<u32, &ldplayer::LdPlayerInstance> = ldplayer_instances
+        .iter()
+        .map(|instance| (instance.vm_index, instance))
+        .collect();
 
     if let Some(config) = config {
         progress.set_detail(
@@ -691,7 +733,11 @@ fn collect_windows(
         let assigned = config
             .targets
             .iter()
-            .filter(|target| target.mumu_vm_index.is_some() || target.adb_serial.is_some())
+            .filter(|target| {
+                target.mumu_vm_index.is_some()
+                    || target.ldplayer_instance.is_some()
+                    || target.adb_serial.is_some()
+            })
             .count();
         let unassigned = config.targets.len().saturating_sub(assigned);
         let assign_check = Check {
@@ -715,23 +761,36 @@ fn collect_windows(
                 instances_by_index
                     .get(&vm_index)
                     .and_then(|instance| instance.adb_endpoint())
+            } else if let Some(vm_index) = target.ldplayer_instance {
+                ldplayer_by_index
+                    .get(&vm_index)
+                    .filter(|instance| instance.player_started())
+                    .map(|_| {
+                        let emu = ldplayer::adb_emulator_serial(vm_index);
+                        let tcp = ldplayer::adb_tcp_endpoint(vm_index);
+                        if ready_serials.contains(emu.as_str()) {
+                            emu
+                        } else {
+                            tcp
+                        }
+                    })
             } else {
                 target.adb_serial.clone()
             };
             let Some(serial) = serial else {
                 unavailable += 1;
                 notes.push(format!(
-                    "Account '{}': its assigned MuMu instance or ADB serial is unavailable.",
+                    "Account '{}': its assigned emulator VM or ADB serial is unavailable.",
                     target.name
                 ));
                 continue;
             };
             if !ready_serials.contains(serial.as_str()) {
-                if target.mumu_vm_index.is_some() {
+                if target.mumu_vm_index.is_some() || target.ldplayer_instance.is_some() {
                     if let Err(error) = AdbBackend::connect_quiet(&serial) {
                         unavailable += 1;
                         notes.push(format!(
-                            "Account '{}': could not connect to its MuMu ADB endpoint: {error:#}",
+                            "Account '{}': could not connect to its emulator ADB endpoint: {error:#}",
                             target.name
                         ));
                         continue;
@@ -793,7 +852,7 @@ fn collect_windows(
         "A running Roblox process does not prove that an experience server is connected.".into(),
     );
     notes.push(
-        "This diagnostic does not start MuMu instances or modify Roblox account sign-in state."
+        "This diagnostic does not start MuMu/LDPlayer instances or modify Roblox account sign-in state."
             .into(),
     );
 

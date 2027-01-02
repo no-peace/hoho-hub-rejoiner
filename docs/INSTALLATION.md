@@ -5,7 +5,7 @@ Pick the section below that matches your device. End users install prebuilt bina
 | Type | Best For | Jump To |
 | :--- | :--- | :--- |
 | **1. Android App (APK)** | Phone-only users — easiest setup, no PC, no root, no Termux | [1. Android App (APK)](#1-android-app-apk--no-pc-no-root-no-termux) |
-| **2. Windows PC + MuMuPlayer** | Running 1 or more Roblox accounts on Windows | [2. Windows PC + MuMuPlayer](#2-windows-pc--mumuplayer) |
+| **2. Windows PC + MuMuPlayer / LDPlayer** | Running 1 or more Roblox accounts on Windows | [2. Windows PC + MuMuPlayer / LDPlayer](#2-windows-pc--mumuplayer--ldplayer) |
 | **3. Android Phone (Non-Root) — Termux** | Phone-only CLI using Android 11–15 Wireless Debugging | [3. Android Phone (Non-Root) — Termux + Wireless Debugging](#3-android-phone-non-root--termux--wireless-debugging) |
 | **4. Android Phone (Rooted) — Termux** | Rooted phones or rooted emulators using Termux CLI | [4. Android Phone (Rooted) — Termux CLI](#4-android-phone-rooted--termux-cli) |
 
@@ -19,7 +19,7 @@ Best choice for most Android users. Works on Android 7.0+ (on-device disconnect-
 
 ### Install & First-Time Setup
 
-1. Download the latest **`rejoiner-android-apk-v*.apk`** (`v0.6.14`) from the [Releases page](https://github.com/no-peace/hoho-hub-rejoiner/releases) and install it on your phone.
+1. Download the latest **`rejoiner-android-apk-v*.apk`** (`v0.6.16`) from the [Releases page](https://github.com/no-peace/hoho-hub-rejoiner/releases) and install it on your phone.
 2. Open **Hoho Rejoiner**.
 3. Under **YOUR ROBLOX TARGET**:
    - Keep **Android package** as `com.roblox.client` (or enter your cloned Roblox package name).
@@ -42,7 +42,7 @@ Best choice for most Android users. Works on Android 7.0+ (on-device disconnect-
 
 ---
 
-## 2. Windows PC + MuMuPlayer
+## 2. Windows PC + MuMuPlayer / LDPlayer
 
 Open **PowerShell** and run:
 
@@ -50,19 +50,25 @@ Open **PowerShell** and run:
 irm https://raw.githubusercontent.com/no-peace/hoho-hub-rejoiner/main/install-windows.ps1 | iex
 ```
 
-*(Alternatively, download **`rejoiner-windows-x86_64-v0.2.0.exe`** directly from the [Releases page](https://github.com/no-peace/hoho-hub-rejoiner/releases).)*
+*(Alternatively, download **`rejoiner-windows-x86_64-v0.2.2.exe`** directly from the [Releases page](https://github.com/no-peace/hoho-hub-rejoiner/releases).)*
 
 The installer reads `updates/stable.json`, verifies the Windows x64 binary's SHA-256 checksum against `SHA256SUMS.txt`, checks `--version`, installs it under `%LOCALAPPDATA%\Programs\HohoRejoiner`, and adds that folder to your user `PATH`. **Close and reopen PowerShell** after installation so `rejoiner` is recognized.
 
-### First-Time MuMu Setup
+### First-Time MuMuPlayer / LDPlayer Setup
 
-1. Install **MuMuPlayer** and create one emulator instance per Roblox account.
+1. Install **MuMuPlayer** or **LDPlayer** (LDPlayer 14, 9, 4, or 3.0 — bundled `adb.exe` is auto-detected) and create one emulator instance per Roblox account (or install cloned Roblox packages inside an instance).
 2. Open Roblox manually in each instance and sign into each account through Roblox's normal login screen.
 3. Run `rejoiner` to open the menu (or run `rejoiner setup` directly) and add an account profile for each instance.
-4. Inspect live MuMu instances and assign each account to its VM index:
+4. Inspect live emulator instances and assign each account to its VM index:
    ```powershell
+   # MuMuPlayer:
    rejoiner mumu list
    rejoiner target mumu "Account 1" 0
+
+   # OR LDPlayer:
+   rejoiner ldplayer list
+   rejoiner target ldplayer "Account 1" 0
+
    rejoiner target list
    ```
 5. Verify readiness and start monitoring:
@@ -71,7 +77,7 @@ The installer reads `updates/stable.json`, verifies the Windows x64 binary's SHA
    rejoiner start --all
    ```
 
-Each enabled Windows account must have a distinct MuMu VM (or ADB serial for non-MuMu devices via `rejoiner adb connect HOST:PORT` + `rejoiner target device "Profile" SERIAL`). Rejoiner resolves live ADB endpoints from MuMu's inventory automatically and uses native Windows OCR (`Windows.Media.Ocr`) to detect disconnect, network-error, kick, and ban screens.
+Each enabled Windows account must have a distinct `(VM, package)` or `(ADB serial, package)` pair (so multiple distinct cloned Roblox packages can run on the same VM, or standard `com.roblox.client` across separate VMs). For non-MuMu/non-LDPlayer ADB devices, use `rejoiner adb connect HOST:PORT` + `rejoiner target device "Profile" SERIAL`. Rejoiner resolves live ADB endpoints automatically and uses native Windows OCR (`Windows.Media.Ocr`) to detect disconnect, network-error, kick, and ban screens.
 
 ---
 
@@ -91,10 +97,10 @@ The installer detects your Android CPU architecture, verifies SHA-256 against `S
 
 Supported Android ABIs (versioned as `rejoiner-android-<abi>-v<version>`):
 
-- ARM64 (most modern phones): `rejoiner-android-aarch64-v0.2.0`
-- ARMv7 (older 32-bit phones): `rejoiner-android-armv7-v0.2.0`
-- x86: `rejoiner-android-i686-v0.2.0`
-- x86_64: `rejoiner-android-x86_64-v0.2.0`
+- ARM64 (most modern phones): `rejoiner-android-aarch64-v0.2.2`
+- ARMv7 (older 32-bit phones): `rejoiner-android-armv7-v0.2.2`
+- x86: `rejoiner-android-i686-v0.2.2`
+- x86_64: `rejoiner-android-x86_64-v0.2.2`
 
 ### First-Time Non-Root Setup (Android 11–15)
 
@@ -189,7 +195,7 @@ Your configuration is stored outside the executable and preserved across upgrade
 ## Troubleshooting
 
 - Run `rejoiner doctor` (CLI) or check the top **DEVICE READINESS** card (APK) first.
-- On Windows, run `rejoiner mumu list` and `rejoiner adb list` to inspect VM and ADB state.
+- On Windows, run `rejoiner mumu list`, `rejoiner ldplayer list`, and `rejoiner adb list` to inspect VM and ADB state.
 - On Android 13–15, if the APK's Accessibility toggle is greyed out, enable **Allow restricted settings** in **Settings → Apps → Hoho Rejoiner → ⋮**.
 - On non-root Termux, remember that Android assigns a new Wireless Debugging port after a phone reboot (`rejoiner adb connect IP:NEW_PORT` + `rejoiner target device`).
 - Foreground monitoring is the default on Android; enable **Unrestricted** battery usage (and `termux-wake-lock` in Termux) so OEM power managers do not pause monitoring.

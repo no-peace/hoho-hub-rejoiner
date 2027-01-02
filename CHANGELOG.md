@@ -1,5 +1,14 @@
 # Changelog
 
+## Hoho Rejoiner v0.2.2 — Native LDPlayer Support (Windows CLI v0.2.2 + Android APK v0.6.16) - 2027-01-02
+
+- **Native LDPlayer Controller (`src/ldplayer.rs`, `src/adb.rs`, `src/cli.rs`, `src/commands.rs`, `src/monitor.rs`, `src/doctor.rs`, `src/config/*`):**
+  - Auto-discovers `ldconsole.exe` / `dnconsole.exe` (LDPlayer 14, 9, 4, 3.0, `PATH`, or `HOHO_LDPLAYER_CLI`) and auto-falls back to LDPlayer's bundled `adb.exe`.
+  - Parses `ldconsole.exe list2` output (preserving commas in VM titles, both 7-column and 10-column formats) and deterministically resolves each VM's ADB serial (`emulator-(5554 + 2*index)` / `127.0.0.1:(5555 + 2*index)`).
+  - Added `rejoiner ldplayer list`, `rejoiner ldplayer start <vm_index>`, `rejoiner ldplayer stop <vm_index>`, and `rejoiner target ldplayer <account> <vm_index|clear>` (mutually exclusive with MuMu and fixed ADB serials, with per-VM package uniqueness supporting cloned Roblox packages).
+  - Full lifecycle parity with MuMuPlayer: non-blocking background VM boot/reopen (`◌ REOPENING VM`), automatic VM restart after 3 consecutive launch failures, terminal VM shutdown via `ldplayer::stop_quiet` on bans/3 kicks/recovery-limit stops, default emulator auto-assignment fallback when MuMu is absent, `LDPlayer` checks in `rejoiner doctor`, read-only `rejoiner login status` (classifying `com.ldmnq.launcher3` as `Home`), and an interactive `[L] Assign LDPlayer VM` Cyber-HUD picker in **Manage Accounts**.
+- **Android APK (`v0.6.16`, carried forward):** Staggered multi-clone launch queue, Freeform clone tiling, per-clone monitoring/OCR cropping/recovery, and Noka (`roblox://`) clone auto-detection.
+
 ## Hoho Rejoiner v0.2.1 — Multi-Package & Clone Account Support (Android APK v0.6.15)
 
 - **Multi-package & cloned Roblox support (CLI & APK):** Allow multiple distinct cloned Roblox packages (MT Manager, App Cloner, APK Editor) on the same MuMu VM, ADB device, or phone — each with its own Place ID, game URL, or private-server link.

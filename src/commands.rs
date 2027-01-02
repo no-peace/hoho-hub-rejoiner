@@ -14,7 +14,7 @@ use crate::{
     ui,
 };
 #[cfg(windows)]
-use crate::{login_state, mumu};
+use crate::{ldplayer, login_state, mumu};
 use anyhow::Result;
 use std::io::IsTerminal;
 
@@ -133,6 +133,7 @@ pub(super) fn test_target(paths: &AppPaths, query: &str) -> Result<()> {
     let target_index = find_target_index(&config, query)?;
     #[cfg(windows)]
     if config.targets[target_index].mumu_vm_index.is_none()
+        && config.targets[target_index].ldplayer_instance.is_none()
         && config.targets[target_index].adb_serial.is_none()
     {
         assign_default_mumu_instances(paths, &mut config)?;
@@ -158,22 +159,42 @@ pub(super) fn test_target(paths: &AppPaths, query: &str) -> Result<()> {
 #[cfg(windows)]
 fn assign_default_mumu_instances(paths: &AppPaths, config: &mut AppConfig) -> Result<()> {
     let needs_assignment = config.targets.iter().any(|target| {
-        target.enabled && target.mumu_vm_index.is_none() && target.adb_serial.is_none()
+        target.enabled
+            && target.mumu_vm_index.is_none()
+            && target.ldplayer_instance.is_none()
+            && target.adb_serial.is_none()
     });
     if !needs_assignment {
         return Ok(());
     }
 
-    let instances = mumu::instances()?;
-    if assign_unbound_mumu_instances(&mut config.targets, &instances) {
-        config.validate()?;
-        config.save(&paths.config_file)?;
-        if !crate::tui::is_interactive() {
-            ui::success("Default MuMu assignments saved to the account configuration.");
+    match mumu::instances() {
+        Ok(instances) => {
+            if assign_unbound_mumu_instances(&mut config.targets, &instances) {
+                config.validate()?;
+                config.save(&paths.config_file)?;
+                if !crate::tui::is_interactive() {
+                    ui::success("Default MuMu assignments saved to the account configuration.");
+                }
+            }
+            Ok(())
+        }
+        Err(mumu_error) => {
+            if let Ok(ld_instances) = ldplayer::instances() {
+                if assign_unbound_ldplayer_instances(&mut config.targets, &ld_instances) {
+                    config.validate()?;
+                    config.save(&paths.config_file)?;
+                    if !crate::tui::is_interactive() {
+                        ui::success(
+                            "Default LDPlayer assignments saved to the account configuration.",
+                        );
+                    }
+                }
+                return Ok(());
+            }
+            Err(mumu_error)
         }
     }
-
-    Ok(())
 }
 
 #[cfg(windows)]
@@ -195,7 +216,10 @@ fn assign_unbound_mumu_instances(
 
     let mut changed = false;
     for target in targets.iter_mut().filter(|target| {
-        target.enabled && target.mumu_vm_index.is_none() && target.adb_serial.is_none()
+        target.enabled
+            && target.mumu_vm_index.is_none()
+            && target.ldplayer_instance.is_none()
+            && target.adb_serial.is_none()
     }) {
         let Some(instance) = available
             .iter()
@@ -211,6 +235,49 @@ fn assign_unbound_mumu_instances(
         if !crate::tui::is_interactive() {
             ui::info(&format!(
                 "Default assignment: account '{}' → MuMu VM {} ({}).",
+                target.name, instance.vm_index, instance.name
+            ));
+        }
+    }
+
+    changed
+}
+
+#[cfg(windows)]
+fn assign_unbound_ldplayer_instances(
+    targets: &mut [crate::config::TargetConfig],
+    instances: &[ldplayer::LdPlayerInstance],
+) -> bool {
+    use std::collections::HashSet;
+
+    let mut assigned: HashSet<u32> = targets
+        .iter()
+        .filter_map(|target| target.ldplayer_instance)
+        .collect();
+    let mut available: Vec<&ldplayer::LdPlayerInstance> = instances.iter().collect();
+    available.sort_by_key(|instance| instance.vm_index);
+
+    let mut changed = false;
+    for target in targets.iter_mut().filter(|target| {
+        target.enabled
+            && target.mumu_vm_index.is_none()
+            && target.ldplayer_instance.is_none()
+            && target.adb_serial.is_none()
+    }) {
+        let Some(instance) = available
+            .iter()
+            .find(|instance| !assigned.contains(&instance.vm_index))
+        else {
+            break;
+        };
+
+        target.ldplayer_instance = Some(instance.vm_index);
+        target.ldplayer_auto_start = true;
+        assigned.insert(instance.vm_index);
+        changed = true;
+        if !crate::tui::is_interactive() {
+            ui::info(&format!(
+                "Default assignment: account '{}' → LDPlayer VM {} ({}).",
                 target.name, instance.vm_index, instance.name
             ));
         }
@@ -236,11 +303,18 @@ fn build_backend_for_mode(
                 mumu::MumuBackend::new(vm_index, target.mumu_auto_start)
             }));
         }
+        if let Some(vm_index) = target.ldplayer_instance {
+            return Ok(Box::new(if for_monitor {
+                ldplayer::LdPlayerBackend::new_for_monitor(vm_index, target.ldplayer_auto_start)
+            } else {
+                ldplayer::LdPlayerBackend::new(vm_index, target.ldplayer_auto_start)
+            }));
+        }
         if let Some(serial) = &target.adb_serial {
             return Ok(Box::new(adb::AdbBackend::new(serial.clone())?));
         }
         anyhow::bail!(
-            "Windows account '{}' has no device assignment. Assign a MuMu instance in Manage Accounts or use 'rejoiner target mumu ACCOUNT VM_INDEX'.",
+            "Windows account '{}' has no device assignment. Assign a MuMu or LDPlayer VM in Manage Accounts, or run 'rejoiner target mumu ACCOUNT VM_INDEX' / 'rejoiner target ldplayer ACCOUNT VM_INDEX'.",
             target.name
         );
     }
@@ -249,6 +323,9 @@ fn build_backend_for_mode(
     {
         if target.mumu_vm_index.is_some() {
             anyhow::bail!("MuMu host assignments are supported only by the Windows build.");
+        }
+        if target.ldplayer_instance.is_some() {
+            anyhow::bail!("LDPlayer host assignments are supported only by the Windows build.");
         }
         if let Some(serial) = &target.adb_serial {
             match adb::AdbBackend::new(serial.clone()) {
@@ -354,11 +431,13 @@ pub(super) fn manage_login_status(paths: &AppPaths, command: LoginCommands) -> R
             let backend: Box<dyn DeviceBackend> = if let Some(vm_index) = target.mumu_vm_index {
                 // Inspection must never start an emulator as a side effect.
                 Box::new(mumu::MumuBackend::new(vm_index, false))
+            } else if let Some(vm_index) = target.ldplayer_instance {
+                Box::new(ldplayer::LdPlayerBackend::new(vm_index, false))
             } else if let Some(serial) = &target.adb_serial {
                 Box::new(adb::AdbBackend::new(serial.clone())?)
             } else {
                 anyhow::bail!(
-                    "Account '{}' has no Windows ADB or MuMu assignment.",
+                    "Account '{}' has no Windows ADB, MuMu, or LDPlayer assignment.",
                     target.name
                 );
             };
@@ -499,6 +578,11 @@ pub(super) fn manage_target(paths: &AppPaths, command: TargetCommands) -> Result
                     .map(|index| format!("MuMu VM {index}"))
                     .or_else(|| {
                         target
+                            .ldplayer_instance
+                            .map(|index| format!("LDPlayer VM {index}"))
+                    })
+                    .or_else(|| {
+                        target
                             .adb_serial
                             .as_ref()
                             .map(|serial| format!("ADB {serial}"))
@@ -554,6 +638,21 @@ pub(super) fn manage_target(paths: &AppPaths, command: TargetCommands) -> Result
         }
         #[cfg(windows)]
         TargetCommands::Mumu { name, vm_index } => set_target_mumu(paths, &name, vm_index),
+        #[cfg(windows)]
+        TargetCommands::Ldplayer { name, vm_index } => {
+            let parsed = match vm_index.as_deref().map(str::trim) {
+                None | Some("") => None,
+                Some(raw) if raw.eq_ignore_ascii_case("clear") || raw.eq_ignore_ascii_case("none") => {
+                    None
+                }
+                Some(raw) => Some(raw.parse::<u32>().map_err(|_| {
+                    anyhow::anyhow!(
+                        "Invalid LDPlayer VM index '{raw}'. Pass a non-negative integer (e.g. 0) or 'clear'."
+                    )
+                })?),
+            };
+            set_target_ldplayer(paths, &name, parsed)
+        }
     }
 }
 
@@ -564,18 +663,20 @@ fn validate_all_profiles(config: &AppConfig) -> Result<()> {
         for target in enabled {
             let device = if let Some(vm_index) = target.mumu_vm_index {
                 format!("mumu:{vm_index}")
+            } else if let Some(vm_index) = target.ldplayer_instance {
+                format!("ldplayer:{vm_index}")
             } else if let Some(serial) = &target.adb_serial {
                 format!("adb:{}", serial.to_ascii_lowercase())
             } else {
                 anyhow::bail!(
-                    "Windows account '{}' has no device assignment. Assign a MuMu VM with 'rejoiner target mumu ACCOUNT VM_INDEX'.",
+                    "Windows account '{}' has no device assignment. Assign a MuMu or LDPlayer VM with 'rejoiner target mumu ACCOUNT VM_INDEX' or 'rejoiner target ldplayer ACCOUNT VM_INDEX'.",
                     target.name
                 );
             };
             let key = (device, target.package.to_ascii_lowercase());
             if !assigned_device_packages.insert(key) {
                 anyhow::bail!(
-                    "'rejoiner start --all' cannot monitor multiple accounts that use the same Roblox package ('{}') on the same MuMu VM or ADB device. Use a cloned package name or a different VM/device.",
+                    "'rejoiner start --all' cannot monitor multiple accounts that use the same Roblox package ('{}') on the same emulator VM or ADB device. Use a cloned package name or a different VM/device.",
                     target.package
                 );
             }
@@ -664,6 +765,7 @@ fn set_target_device(paths: &AppPaths, name: &str, serial: Option<&str>) -> Resu
     config.targets[index].adb_serial = serial.map(str::to_owned);
     if serial.is_some() {
         config.targets[index].mumu_vm_index = None;
+        config.targets[index].ldplayer_instance = None;
     }
     let label = config.targets[index].name.clone();
     config.validate()?;
@@ -705,6 +807,7 @@ fn set_target_mumu(paths: &AppPaths, name: &str, vm_index: Option<u32>) -> Resul
             );
         }
         config.targets[index].adb_serial = None;
+        config.targets[index].ldplayer_instance = None;
         config.targets[index].mumu_vm_index = Some(vm_index);
         config.targets[index].mumu_auto_start = true;
     } else {
@@ -719,6 +822,48 @@ fn set_target_mumu(paths: &AppPaths, name: &str, vm_index: Option<u32>) -> Resul
         )),
         None => ui::success(&format!(
             "Cleared the MuMu VM assignment for account '{label}'."
+        )),
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn set_target_ldplayer(paths: &AppPaths, name: &str, vm_index: Option<u32>) -> Result<()> {
+    let mut config = AppConfig::load(&paths.config_file)?;
+    let index = find_target_index(&config, name)?;
+    if let Some(vm_index) = vm_index {
+        let package = config.targets[index].package.to_ascii_lowercase();
+        if config
+            .targets
+            .iter()
+            .enumerate()
+            .any(|(other_index, target)| {
+                other_index != index
+                    && target.ldplayer_instance == Some(vm_index)
+                    && target.package.to_ascii_lowercase() == package
+            })
+        {
+            anyhow::bail!(
+                "LDPlayer VM {vm_index} already has an account using package '{}'. Use a cloned package name or a different LDPlayer VM.",
+                config.targets[index].package
+            );
+        }
+        config.targets[index].adb_serial = None;
+        config.targets[index].mumu_vm_index = None;
+        config.targets[index].ldplayer_instance = Some(vm_index);
+        config.targets[index].ldplayer_auto_start = true;
+    } else {
+        config.targets[index].ldplayer_instance = None;
+    }
+    let label = config.targets[index].name.clone();
+    config.validate()?;
+    config.save(&paths.config_file)?;
+    match vm_index {
+        Some(value) => ui::success(&format!(
+            "Account '{label}' is assigned to LDPlayer VM {value}."
+        )),
+        None => ui::success(&format!(
+            "Cleared the LDPlayer VM assignment for account '{label}'."
         )),
     }
     Ok(())
@@ -1045,9 +1190,16 @@ pub(super) fn start_monitor_outcome(
     #[cfg(windows)]
     {
         let needs_mumu_default = match &selected {
-            Some(target) => target.mumu_vm_index.is_none() && target.adb_serial.is_none(),
+            Some(target) => {
+                target.mumu_vm_index.is_none()
+                    && target.ldplayer_instance.is_none()
+                    && target.adb_serial.is_none()
+            }
             None => config.targets.iter().any(|target| {
-                target.enabled && target.mumu_vm_index.is_none() && target.adb_serial.is_none()
+                target.enabled
+                    && target.mumu_vm_index.is_none()
+                    && target.ldplayer_instance.is_none()
+                    && target.adb_serial.is_none()
             }),
         };
         if needs_mumu_default {
@@ -1133,6 +1285,8 @@ fn select_profile(config: &AppConfig) -> Result<ProfileSelection> {
         for (index, target) in config.targets.iter().enumerate() {
             let device_badge = if let Some(vm) = target.mumu_vm_index {
                 format!("VM {vm}")
+            } else if let Some(vm) = target.ldplayer_instance {
+                format!("LD {vm}")
             } else if target.adb_serial.is_some() {
                 "ADB".to_owned()
             } else if target.enabled {
@@ -1142,7 +1296,10 @@ fn select_profile(config: &AppConfig) -> Result<ProfileSelection> {
             };
             let badge_tone = if !target.enabled {
                 ui::Tone::Red
-            } else if target.mumu_vm_index.is_some() || target.adb_serial.is_some() {
+            } else if target.mumu_vm_index.is_some()
+                || target.ldplayer_instance.is_some()
+                || target.adb_serial.is_some()
+            {
                 ui::Tone::Green
             } else {
                 ui::Tone::Cyan

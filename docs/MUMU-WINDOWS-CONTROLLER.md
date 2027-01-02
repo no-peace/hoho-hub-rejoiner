@@ -1,6 +1,6 @@
-# Windows / MuMuPlayer Controller
+# Windows Emulator Controller (MuMuPlayer & LDPlayer)
 
-The Windows build (`rejoiner-windows-x86_64-v0.2.0.exe`) discovers MuMuPlayer VMs via `mumu-cli.exe`, resolves live ADB endpoints from inventory, and monitors each assigned account independently (using non-blocking background VM connection workers so a booting, reopening, or stalled VM does not freeze other VMs or `Ctrl+C`).
+The Windows build (`rejoiner-windows-x86_64-v0.2.2.exe`) supports both **MuMuPlayer** (via `mumu-cli.exe` inventory) and **LDPlayer** (LDPlayer 14, 9, 4, and 3.0 via `ldconsole.exe` / `dnconsole.exe` `list2` and bundled `adb.exe` fallback), as well as any direct ADB emulator or USB device. Each assigned account is monitored independently using non-blocking background VM connection workers so a booting, reopening, or stalled VM never freezes other VMs or `Ctrl+C`.
 
 ## Commands
 
@@ -13,11 +13,20 @@ rejoiner mumu endpoints
 rejoiner mumu start 0
 rejoiner mumu stop 0
 
+# Inspect, start, or stop LDPlayer VMs
+rejoiner ldplayer list
+rejoiner ldplayer start 0
+rejoiner ldplayer stop 0
+
 # Assign or clear an account's MuMu VM (omit VM_INDEX to clear)
 rejoiner target mumu "Account 1" 0
 rejoiner target mumu "Account 1"
 
-# Or assign a non-MuMu ADB device
+# Assign or clear an account's LDPlayer VM (pass 'clear' or omit VM_INDEX)
+rejoiner target ldplayer "Account 1" 0
+rejoiner target ldplayer "Account 1" clear
+
+# Or assign another ADB device
 rejoiner adb connect HOST:PORT
 rejoiner adb list
 rejoiner target device "Account 1" HOST:PORT
@@ -29,30 +38,32 @@ rejoiner status
 rejoiner stop
 ```
 
-You can also configure accounts and VM assignments interactively from `rejoiner` → **Manage Accounts**.
+You can also configure accounts and MuMu / LDPlayer VM assignments interactively from `rejoiner` → **Manage Accounts** (`[M]` MuMu / `[L]` LDPlayer / `[W]` ADB).
 
 ## Multi-Instance Rules
 
-- Every enabled account in `rejoiner start --all` must have a distinct MuMu VM index or ADB serial.
-- Explicit assignments are reserved first; unassigned enabled accounts are allocated the lowest free VM index in sorted inventory order.
-- Assigning a MuMu VM clears `adb_serial`, and assigning an `adb_serial` clears `mumu_vm_index`.
-- ADB host/port endpoints are always read from live MuMu inventory — never derived from VM index formulas.
-- **Cloned MuMu VMs:** Cloning copies the source VM's Roblox app data. Open Roblox manually inside any cloned VM and sign into the intended separate Roblox account before monitoring. Do not run the same Roblox account in two VMs simultaneously.
+- Every enabled account in `rejoiner start --all` must have a distinct `(VM/device, package)` pair — so you can run multiple distinct cloned Roblox packages on the same VM, or standard `com.roblox.client` across separate VMs.
+- Explicit assignments are reserved first; if an enabled Windows account has no device assignment, Rejoiner auto-assigns the lowest free MuMu VM (or falls back to LDPlayer VMs if MuMu is not installed).
+- Device bindings are mutually exclusive: assigning a MuMu VM clears `ldplayer_instance` and `adb_serial`; assigning an LDPlayer VM clears `mumu_vm_index` and `adb_serial`; assigning an `adb_serial` clears both VM bindings.
+- **ADB endpoint resolution:**
+  - **MuMuPlayer:** Live ADB host/port endpoints are always read from `mumu-cli.exe` inventory (never guessed).
+  - **LDPlayer:** Deterministically maps VM index `N` to `emulator-(5554 + 2*N)` (preferred when ready in `adb devices`) or `127.0.0.1:(5555 + 2*N)` (with automatic `adb connect`), and falls back to LDPlayer's bundled `adb.exe` when `adb.exe` is not on `PATH`.
+- **Cloned VMs:** Cloning copies the source VM's Roblox app data. Open Roblox manually inside any cloned VM and sign into the intended separate Roblox account before monitoring. Do not run the same Roblox account in two VMs simultaneously.
 
 ## Startup, Monitoring & Recovery
 
 1. **Startup stages:** Player process started → Android started → live ADB endpoint discovered → ADB connected & authorized → `sys.boot_completed=1` → Roblox installed → package-scoped launch sent → primary Roblox process observed (ignoring `Z`/`X` zombie/dead entries in `ps -A`).
-2. **Automatic VM reopen on crash / close:** If a MuMu VM crashes or is closed mid-session (with `mumu_auto_start: true`), Rejoiner transitions that target to `◌ REOPENING VM` in the HUD (emitting a one-time activity log entry and Discord webhook alert without burning `consecutive_failures`), spawns a non-blocking 300s recovery worker that automatically calls `mumu-cli.exe control --vmindex <id> launch` (retrying every 30s if still stopped), and launches Roblox **immediately** on the first tick once Android finishes booting.
-3. **Automatic VM restart on repeated launch failures:** If Roblox fails to launch 3 times in a row on a running VM, Rejoiner initiates a non-blocking background `mumu-cli.exe control --vmindex <id> restart` (max 1 auto-restart per 30 minutes per VM).
-4. **OS-level zombie / backgrounded crash recovery (works even with OCR off):** Before OCR, each session probe queries `grep`-filtered `dumpsys activity activities` / `dumpsys window` to check whether Roblox has a resumed or focused activity on any display. If Roblox's process is still alive in the background while another non-system app (such as MuMu Launcher) is foreground for 2 consecutive checks past the 20s startup grace, Rejoiner cleanly force-stops the zombie PID and relaunches fresh. Transient system UIs (`com.android.settings`, `com.android.settings.root`, permission dialogs, `systemui`) and unreadable `dumpsys` outputs fail closed to `Unknown`.
-5. **Visual OCR recovery:** Captures the physical SurfaceFlinger display hosting Roblox (supporting multi-display MuMu Android 15) and runs native Windows OCR (`Windows.Media.Ocr` with a center-cropped 2× dark-modal inverted retry pass and automatic Tesseract fallback):
+2. **Automatic VM reopen on crash / close:** If an assigned MuMu or LDPlayer VM crashes or is closed mid-session (with `mumu_auto_start: true` / `ldplayer_auto_start: true`), Rejoiner transitions that target to `◌ REOPENING VM` in the HUD (emitting a one-time activity log entry and Discord webhook alert without burning `consecutive_failures`), spawns a non-blocking 300s recovery worker that automatically relaunches the VM (`mumu-cli.exe control --vmindex <id> launch` or `ldconsole.exe launch --index <id>`), and launches Roblox **immediately** on the first tick once Android finishes booting.
+3. **Automatic VM restart on repeated launch failures:** If Roblox fails to launch 3 times in a row on a running VM, Rejoiner initiates a non-blocking background VM restart (`mumu-cli.exe control --vmindex <id> restart` or `ldconsole.exe reboot --index <id>`, max 1 auto-restart per 30 minutes per VM).
+4. **OS-level zombie / backgrounded crash recovery (works even with OCR off):** Before OCR, each session probe queries `grep`-filtered `dumpsys activity activities` / `dumpsys window` to check whether Roblox has a resumed or focused activity on any display. If Roblox's process is still alive in the background while another non-system app (such as MuMu Launcher or LDPlayer's `com.ldmnq.launcher3`) is foreground for 2 consecutive checks past the 20s startup grace, Rejoiner cleanly force-stops the zombie PID and relaunches fresh. Transient system UIs (`com.android.settings`, `com.android.settings.root`, permission dialogs, `systemui`) and unreadable `dumpsys` outputs fail closed to `Unknown`.
+5. **Visual OCR recovery:** Captures the physical SurfaceFlinger display hosting Roblox (supporting multi-display MuMu Android 15 and LDPlayer) and runs native Windows OCR (`Windows.Media.Ocr` with a center-cropped 2× dark-modal inverted retry pass and automatic Tesseract fallback):
    - **Disconnect / network error:** Force-stops Roblox via ADB and relaunches after `disconnect_confirmations` consecutive matches.
    - **Home / Charts / Roblox-VNG drop:** Force-stops and relaunches after 2 consecutive scans past the 20s startup grace window.
-   - **Kick (Error 268 / explicit kick):** Force-stops and relaunches; 3 distinct kicks within 10 minutes stop only that VM (or force-stop Roblox on non-MuMu ADB devices) and notify.
-   - **Ban (Error 267/600 / explicit ban):** Immediately stops only that VM (or force-stop Roblox on non-MuMu ADB devices) and notify.
-   - **Rolling recovery limit:** More than 5 automatic recoveries within 15 minutes stops monitoring that target and sends a notification.
+   - **Kick (Error 268 / explicit kick):** Force-stops and relaunches; 3 distinct kicks within 10 minutes stop only that VM (or force-stop Roblox on plain ADB devices) and notify.
+   - **Ban (Error 267/600 / explicit ban):** Immediately stops only that VM (or force-stop Roblox on plain ADB devices) and notify.
+   - **Rolling recovery limit:** More than 5 automatic recoveries within 15 minutes stops monitoring that target, stops the assigned VM, and sends a notification.
    - **Unknown / Loading / Home / Backgrounded / ADB loss:** Never triggers VM shutdown.
-6. **Shutdown:** Stopping Rejoiner (`S` / `Esc` / `Enter` / `Ctrl+C` or `rejoiner stop`) leaves MuMu VMs running. Use `rejoiner mumu stop VM_INDEX` to stop a VM manually.
+6. **Shutdown:** Stopping Rejoiner (`S` / `Esc` / `Enter` / `Ctrl+C` or `rejoiner stop`) leaves MuMu and LDPlayer VMs running. Use `rejoiner mumu stop VM_INDEX` or `rejoiner ldplayer stop VM_INDEX` to stop a VM manually.
 
 ## Force-stop and MuMu "Root" (important)
 

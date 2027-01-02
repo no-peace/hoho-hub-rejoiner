@@ -1,9 +1,9 @@
-#[cfg(windows)]
-use crate::mumu;
 use crate::{
     adb, commands, config, control, doctor, monitor, paths::AppPaths, roblox_api, tui, ui,
     uninstall, update,
 };
+#[cfg(windows)]
+use crate::{ldplayer, mumu};
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 
@@ -12,7 +12,7 @@ pub(super) const VERSION: &str = env!("CARGO_PKG_VERSION");
 #[command(
     name = "rejoiner",
     version = VERSION,
-    about = "Roblox experience recovery for Android/Termux and Windows/MuMuPlayer"
+    about = "Roblox experience recovery for Android/Termux and Windows (MuMuPlayer / LDPlayer)"
 )]
 #[command(styles = ui::clap_styles())]
 struct Cli {
@@ -80,6 +80,16 @@ enum MumuCommands {
     /// Parse the current MuMu inventory and print its live ADB endpoints.
     Endpoints,
 }
+#[cfg(windows)]
+#[derive(Debug, Subcommand)]
+enum LdPlayerCommands {
+    /// Discover LDPlayer instances and display their current state and ADB serials.
+    List,
+    /// Start one LDPlayer instance by its VM index.
+    Start { vm_index: u32 },
+    /// Shut down one LDPlayer instance by its VM index.
+    Stop { vm_index: u32 },
+}
 #[derive(Debug, Subcommand)]
 enum AdbCommands {
     /// List ADB devices and their current connection states.
@@ -123,6 +133,12 @@ pub(super) enum TargetCommands {
     #[cfg(windows)]
     /// Assign a MuMu VM index to an account. Omit the index to clear the assignment.
     Mumu { name: String, vm_index: Option<u32> },
+    #[cfg(windows)]
+    /// Assign an LDPlayer VM index to an account, or pass 'clear' (or omit) to clear it.
+    Ldplayer {
+        name: String,
+        vm_index: Option<String>,
+    },
 }
 #[derive(Debug, Subcommand)]
 enum Commands {
@@ -179,6 +195,12 @@ enum Commands {
     Mumu {
         #[command(subcommand)]
         command: MumuCommands,
+    },
+    #[cfg(windows)]
+    /// Manage LDPlayer instances on the Windows host.
+    Ldplayer {
+        #[command(subcommand)]
+        command: LdPlayerCommands,
     },
     #[cfg(windows)]
     /// Inspect Roblox login UI state without entering credentials or starting an emulator.
@@ -391,6 +413,12 @@ pub fn run() -> Result<()> {
                 }
                 Ok(())
             }
+        },
+        #[cfg(windows)]
+        Commands::Ldplayer { command } => match command {
+            LdPlayerCommands::List => ldplayer::list(),
+            LdPlayerCommands::Start { vm_index } => ldplayer::start(vm_index),
+            LdPlayerCommands::Stop { vm_index } => ldplayer::stop(vm_index),
         },
         #[cfg(windows)]
         Commands::Login { command } => commands::manage_login_status(&paths, command),

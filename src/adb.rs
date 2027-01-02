@@ -1307,6 +1307,20 @@ fn find_adb() -> Result<PathBuf> {
                 }
             }
         }
+        for drive in ["C", "D", "E"] {
+            for subdir in [
+                r"LDPlayer\LDPlayer14",
+                r"LDPlayer\LDPlayer9",
+                r"LDPlayer\LDPlayer4",
+                r"LDPlayer\LDPlayer3.0",
+                "LDPlayer",
+            ] {
+                let candidate = PathBuf::from(format!(r"{drive}:\{subdir}\adb.exe"));
+                if candidate.is_file() {
+                    return Ok(candidate);
+                }
+            }
+        }
     }
 
     #[cfg(windows)]

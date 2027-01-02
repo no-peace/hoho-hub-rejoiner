@@ -25,7 +25,9 @@
       "private_link": "",
       "adb_serial": null,
       "mumu_vm_index": null,
-      "mumu_auto_start": true
+      "mumu_auto_start": true,
+      "ldplayer_instance": null,
+      "ldplayer_auto_start": true
     }
   ]
 }

@@ -2,8 +2,8 @@
 
 Hoho Rejoiner ships two independent applications from one repository:
 
-1. **Rust CLI (`rejoiner`, `v0.2.0`)** — runs on Windows (controlling MuMuPlayer VMs or ADB devices) and on Android/Termux (Root or Non-Root via Wireless Debugging).
-2. **Android APK (`com.hohohub.rejoiner`, `v0.6.14`)** — standalone non-root Android Accessibility app with an Obsidian dark UI, in-app Hoho-branded toast banners, Roblox game search & Place ID verification, on-device ML Kit OCR (with optional modal center-crop), loading-screen stall guard, Home-screen/Roblox-VNG auto-rejoin, rolling relaunch/kick/ban auto-stop limits, full force-stop + fresh relaunch disconnect recovery, redesigned Obsidian glass floating status HUD with shared event logging, fast event-driven crash auto-relaunch, and cache-free GitHub auto-updates with live download progress and automatic post-install APK cleanup.
+1. **Rust CLI (`rejoiner`, `v0.2.2`)** — runs on Windows (controlling MuMuPlayer VMs, LDPlayer VMs, or ADB devices) and on Android/Termux (Root or Non-Root via Wireless Debugging).
+2. **Android APK (`com.hohohub.rejoiner`, `v0.6.16`)** — standalone non-root Android Accessibility app with an Obsidian dark UI, multi-clone Obsidian Clone Manager (staggered launch queue, per-clone monitoring/OCR cropping/recovery, Noka auto-detection), in-app Hoho-branded toast banners, Roblox game search & Place ID verification, on-device ML Kit OCR (with optional modal center-crop), loading-screen stall guard, Home-screen/Roblox-VNG auto-rejoin, rolling relaunch/kick/ban auto-stop limits, full force-stop + fresh relaunch disconnect recovery, redesigned Obsidian glass floating status HUD with shared event logging, fast event-driven crash auto-relaunch, and cache-free GitHub auto-updates with live download progress and automatic post-install APK cleanup.
 
 The CLI and APK do not share runtime state. Do not run both against the same Roblox package at the same time.
 
@@ -18,12 +18,12 @@ The CLI and APK do not share runtime state. Do not run both against the same Rob
             |                                |
       Android / Termux                 Windows host
             |                                |
-    LocalBackend (root)          MuMu manager (mumu.rs)
-    or AdbBackend (non-root)       + AdbBackend (adb.rs)
+    LocalBackend (root)        MuMu (mumu.rs) / LDPlayer (ldplayer.rs)
+    or AdbBackend (non-root)          + AdbBackend (adb.rs)
             |                                |
             +--------- monitor.rs -----------+
                             |
-            process checks + async local OCR (ocr.rs)
+            process checks + logcat + async local OCR (ocr.rs)
               /             |               \
         local storage   control.rs    Discord webhook
 ```
@@ -46,6 +46,8 @@ The CLI and APK do not share runtime state. Do not run both against the same Rob
 | `roblox_api.rs` | Unauthenticated Roblox public API client for experience search (`omni-search` + offline fallback) and Place ID verification (`universes` + `games`) |
 | `adb.rs` | ADB discovery, Wireless Debugging `pair`/`connect`, serial-scoped ops, 20s launch with `ActivityProtocolLaunch` fallback, transport-only error classification, `grep`-filtered `dumpsys` display-presence checks (`Backgrounded` vs. fail-closed `Unknown` on transient system UI), multi-display physical ID lookup, `exec-out screencap`, and Windows UIAutomator fallback |
 | `mumu.rs` | MuMu CLI discovery, live inventory parsing (`adb_host_ip`/`adb_port`), VM start/stop, automatic reopen on VM crash/close (`300s` non-blocking worker + `30s` launch retry), non-blocking restart on launch failures, and reconnect |
+| `ldplayer.rs` | LDPlayer CLI discovery (`ldconsole.exe`/`dnconsole.exe`, `HOHO_LDPLAYER_CLI`), `list2` inventory parsing, deterministic ADB serial resolution (`emulator-(5554+2*i)` / `127.0.0.1:(5555+2*i)`), VM start/stop/reboot, and non-blocking background boot/reopen worker |
+| `roblox_logcat.rs` | Game-agnostic Roblox engine `[FLog::...]` lifecycle & live Place/Universe ID parser + OS foreground package classification (including MuMu and LDPlayer `com.ldmnq.launcher3`) |
 | `ocr.rs` | Cross-platform local OCR: WinRT `Windows.Media.Ocr` (with center-cropped 2× inverted dark-modal retry and optional Tesseract fallback) on Windows; streaming box-averaged inverted PGM + single-threaded `tesseract` on Android/Termux |
 | `login_state.rs` | Conservative classifier for disconnect (Error 256/257/260–262/264/266/269–279/291–292/517/529/769/772/1026), kick (268), ban (267/600), network error (610), Home/Charts/Roblox-VNG screen, `Backgrounded` (crashed to launcher), loading, login, challenge, and active experience |
 | `monitor.rs` | Per-account monitor loop, absence hysteresis, async OS-level display & OCR probing, kick/ban/backgrounded/Home-screen policy, automatic MuMu VM reopen/restart transitions, cooldown/backoff, Cyber-HUD dashboard, and status snapshots |
